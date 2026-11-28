@@ -1,8 +1,9 @@
 name: MaterialCraft unsigned nightly
 
-# Enabled for supervised manual runs by the reviewed manual actors only; no schedule yet.
-# A later explicit opt-in may add a cadence (and a scheduled dispatch transport with it).
+# Enabled for automated daily scheduled runs (04:30 UTC) and supervised manual runs by the reviewed manual actors.
 on:
+  schedule:
+    - cron: '30 4 * * *'
   workflow_dispatch:
 
 permissions:
