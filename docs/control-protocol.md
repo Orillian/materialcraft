@@ -4,7 +4,7 @@
 
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
-1. **MCP** ([Set up MCP](#set-up-mcp)): plain `materialcraft-cli mcp` drives the open window
+1. **MCP** ([Setting up an MCP client](#setting-up-an-mcp-client)): plain `materialcraft-cli mcp` drives the open window
    while Edit › Preferences › AI Agents › Let AI agents use this window is on; `mcp --headless` is an
    in-process session, files only below `--automation-read-root` / `--automation-write-root` (also
    spelled `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
@@ -37,7 +37,7 @@ SBS saves, Save As and archive packaging use `formatVersion` to declare the file
 a three-part numeric release header use schema `1.1.0.202401`. Other imported format revisions
 carry through subsequent saves.
 
-## Set up MCP
+## Setting up an MCP client
 
 Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
 `~/.cargo/bin`; `which materialcraft-cli`, or `where.exe` on Windows, shows the path), or build it with
@@ -501,7 +501,7 @@ The named profiles choose their own file names and formats. Use `--format` and `
 
 ## Open-window sessions
 
-While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Set up MCP](#set-up-mcp)),
+While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Setting up an MCP client](#setting-up-an-mcp-client)),
 plain `mcp` (without `--headless`) sends tool calls to the open window, whose files are confined
 to the agent folders (`Documents/ArtCraft/Agents/MaterialCraft`; the CLI's roots do not change them);
 `agent_folders` names them. Only the person changes these settings. With the suite's `AI-MCP` flag
@@ -525,7 +525,7 @@ page also sets the folders and what happens while MaterialCraft is closed. In th
 
 `materialcraft-cli mcp` speaks MCP on stdin/stdout (stdout carries only protocol messages):
 
-- **Headless** (`--headless`, [Set up MCP](#set-up-mcp)): an in-process session on the atomic
+- **Headless** (`--headless`, [Setting up an MCP client](#setting-up-an-mcp-client)): an in-process session on the atomic
   sample, with files only below the roots (none without them).
 - **Open window** (plain `mcp`, [Open-window sessions](#open-window-sessions)): tool calls go to
   the open window while agents may use it, otherwise to a session without a window over the roots;
