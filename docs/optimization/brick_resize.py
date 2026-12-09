@@ -55,6 +55,8 @@ def replay(cli, directory, export, reference, sizes=(1024, 2048), maps_only=Fals
             print(f", {sum(n['backend'] == 'gpu' for n in nodes)} top-level GPU nodes", end="")
         if "gpuOperations" in cook:
             print(f", completed GPU operations including instances: {cook['gpuOperations']}", end="")
+        if "gpuDispatches" in cook:
+            print(f", {cook['gpuDispatches']} GPU dispatches", end="")
         print()
     if export:
         hashes = {}

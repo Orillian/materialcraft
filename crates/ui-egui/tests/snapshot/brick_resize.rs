@@ -83,13 +83,18 @@ fn editor_resize_delivery() {
     assert_eq!(app.session.view2d_image().unwrap().0, base);
     assert_eq!(app.session.cooked.nodes.len(), 144);
     let errors: Vec<_> = app.session.cooked.nodes.values().filter_map(|node| node.error.as_deref()).map(str::to_owned).collect();
+    let cached = app.session.cooked.nodes.values().filter(|node| node.cached).count();
+    let gpu = &app.session.cooked.gpu_work;
+    let counters = json!({"topLevelCacheHits":cached, "topLevelEvaluations":app.session.cooked.nodes.len()-cached,
+        "gpuOperations":gpu.operations, "gpuDispatches":gpu.dispatches, "inputUploadBytes":gpu.input_upload_bytes,
+        "reusedInputBytes":gpu.reused_input_bytes, "readbackBytes":gpu.readback_bytes});
     assert!(h.query(By::new().label_contains(&size_line)).is_some());
     h.render().expect("offscreen frame");
     frames.sort();
     println!(
         "bricks-editor {}",
         json!({"from":from, "to":to, "firstFrameMs":first_frame.as_secs_f64()*1000.0,
-        "resizedMs":resized,"newDetailMs":detail,"exactMs":exact,"fullMs":full,"frames":frames.len(),"errors":errors,
+        "resizedMs":resized,"newDetailMs":detail,"exactMs":exact,"fullMs":full,"frames":frames.len(),"errors":errors,"counters":counters,
         "medianFrameMs":frames[frames.len()/2].as_secs_f64()*1000.0,
         "p95FrameMs":frames[(frames.len()*95).div_ceil(100)-1].as_secs_f64()*1000.0})
     );

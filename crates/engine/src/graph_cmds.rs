@@ -205,6 +205,7 @@ fn cook(session: &mut Session, parameters: &J) -> Result<J> {
     Ok(json!({
         "ms": cooked.ms,
         "gpuOperations": cooked.gpu_work.operations,
+        "gpuDispatches": cooked.gpu_work.dispatches,
         "gpuTransfers": {
             "inputUploadBytes": cooked.gpu_work.input_upload_bytes,
             "reusedInputBytes": cooked.gpu_work.reused_input_bytes,

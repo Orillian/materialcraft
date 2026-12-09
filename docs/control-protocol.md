@@ -263,6 +263,7 @@ the selection reads “Awaiting result”. The graph progress shows completed GP
 including work in nested graphs. The last compute readout shows the graph total after completion.
 The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
 across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
+The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
 The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes` and `readbackBytes` for those
 evaluations. A shared input already on the device counts once per operation that consumes it.
 A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload

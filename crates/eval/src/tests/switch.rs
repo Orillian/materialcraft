@@ -128,9 +128,11 @@ fn a_resident_result_reuses_unchanged_work_and_distinguishes_swapped_inputs() {
         package.graphs[0].connect(fg, "output", switch, "foreground").unwrap();
         package.graphs[0].connect(bg, "output", switch, "background").unwrap();
         let reference = cook(&package, 0, &Options::new(&no_res), &Mutex::new(Cache::new(0)));
+        let before = device.0.load(Ordering::Relaxed);
         let result = cook(&package, 0, &options, &cache);
         assert_eq!(result.image(out, 0), reference.image(out, 0));
         assert_eq!(device.0.load(Ordering::Relaxed), submissions);
+        assert_eq!(result.gpu_work.dispatches, if submissions == before { 0 } else { 2 });
     }
 
     options.only = Some(vec![out, warp]);
