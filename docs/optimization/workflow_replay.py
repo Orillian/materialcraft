@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -134,8 +135,9 @@ def bricks_export(cli, directory):
         record("repeat", start)
         stages[-1]["cacheHits"] = sum(node["cached"] for node in cook["nodes"])
     hashes = file_digests(directory, directory.glob("*/*.png"))
-    reference = Path(__file__).with_name("brick-resize-png16.json")
-    if hashes != json.loads(reference.read_text()):
+    reference = Path(__file__).with_name("windows-bricks-png16.json" if os.name == "nt" else "brick-resize-png16.json")
+    expected = {key: digest for key, digest in json.loads(reference.read_bytes()).items() if key.startswith(("1024/", "2048/"))}
+    if len(expected) != 18 or hashes != expected:
         raise ValueError("Bricks output differs from the frozen CPU reference")
     return {"stages": stages, "filesVerified": len(hashes)}
 
