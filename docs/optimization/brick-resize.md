@@ -214,7 +214,7 @@ Use fresh output directories and a preserved original CLI. The export run writes
 
 ```sh
 python3 docs/optimization/brick_resize.py original /tmp/bricks-original --export
-python3 docs/optimization/brick_resize.py target/release/materialcraft-cli /tmp/bricks-current --reference /tmp/bricks-original
+python3 docs/optimization/brick_resize.py release /tmp/bricks-current --reference /tmp/bricks-original
 ```
 
 Omit the export option to time consecutive editor-sized cooks. Set `MATERIALCRAFT_COMPUTE=cpu` for CPU-only evaluation. [Replay](brick_resize.py)
@@ -224,7 +224,7 @@ Pass `--sizes 2 4096` to run the small-source 4K case. The script reports node e
 The warp replay builds a separate two-input graph, runs repeated uncached MCP cooks and checks the exported height PNG against its frozen CPU digest. Automatic routing can finish early requests on the CPU while a device opens. [MCP replay](warp_replay.py)
 
 ```sh
-python3 docs/optimization/warp_replay.py target/release/materialcraft-cli /tmp/warp-native --expect gpu
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/warp_replay.py target/release/materialcraft-cli /tmp/warp-cpu --expect cpu
-VK_DRIVER_FILES=/nonexistent/vulkan.json python3 docs/optimization/warp_replay.py target/release/materialcraft-cli /tmp/warp-no-device --expect cpu
+python3 docs/optimization/warp_replay.py release /tmp/warp-native --expect gpu
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/warp_replay.py release /tmp/warp-cpu --expect cpu
+VK_DRIVER_FILES=/nonexistent/vulkan.json python3 docs/optimization/warp_replay.py release /tmp/warp-no-device --expect cpu
 ```

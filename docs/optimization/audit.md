@@ -79,9 +79,9 @@ Use the original and candidate builds and the generated 2048² mixed package fro
 ```sh
 export RAYON_NUM_THREADS=8 MATERIALCRAFT_NO_PREFS=1
 mixed="$work/base/2048/mixed.mcraft"
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/audit_replay.py "$base_cli" "$mixed" "$work/original-audit" --work inspection bitmap linked > "$work/original-audit.jsonl"
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/audit_replay.py "$cli" "$mixed" "$work/cpu-audit" --work inspection bitmap linked pressure --reference "$work/original-audit.jsonl" > "$work/cpu-audit.jsonl"
-env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/audit_replay.py "$cli" "$mixed" "$work/auto-audit" --work inspection bitmap linked --reference "$work/original-audit.jsonl" > "$work/auto-audit.jsonl"
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/audit_replay.py original "$mixed" "$work/original-audit" --work inspection bitmap linked > "$work/original-audit.jsonl"
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/audit_replay.py candidate "$mixed" "$work/cpu-audit" --work inspection bitmap linked pressure --reference "$work/original-audit.jsonl" > "$work/cpu-audit.jsonl"
+env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/audit_replay.py candidate "$mixed" "$work/auto-audit" --work inspection bitmap linked --reference "$work/original-audit.jsonl" > "$work/auto-audit.jsonl"
 ```
 
 ### Editor and browser replay

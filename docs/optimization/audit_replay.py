@@ -11,7 +11,7 @@ import zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from replay import cli_build, archive_members, command, has_editing_limit, mcp_tools
+from replay import BUILD_NAMES, release_cli, archive_members, command, has_editing_limit, mcp_tools
 
 
 def emit(work, **fields):
@@ -217,18 +217,19 @@ def linked_layout_replay(cli, case):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=cli_build)
+    parser.add_argument("build", choices=BUILD_NAMES)
     parser.add_argument("mixed_2k_project", type=Path, help="2048/mixed.mcraft from replay.py")
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--work", nargs="+", choices=["inspection", "bitmap", "pressure", "linked"], default=["inspection", "bitmap"])
     parser.add_argument("--reference", type=Path, nargs="+", help="verify means, image digests and archive contents against original audit replay files")
     args = parser.parse_args()
+    cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")
     dest = args.new_directory.resolve()
     dest.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(args.mixed_2k_project, dest / "mixed.mcraft")
     references = [json.loads(line) for path in args.reference or [] for line in path.read_text().splitlines() if line]
     for work in args.work:
-        result = {"inspection": inspect_replay, "bitmap": bitmap_replay, "pressure": pressure_replay, "linked": linked_layout_replay}[work](args.cli, dest)
+        result = {"inspection": inspect_replay, "bitmap": bitmap_replay, "pressure": pressure_replay, "linked": linked_layout_replay}[work](cli, dest)
         if not args.reference or work == "pressure":
             continue
         if work == "inspection":

@@ -421,14 +421,19 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     let store = Thumbnails::in_context(&ctx, "library-test", ThumbnailOptions::new().lanes(1).jobs(jobs.clone()));
     let key = LibraryThumb::Graph { package: "sbs://blur_hq.sbs".into(), graph: "blur_hq".into() };
     let renders = Cell::new(0);
+    let uploads = Cell::new(0);
     let ask = |session: &materialcraft_engine::Session| {
         let source = Counted(thumbs.library_source(&session.library), &renders);
         let mut ready = false;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
             for _ in 0..3 {
                 ready = matches!(store.state(ui.ctx(), &source, &key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE), TextureState::Ready(_));
             }
         });
+
+        // The headless frame observes texture uploads without a renderer to consume them
+        uploads.set(uploads.get() + frame.textures_delta.set.len());
+        frame.textures_delta.clear();
         ready
     };
 
@@ -436,6 +441,7 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     assert!(!ask(&session));
     assert!(jobs.run_next());
     assert!(ask(&session));
+    let settled_uploads = uploads.get();
     materialcraft_engine::execute(&mut session, "file.newPackage", &serde_json::json!({})).unwrap();
     let after_switch = ask(&session);
     materialcraft_engine::execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
@@ -443,5 +449,6 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     println!("library-memory-renders,{},switch-ready={after_switch},reload-ready={after_reload}", renders.get());
     assert!(after_switch && after_reload);
     assert_eq!(renders.get(), 1);
+    assert_eq!(uploads.get(), settled_uploads);
     assert!(!jobs.run_next());
 }

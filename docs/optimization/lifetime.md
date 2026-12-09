@@ -61,9 +61,9 @@ Build the original and revised CLIs in separate target directories and generate 
 ```sh
 export RAYON_NUM_THREADS=8 MATERIALCRAFT_NO_PREFS=1
 mixed="$work/base/2048/mixed.mcraft"
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/session_lifetime.py "$base_cli" "$mixed" "$work/original-session" > "$work/session-reference.json"
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/session_lifetime.py "$cli" "$mixed" "$work/cpu-session" --expect-release --reference-stdin < "$work/session-reference.json"
-env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/session_lifetime.py "$cli" "$mixed" "$work/auto-session" --expect-release --nvidia-memory --reference-stdin < "$work/session-reference.json"
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/session_lifetime.py original "$mixed" "$work/original-session" > "$work/session-reference.json"
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/session_lifetime.py candidate "$mixed" "$work/cpu-session" --expect-release --reference-stdin < "$work/session-reference.json"
+env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/session_lifetime.py candidate "$mixed" "$work/auto-session" --expect-release --nvidia-memory --reference-stdin < "$work/session-reference.json"
 MC_EXPORT_REPLAY_PROJECT="$(realpath "$mixed")" cargo test --locked --release -p materialcraft-ui-egui --lib measure_export_window_submission_and_file_delivery -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p materialcraft-ui-egui --lib library_ -- --nocapture --test-threads=1
 cargo test --locked --release -p materialcraft-ui-egui --lib real_library_previews_survive_relaunch -- --ignored --nocapture --test-threads=1

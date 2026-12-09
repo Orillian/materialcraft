@@ -114,7 +114,7 @@ CPU and GPU Blur share the CPU tap planner, input resize, parameter resolution a
 
 ## Replay
 
-Build both CLIs with the same toolchain and flags. The replay accepts the build names `release`, `original` and `candidate`, or the corresponding Cargo paths shown below. `release` uses the checkout’s `target/release/materialcraft-cli`. Use a fresh output directory for each command. On the measured Linux host, `taskset -c 0-7 bash` starts a shell with the CPU affinity used for the CLI timings. The script writes atomic and mixed packages, per-stage exported pixels and portable materials to those directories. Its JSONL stream contains raw per-node timings, errors, actual adapters, transfer counters, SHA-256 digests, process time and Linux peak RSS. Compilation of the main branch can use a separate `git archive` directory.
+Build both CLIs with the same toolchain and flags. Select a build by name. `original` and `candidate` use the two reproduction directories shown below. `release` uses the checkout’s `target/release/materialcraft-cli`. Use a fresh output directory for each command. On the measured Linux host, `taskset -c 0-7 bash` starts a shell with the CPU affinity used for the CLI timings. The script writes atomic and mixed packages, per-stage exported pixels and portable materials to those directories. Its JSONL stream contains raw per-node timings, errors, actual adapters, transfer counters, SHA-256 digests, process time and Linux peak RSS. Compilation of the main branch can use a separate `git archive` directory.
 
 ```sh
 base=66d9cd293a48d1f2e02976df55de6033f8507298
@@ -124,13 +124,11 @@ git archive "$base" | tar -x -C target/optimization/base
 cargo build --manifest-path target/optimization/base/Cargo.toml --target-dir "$work/base-build" --locked --release -p materialcraft-cli
 cargo build --locked --release -p materialcraft-cli --target-dir "$work/candidate-build"
 export RAYON_NUM_THREADS=8 MATERIALCRAFT_NO_PREFS=1
-base_cli="$work/base-build/release/materialcraft-cli"
-python3 docs/optimization/replay.py "$base_cli" "$work/base" --sweep > "$work/base.jsonl"
-cli="$work/candidate-build/release/materialcraft-cli"
-MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/replay.py "$cli" "$work/cpu" --reference "$work/base.jsonl" --require-cpu --sweep --mcp > "$work/cpu.jsonl"
-MATERIALCRAFT_COMPUTE=gpu python3 docs/optimization/replay.py "$cli" "$work/gpu" --reference "$work/base.jsonl" --require-gpu --sweep --mcp --resource-controls > "$work/gpu.jsonl"
-env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/replay.py "$cli" "$work/auto" --reference "$work/base.jsonl" --sweep --mcp > "$work/auto.jsonl"
-python3 docs/optimization/replay.py "$cli" "$work/paired" --paired-baseline "$base_cli" --repeats 5 > "$work/paired.jsonl"
+python3 docs/optimization/replay.py original "$work/base" --sweep > "$work/base.jsonl"
+MATERIALCRAFT_COMPUTE=cpu python3 docs/optimization/replay.py candidate "$work/cpu" --reference "$work/base.jsonl" --require-cpu --sweep --mcp > "$work/cpu.jsonl"
+MATERIALCRAFT_COMPUTE=gpu python3 docs/optimization/replay.py candidate "$work/gpu" --reference "$work/base.jsonl" --require-gpu --sweep --mcp --resource-controls > "$work/gpu.jsonl"
+env -u MATERIALCRAFT_COMPUTE python3 docs/optimization/replay.py candidate "$work/auto" --reference "$work/base.jsonl" --sweep --mcp > "$work/auto.jsonl"
+python3 docs/optimization/replay.py candidate "$work/paired" --paired-baseline --repeats 5 > "$work/paired.jsonl"
 ```
 
 The `--resource-controls` replay includes a live CPU preview at a 1 MiB history limit and a batch that releases its results between cooks. Use `--sizes 512 --repeats 1` with GPU preference and `--require-gpu` for software parity. On this host the ICD override was `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`. A nonexistent ICD with GPU preference and `--require-cpu` exercises missing-device fallback. Use `MATERIALCRAFT_COMPUTE_TIMESTAMPS=1` on a separate replay for device intervals. The 3D comparison used `materialcraft-cli render mixed.mcraft sphere.png --scene sphere --size 320x192` on the generated 2K project. [Hardware failure and parity tests](../../crates/render/src/compute/tests.rs)

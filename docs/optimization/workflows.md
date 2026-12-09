@@ -58,10 +58,10 @@ Use frozen before and after release executables on the same machine. The Python 
 
 ```sh
 export RAYON_NUM_THREADS=8 MATERIALCRAFT_NO_PREFS=1
-MATERIALCRAFT_COMPUTE=cpu taskset -c 0-7 python docs/optimization/workflow_replay.py "$cli" edits
-MATERIALCRAFT_COMPUTE=cpu taskset -c 0-7 python docs/optimization/workflow_replay.py "$cli" export
-taskset -c 8-15 python docs/optimization/workflow_replay.py "$cli" bricks
-taskset -c 8-15 python docs/optimization/brick_resize.py "$cli" "$new_directory" --reference "$cpu_reference"
+MATERIALCRAFT_COMPUTE=cpu taskset -c 0-7 python docs/optimization/workflow_replay.py candidate edits
+MATERIALCRAFT_COMPUTE=cpu taskset -c 0-7 python docs/optimization/workflow_replay.py candidate export
+taskset -c 8-15 python docs/optimization/workflow_replay.py candidate bricks
+taskset -c 8-15 python docs/optimization/brick_resize.py candidate "$new_directory" --reference "$cpu_reference"
 ```
 
 Dedicated 2048² editor replays exercised CPU and GPU routing through edit and undo. Both selected output planes matched the CPU oracle. A separate relaunch rendered three library previews in one process and served them from disk in the next. The export tests cover an encoding collision and a late scoped write failure, with the original map preserved and the retry succeeding. [Editor routing replay](../../crates/ui-egui/src/cook.test.rs) · [Library relaunch](../../crates/ui-egui/src/preview_disk_cache.test.rs) · [Export collisions](../../crates/engine/tests/it/export_names.rs) · [Scoped retry](../../crates/automation/src/workspace.rs)

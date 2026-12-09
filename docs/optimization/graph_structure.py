@@ -8,7 +8,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from replay import cli_build
+from replay import BUILD_NAMES, release_cli
 
 
 def generate(work):
@@ -151,17 +151,17 @@ def nested(cli, work, env, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('cli', type=cli_build)
+    parser.add_argument('build', choices=BUILD_NAMES)
     parser.add_argument('work', type=Path)
     parser.add_argument('--baseline', action='store_true', help='record the older results, including missing nodes and wires')
     parser.add_argument('--generate', action='store_true')
     parser.add_argument('--case', choices=('graphs', 'nodes', 'wires', 'interfaces', 'placeholders', 'nested'), action='append')
     args = parser.parse_args()
+    cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     if args.generate:
         generate(work)
-    cli = args.cli
     with cli.open('rb') as executable:
         print(json.dumps({'cli_sha256': hashlib.file_digest(executable, 'sha256').hexdigest()}), flush=True)
     env = {**os.environ, 'MATERIALCRAFT_NO_PREFS': '1', 'MATERIALCRAFT_COMPUTE': 'cpu'}
