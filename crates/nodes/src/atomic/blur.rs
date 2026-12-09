@@ -14,6 +14,10 @@ pub(super) fn definition() -> NodeDefinition {
 }
 
 fn blur(context: &CookContext) -> CookResult {
+    blur_with(context, &mut |_, _, _| Ok(None))
+}
+
+pub fn blur_with(context: &CookContext, dispatch: &mut super::BlurDispatch<'_>) -> CookResult {
     let intensity = context.f("intensity");
     let (input, source_format) = input_resize::blur_input(context, intensity);
     const BASE_RESOLUTION: f32 = 256.0;
@@ -27,6 +31,11 @@ fn blur(context: &CookContext) -> CookResult {
         if reach.is_finite() { reach.max(0.0) } else { 0.0 }
     });
     let tile = context.tiling_axes();
+    let passes = [super::BlurAxis { reach: reach_x, horizontal: true, tile: tile[0] }, super::BlurAxis { reach: reach_y, horizontal: false, tile: tile[1] }];
+    if let Some(image) = dispatch(&input, &passes, context.format)? {
+        return Ok(vec![image]);
+    }
+
     let filter = |image: Image, reach, horizontal, source| {
         if reach <= 0.0 {
             image

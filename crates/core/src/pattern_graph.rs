@@ -21,19 +21,11 @@ impl PatternGraph {
     }
 
     pub fn add(&mut self, kind: PatternNodeKind) -> Result<u32, String> {
-        if self.nodes.len() >= 4096 {
-            return Err("pattern graph exceeds the 4096-node limit".into());
+        let occupied: BTreeSet<_> = self.nodes.iter().map(|node| node.id).collect();
+        if occupied.len() != self.nodes.len() {
+            return Err("duplicate pattern node ids".into());
         }
-
-        let mut occupied = [false; 4097];
-        for node in &self.nodes {
-            if let Some(slot) = occupied.get_mut(node.id.saturating_sub(1) as usize)
-                && node.id != 0
-            {
-                *slot = true;
-            }
-        }
-        let id = occupied.iter().position(|occupied| !occupied).ok_or("no available pattern node id")? as u32 + 1;
+        let id = (1..=u32::MAX).find(|id| !occupied.contains(id)).ok_or("no available pattern node id")?;
         self.nodes.push(PatternNode {
             id,
             kind,
@@ -51,10 +43,6 @@ impl PatternGraph {
 
     /// Validate every node and return the maximum quadrant depth connected to the root.
     pub fn validated_depth(&self) -> Result<u32, String> {
-        if self.nodes.len() > 4096 {
-            return Err("pattern graph exceeds the 4096-node limit".into());
-        }
-
         let nodes: BTreeMap<_, _> = self.nodes.iter().map(|node| (node.id, node)).collect();
         if nodes.len() != self.nodes.len() {
             return Err("duplicate pattern node ids".into());

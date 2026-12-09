@@ -312,8 +312,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let out = a.pos(1, "<out.sbs>")?;
             let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
             h.command_run("file.newPackage", json!({"name": a.get("--name").unwrap_or("Untitled package")})).map_err(|e| e.to_string())?;
-            h.command_run("file.new", json!({"template": tpl, "size": a.num::<u64>("--size")?.unwrap_or(1024), "name": a.get("--name")}))
-                .map_err(|e| e.to_string())?;
+            h.command_run("file.new", json!({"template": tpl, "size": a.num::<u64>("--size")?, "name": a.get("--name")})).map_err(|e| e.to_string())?;
             h.command_run("graph.delete", json!({"graph": 0})).map_err(|e| e.to_string())?;
             print(&h.save(Some(out)).map_err(|e| e.to_string())?);
         }

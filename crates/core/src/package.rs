@@ -56,7 +56,9 @@ impl Package {
         {
             let mut parent = path;
             while !parent.is_empty() {
-                folders.insert(parent.to_string());
+                if !folders.insert(parent.to_string()) {
+                    break;
+                }
                 parent = parent.rsplit_once('/').map_or("", |(parent, _)| parent);
             }
         }

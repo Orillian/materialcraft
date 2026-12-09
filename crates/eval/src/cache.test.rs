@@ -20,6 +20,21 @@ fn oversized_results_are_not_retained_or_allowed_to_flush_useful_entries() {
 }
 
 #[test]
+fn a_displayed_result_larger_than_history_expires_with_its_last_owner() {
+    let mut cache = Cache::new(64);
+    cache.put(1, output(4), None);
+    let retained = cache.bytes();
+    let preview = output(8);
+    cache.put(2, preview.clone(), None);
+
+    assert!(Arc::ptr_eq(&cache.get(2).unwrap().values, &preview));
+    assert_eq!(cache.bytes(), retained);
+    drop(preview);
+    assert!(cache.get(2).is_none());
+    assert!(cache.get(1).is_some());
+}
+
+#[test]
 fn disabled_and_empty_caches_do_not_retain_outputs_or_metadata() {
     let mut cache = Cache::new(0);
     cache.put(1, output(4), None);
@@ -31,6 +46,31 @@ fn disabled_and_empty_caches_do_not_retain_outputs_or_metadata() {
     }
 
     assert!(cache.is_empty());
+}
+
+#[test]
+fn lowering_the_budget_preserves_recent_planes_and_zero_releases_weak_hints() {
+    let mut cache = Cache::new(256);
+    let preview = output(4);
+    cache.put(1, preview.clone(), None);
+    cache.put(2, output(4), None);
+    cache.put(3, output(4), None);
+    // Repeated warm cooks compact the access history before the limit changes.
+    for _ in 0..256 {
+        assert!(cache.get(2).is_some());
+    }
+
+    cache.set_limit(64);
+    assert!(cache.bytes() <= 64);
+    assert!(cache.get(3).is_none());
+    assert!(cache.get(2).is_some());
+    assert!(cache.get(1).is_some(), "the open preview can still supply its plane");
+
+    cache.set_limit(0);
+    assert!(cache.get(1).is_none());
+    assert!(cache.is_empty());
+    cache.set_limit(256);
+    assert!(cache.get(1).is_none());
 }
 
 #[test]
@@ -61,4 +101,82 @@ fn repeated_edits_release_evicted_buffers_and_keep_recent_hits() {
 
     assert_eq!(cache.bytes(), 0);
     assert!(cache.is_empty());
+}
+
+#[test]
+fn bridges_and_bound_bitmaps_share_a_plane_budget_until_the_last_owner_is_evicted() {
+    let source = output(4);
+    let image = source[0].as_image().unwrap().clone();
+    let bound = NodeOutput::BoundBitmap { stored: image.clone(), texture: image, texture_format: materialcraft_core::OutputFormat::U16 };
+    let mut cache = Cache::new(128);
+    cache.put(1, source, None);
+    cache.put(2, Arc::new(vec![bound]), None);
+    cache.put(3, output(4), None);
+
+    assert!(cache.get(1).is_some());
+    assert!(cache.get(2).is_some());
+    assert!(cache.get(3).is_some());
+
+    cache.put(1, output(4), None);
+
+    assert!(cache.get(1).is_some());
+    assert!(cache.get(2).is_none());
+    assert!(cache.get(3).is_some());
+    assert!(cache.bytes() <= 128);
+}
+
+#[test]
+fn an_early_miss_preserves_later_hits_in_a_graph_larger_than_the_cache() {
+    use materialcraft_core::{Graph, Package, Value};
+
+    let mut graph = Graph::new("Pressure");
+    graph.size = [4, 4];
+    for value in [0.25, 0.5, 0.75] {
+        let id = graph.add_node("uniform", [0.0; 2]);
+        let node = graph.node_mut(id).unwrap();
+        node.params.insert("color_mode".into(), Value::Bool(false));
+        node.params.insert("color".into(), Value::Color([value; 4]));
+    }
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let cache = std::sync::Mutex::new(Cache::new(2 * 16 * 16 * size_of::<f32>()));
+    let options = crate::Options::new(&|_| None);
+    let first = crate::cook(&package, 0, &options, &cache);
+    let live = crate::cook(&package, 0, &options, &cache);
+    assert!(live.nodes.values().all(|node| node.cached), "the displayed preview still owns every result");
+    let expected: Vec<_> = first.nodes.keys().map(|id| (*id, first.image(*id, 0).unwrap().data().to_vec())).collect();
+    drop(first);
+    drop(live);
+
+    let repeat = crate::cook(&package, 0, &options, &cache);
+
+    assert!(repeat.nodes.values().any(|node| node.cached));
+    assert!(repeat.nodes.values().any(|node| !node.cached));
+    for (id, pixels) in expected {
+        assert_eq!(pixels, repeat.image(id, 0).unwrap().data());
+    }
+}
+
+#[test]
+fn a_live_hint_checks_the_full_key_and_clear_forgets_external_owners() {
+    let mut cache = Cache::new(64);
+    let preview = output(4);
+    cache.put(5, preview.clone(), None);
+    cache.put(6, output(4), None);
+
+    let other_key = 5 + MAX_ENTRIES as u64;
+    assert!(cache.get(other_key).is_none());
+    let other = output(4);
+    cache.put(other_key, other.clone(), None);
+    cache.put(6, output(4), None);
+    assert!(Arc::ptr_eq(&cache.get(other_key).unwrap().values, &other));
+    assert!(Arc::ptr_eq(&cache.get(5).unwrap().values, &preview));
+
+    let temporary_copy = output(4);
+    cache.put(5, temporary_copy.clone(), None);
+    cache.put(6, output(4), None);
+    drop(temporary_copy);
+    assert!(Arc::ptr_eq(&cache.get(5).unwrap().values, &preview));
+    cache.clear();
+    assert!(cache.get(5).is_none());
 }

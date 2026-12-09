@@ -12,6 +12,8 @@ pub struct UiState {
     #[serde(skip)]
     pub explorer: crate::explorer::ExplorerState,
     pub graph_camera: GraphCamera,
+    /// Editing either parent dimension in the graph toolbar also sets the other.
+    pub parent_size_linked: bool,
     pub image_camera: ImageCamera,
     /// Library: the selected category path ("" = all) and the search text
     pub library_category: String,
@@ -75,6 +77,7 @@ impl Default for UiState {
             windows: Windows::default(),
             explorer: Default::default(),
             graph_camera: GraphCamera::default(),
+            parent_size_linked: true,
             image_camera: ImageCamera::default(),
             library_category: String::new(),
             library_search: String::new(),
@@ -88,8 +91,8 @@ impl Default for UiState {
             new_graph_kind: materialcraft_engine::core::GraphKind::Material,
             new_graph_template: "pbr".into(),
             new_graph_name: "New_graph".into(),
-            new_graph_size: 1024,
-            new_graph_height: 1024,
+            new_graph_size: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
+            new_graph_height: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
             new_graph_linked: true,
             new_graph_category: None,
             new_graph_package: None,

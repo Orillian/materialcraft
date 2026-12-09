@@ -155,6 +155,36 @@ pub fn dropped(app: &mut MaterialCraftApp, files: &craft_ui::contract::OsFiles) 
     }
 }
 
+/// Assemble a browser download as maps finish encoding. One plain map keeps its original filename.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn export_download(
+    session: &materialcraft_engine::Session,
+    params: &serde_json::Value,
+    archive_name: String,
+    always_zip: bool,
+) -> Result<(String, Vec<u8>, serde_json::Value), String> {
+    use materialcraft_engine::{EngineError, Exported, material_bake};
+    let mut first: Option<Exported> = None;
+    let mut archive = always_zip.then(craft_zip::Writer::new);
+    let report = material_bake::export_to(session, params, material_bake::read_input, &mut |file| {
+        if archive.is_none() && first.is_none() {
+            first = Some(file);
+        } else {
+            let writer = archive.get_or_insert_with(craft_zip::Writer::new);
+            for map in first.take().into_iter().chain([file]) {
+                writer.add(&map.file, &map.bytes, craft_zip::Compression::Stored).map_err(|error| EngineError::Other(error.to_string()))?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(|error| error.to_string())?;
+    if let Some(map) = first {
+        return Ok((map.file, map.bytes, report));
+    }
+    let zip = archive.ok_or("no connected image outputs were selected")?.finish().map_err(|error| error.to_string())?;
+    Ok((archive_name, zip, report))
+}
+
 /// A zip of `(name, bytes)` files (export downloads several maps at once)
 pub fn zip_files(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut archive = craft_zip::Writer::new();
@@ -169,7 +199,7 @@ pub use web::*;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::zip_files;
+
     use crate::MaterialCraftApp;
     use crate::i18n::tr;
 
@@ -196,23 +226,13 @@ mod web {
     /// Export outputs: one file downloads as is, several as `<graph>_outputs.zip`
     pub fn export(app: &mut MaterialCraftApp, params: &serde_json::Value) {
         let result = materialcraft_engine::ExportRequest::from_params(&app.session, params)
-            .and_then(|request| {
-                let files = materialcraft_engine::file_cmds::export_outputs(&app.session, &request)?;
-                let graph = app.session.pkg.graph(request.graph)?.name.clone();
-                Ok((graph, files))
-            })
+            .and_then(|request| Ok(app.session.pkg.graph(request.graph)?.name.clone()))
             .map_err(|error| error.to_string())
-            .and_then(|(graph, files)| {
-                let mut files: Vec<(String, Vec<u8>)> = files.into_iter().map(|exported| (exported.file, exported.bytes)).collect();
-                match files.len() {
-                    1 => Ok(files.remove(0)),
-                    _ => Ok((format!("{graph}_outputs.zip"), zip_files(&files)?)),
-                }
-            });
+            .and_then(|graph| super::export_download(&app.session, params, format!("{graph}_outputs.zip"), false));
 
         // The download's answer reports the result
         match result {
-            Ok((name, bytes)) => download(app, &name, bytes),
+            Ok((name, bytes, _)) => download(app, &name, bytes),
             Err(error) => app.toast(format!("{}: {error}", tr("Couldn't export")), true),
         }
     }
@@ -233,6 +253,35 @@ mod tests {
         let mut s = materialcraft_engine::sample_session();
         s.modified = modified;
         MaterialCraftApp::headless(s, crate::state::UiState::default())
+    }
+
+    #[test]
+    fn single_map_download_matches_its_member_in_the_multi_map_zip() {
+        use materialcraft_engine::{
+            Session,
+            core::{Graph, Package, Value},
+        };
+        use std::io::Read;
+        let mut package = Package::new("Downloads");
+        let mut graph = Graph::new("Maps");
+        graph.size = [2; 2];
+        let source = graph.add_node("uniform", [0.; 2]);
+        for name in ["first", "second"] {
+            let output = graph.add_node("output", [0.; 2]);
+            graph.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+            graph.connect(source, "output", output, "input").unwrap();
+        }
+        package.graphs.push(graph);
+        let session = Session::new(package);
+        let (file, pixels, _) = export_download(&session, &serde_json::json!({"outputs":["first"]}), "maps.zip".into(), false).unwrap();
+        let (bundle, bytes, _) = export_download(&session, &serde_json::json!({}), "maps.zip".into(), false).unwrap();
+        assert!(file.ends_with(".png"));
+        assert_eq!(bundle, "maps.zip");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(zip.len(), 2);
+        let mut member = Vec::new();
+        zip.by_name(&file).unwrap().read_to_end(&mut member).unwrap();
+        assert_eq!(member, pixels);
     }
 
     #[test]

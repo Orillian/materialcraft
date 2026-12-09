@@ -1,0 +1,149 @@
+"""Measure catalog reload, edit history and multi-map export through the release CLI on Linux."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import tempfile
+import time
+
+from replay import command, mcp_tools
+
+
+def uniform_graph(name, count):
+    nodes = "".join(
+        f'<compNode><uid v="{index}"/><compOutputs><compOutput><uid v="{index + 20000}"/>'
+        '</compOutput></compOutputs><compImplementation><compFilter><filter v="uniform"/>'
+        '</compFilter></compImplementation></compNode>'
+        for index in range(1, count + 1)
+    )
+    return f'<graph><identifier v="{name}"/><compNodes>{nodes}</compNodes></graph>'
+
+
+def write_package(path, graphs):
+    path.write_text("<package><content>" + "".join(graphs) + "</content></package>")
+
+
+def elapsed_ms(start):
+    return round((time.perf_counter() - start) * 1000, 3)
+
+
+def memory_kib(pid, field):
+    status = Path(f"/proc/{pid}/status").read_text().splitlines()
+    return int(next(line.split()[1] for line in status if line.startswith(field + ":")))
+
+
+def file_digests(directory, paths):
+    hashes = {}
+    for path in sorted(paths):
+        with path.open("rb") as stream:
+            hashes[path.relative_to(directory).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
+def edit_history(cli, directory):
+    source = directory / "edits.sbs"
+    write_package(source, (uniform_graph(f"Graph{index}", 2048) for index in range(8)))
+    start = time.perf_counter()
+    with mcp_tools(cli, directory, directory, with_pid=True) as (call, pid):
+        result = {"readyMs": elapsed_ms(start), "reloadMs": []}
+
+        def run(name, **params):
+            return call("command_run", command(name, **params))
+
+        for _ in range(3):
+            start = time.perf_counter()
+            catalog = run("library.reload")
+            result["reloadMs"].append(elapsed_ms(start))
+        result["entries"] = catalog["entries"]
+        call("package_open", {"path": source.name})
+        result["openMiB"] = memory_kib(pid, "VmRSS") / 1024
+
+        edits = []
+        for gesture in range(10):
+            for step in range(8):
+                start = time.perf_counter()
+                run("graph.node.param", id=1, param="color", value=[(gesture * 8 + step + 1) / 100, 0, 0, 1])
+                edits.append(elapsed_ms(start))
+            run("edit.finish")
+        result["editsMiB"] = memory_kib(pid, "VmRSS") / 1024
+        undos = []
+        for _ in range(10):
+            start = time.perf_counter()
+            run("edit.undo")
+            undos.append(elapsed_ms(start))
+        result.update(editMedianMs=statistics.median(edits), editP95Ms=sorted(edits)[75],
+                      undoMedianMs=statistics.median(undos))
+        return result
+
+
+def map_export(cli, directory):
+    source = directory / "maps.sbs"
+    write_package(source, [uniform_graph("Maps", 1)])
+    steps = [command("graph.size", width=2048)]
+    for index in range(16):
+        steps.append(command("graph.node.add", **{"def": "output"}, connectFrom={"node": 1},
+                             params={"identifier": f"plane{index}"}))
+    outputs = directory / "maps"
+    steps.append(command("file.export", dir=str(outputs), format="bmp", depth=8))
+    recipe = directory / "export.json"
+    recipe.write_text(json.dumps({"open": str(source), "steps": steps}))
+
+    with tempfile.TemporaryFile() as reply, subprocess.Popen([cli, "batch", recipe], stdout=reply) as process:
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+        reply.seek(0)
+        result = json.load(reply)
+        if process.returncode or result.get("failed"):
+            raise RuntimeError(result.get("failed"))
+    files = sorted(outputs.glob("*.bmp"))
+    if len(files) != 16:
+        raise ValueError(f"Expected 16 exported maps, found {len(files)}")
+    return {"peakKiB": usage.ru_maxrss, "bytes": sum(path.stat().st_size for path in files), "sha256": file_digests(outputs, files)}
+
+
+def bricks_export(cli, directory):
+    library_root = Path(__file__).resolve().parents[2] / "assets/sbs"
+    stages = []
+    with mcp_tools(cli, library_root, directory, with_pid=True) as (call, pid):
+        def record(name, start):
+            stages.append({"stage": name, "ms": elapsed_ms(start), "peakKiB": memory_kib(pid, "VmHWM"),
+                           "residentKiB": memory_kib(pid, "VmRSS")})
+
+        start = time.perf_counter()
+        call("package_open", {"path": "materials/pbr/bricks_001.sbs"})
+        record("open", start)
+        for size in [1024, 2048]:
+            start = time.perf_counter()
+            call("command_run", command("graph.size", width=size))
+            call("command_run", command("edit.finish"))
+            cook = call("command_run", command("graph.cook"))
+            record(f"cook{size}", start)
+            errors = [node["error"] for node in cook["nodes"] if node["error"]]
+            if errors:
+                raise ValueError(errors)
+            start = time.perf_counter()
+            call("outputs_export", {"dir": str(size), "format": "png", "depth": 16})
+            record(f"export{size}", start)
+        start = time.perf_counter()
+        cook = call("command_run", command("graph.cook"))
+        record("repeat", start)
+        stages[-1]["cacheHits"] = sum(node["cached"] for node in cook["nodes"])
+    hashes = file_digests(directory, directory.glob("*/*.png"))
+    reference = Path(__file__).with_name("brick-resize-png16.json")
+    if hashes != json.loads(reference.read_text()):
+        raise ValueError("Bricks output differs from the frozen CPU reference")
+    return {"stages": stages, "filesVerified": len(hashes)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    cases = {"edits": edit_history, "export": map_export, "bricks": bricks_export}
+    parser.add_argument("case", choices=cases)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temporary:
+        print(json.dumps(cases[args.case](args.cli.resolve(), Path(temporary)), indent=2))

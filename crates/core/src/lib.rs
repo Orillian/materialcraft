@@ -61,7 +61,7 @@ pub use function_graph::FunctionGraph;
 pub use function_node::FunctionNode;
 pub use gradient::Gradient;
 pub use gradient_key::GradientKey;
-pub use graph::{Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
+pub use graph::{DEFAULT_PARENT_SIZE, Graph, GraphData, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
 pub use graph_index::GraphIndex;
 pub use graph_instance::GraphInstance;
 pub use graph_kind::GraphKind;

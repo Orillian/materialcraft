@@ -75,7 +75,7 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
     use serde_json::json;
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-    app.session.preview_size = Some(64);
+    app.session.graph_mut().unwrap().size = [6; 2];
     let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
     let set_intensity = |app: &mut MaterialCraftApp, value| {
         let function = FunctionGraph::constant(Value::Float(value));
@@ -132,4 +132,50 @@ fn a_hold_without_a_worker_is_nothing_to_cancel() {
 
     assert!(app.session.dirty, "the pending cook is kept");
     assert_eq!(app.cooker.cancelled_preview_epoch, None, "the preview is not marked cancelled");
+}
+
+#[test]
+fn finished_pictures_show_before_siblings_and_stale_pictures_never_replace_the_preview() {
+    let mut session = materialcraft_engine::sample_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    session.cook();
+    let (id, _) = session.view2d_target().unwrap();
+    let original = session.cooked.nodes[&id].key;
+    let mut updated = session.cooked.nodes[&id].clone();
+    updated.key = original.wrapping_add(1);
+    let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+    let _worker = app.cooker.hold_worker();
+    app.cooker.epoch = app.session.cook_epoch;
+    app.session.dirty = false;
+    let (send, incoming) = mpsc::channel();
+    app.cooker.progress = Some(crate::cook_progress::CookProgress {
+        gpu_operations: Default::default(),
+        repaint_pending: Default::default(),
+        document: app.session.document_id,
+        graph: app.session.graph,
+        size: [16; 2],
+        total: app.session.cooked.nodes.len(),
+        screen: None,
+        screen_cancel: Arc::default(),
+        screen_rx: mpsc::channel().1,
+        completed: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+        incoming,
+        pictures: Default::default(),
+    });
+    app.session.selection = vec![id];
+    assert!(crate::toolbar::readout(&app).contains("Selected node: Awaiting result"));
+    send.send((id, updated.clone())).unwrap();
+    drive(&mut app, &egui::Context::default());
+    assert_eq!(display_node(&app, id).unwrap().key, updated.key);
+    assert!(!crate::toolbar::readout(&app).contains("Awaiting result"));
+    assert_eq!(app.session.cooked.nodes[&id].key, original);
+
+    app.session.document_id += 1;
+    assert_eq!(display_node(&app, id).unwrap().key, original);
+    app.session.document_id -= 1;
+    app.session.cook_epoch = app.session.cook_epoch.wrapping_add(1);
+    assert_eq!(display_node(&app, id).unwrap().key, original);
+    app.cooker.epoch = app.session.cook_epoch;
+    cancel(&mut app);
+    assert_eq!(display_node(&app, id).unwrap().key, original);
 }

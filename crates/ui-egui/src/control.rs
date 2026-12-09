@@ -19,7 +19,7 @@
 //! - `ui.menu.list` / `ui.menu.invoke {id}`: the menu catalog; behave like a menu click, so behind
 //!   a dialog or prompt an item lists as disabled and invoking it returns an error, except the
 //!   commands [`crate::shell::modality::Modality::allows`] lets through.
-//! - `ui.set {...}`: merge fields into the UI state (e.g. `{"prefs": {"thumbnails": false}}`).
+//! - `ui.set {...}`: merge fields into the UI state (e.g. `{"prefs": {"snapToGrid": false}}`).
 //! - `ui.input {events}`: event descriptions run as the framework's input methods (see
 //!   [`parse_events`]); replies once the input is processed.
 //! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, png, mime, width, height}` (`png`
@@ -766,7 +766,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                         crate::preferences::discard(app);
                     }
                     keys.apply(app);
-                    // The engine-backed preferences (preview size, history, grid, cache, camera) take effect now.
+                    // History, grid, cache and camera preferences take effect in the engine now.
                     app.apply_prefs();
                     ok(Value::Null)
                 }
@@ -847,6 +847,7 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "fps": shown.fps,
         "uiMs": shown.ui_ms,
         "cooking": shown.cooker.busy(),
+        "cookProgress": crate::cook::progress(shown).map(|p| json!({"parentSize": p.size, "completedNodes": p.count(), "totalNodes": p.total})),
         "render3dMs": shown.view3d.render_ms,
         "toasts": toasts.iter().map(|card| json!({
             "text": card.toast.message.as_str(),
@@ -878,9 +879,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
                 return err("exporting geometry by path needs the desktop app");
             }
         }
-        "view.2d.copyImage" => {
-            app.view2d.shown.as_ref().map(|(width, height, pixels)| DisplaySnapshot::image(*width, *height, pixels.clone(), app.view2d.shown_premultiplied))
-        }
+        "view.2d.copyImage" => match crate::view2d::copy_snapshot(app) {
+            Ok(snapshot) => snapshot,
+            Err(message) => return err(message),
+        },
         _ => return err(format!("unknown display command `{id}`")),
     };
     let Some(snapshot) = snapshot else { return err("that view has not drawn anything yet") };
@@ -1069,9 +1071,9 @@ mod tests {
         let ctx = egui::Context::default();
         app.ui.prefs.ui_scale = 1.5;
         app.ui.prefs.autosave_minutes = 9;
-        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"thumbnails": false}}));
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"snapToGrid": false}}));
         assert_eq!(r["ok"], json!(true), "{r}");
-        assert!(!app.ui.prefs.thumbnails);
+        assert!(!app.ui.prefs.snap_to_grid);
         assert_eq!(app.ui.prefs.ui_scale, 1.5);
         assert_eq!(app.ui.prefs.autosave_minutes, 9);
     }
@@ -1114,15 +1116,15 @@ mod tests {
         assert_eq!(fill(&mut app), cyan, "an unknown accent shows the theme's own");
     }
 
-    /// Guards `ui.set` on engine-backed preferences (review on #347): the engine takes the new preview size at once,
+    /// Guards `ui.set` on engine-backed preferences (review on #347): the engine takes the new grid size at once,
     /// without a Preferences Apply.
     #[test]
     fn ui_set_applies_engine_backed_preferences() {
         let mut app = app();
         let ctx = egui::Context::default();
-        let reply = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"previewSize": 1024}}));
+        let reply = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"gridSize": 48}}));
         assert_eq!(reply["ok"], json!(true), "{reply}");
-        assert_eq!(app.session.preview_size, Some(1024));
+        assert_eq!(app.session.grid_size, 48);
     }
 
     #[test]
@@ -1159,6 +1161,28 @@ mod tests {
     }
 
     #[test]
+    fn cook_controls_restore_the_budget_and_route_through_the_session() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let update = json!({"id":"session.resources","params":{"cacheMib":0,"gpuFilters":false}});
+        let reply = handle(&mut app, &ctx, "command.run", &update);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(app.ui.prefs.cook_resources, app.session.cook_resources);
+        let saved: crate::UiState = serde_json::from_value(serde_json::to_value(&app.ui).unwrap()).unwrap();
+        let mut restored = MaterialCraftApp::headless(materialcraft_engine::sample_session(), saved);
+        restored.session.graph_mut().unwrap().size = [5; 2];
+        restored.session.cook();
+        assert!(restored.session.blur_executor.is_none());
+        assert!(restored.session.cache.lock().unwrap().is_empty());
+
+        let reply = handle(&mut restored, &ctx, "ui.set", &json!({"prefs":{"cookResources":{"cacheMib":16}}}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        restored.session.cook();
+        assert!(!restored.session.cache.lock().unwrap().is_empty());
+        assert!(!restored.session.cook_resources.gpu_filters);
+    }
+
+    #[test]
     fn ui_set_clamps_camera_zoom() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -1167,14 +1191,14 @@ mod tests {
         assert!(app.ui.graph_camera.zoom > 0.0);
         assert!(app.ui.image_camera.zoom > 0.0);
         let c = &app.ui.graph_camera;
-        assert!((c.pan[0] + 100.0 / c.zoom).is_finite());
+        assert!((c.pan[0] + 100.0 / f64::from(c.zoom)).is_finite());
     }
 
     #[test]
     fn session_inspect_panic_returns_error_and_resets_cook_state() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.session.preview_size = Some(64);
+        app.session.graph_mut().unwrap().size = [6; 2];
         app.session.cook();
         let valid_graph = app.session.graph;
         app.session.graph = app.session.graph.wrapping_add(1_000);

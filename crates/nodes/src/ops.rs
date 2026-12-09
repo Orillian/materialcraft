@@ -289,6 +289,8 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0)]
 }
 
+/// The stored blend mode that interpolates all channels directly
+pub const SWITCH_BLEND_MODE: i32 = 7;
 pub const BLEND_MODES: &[&str] = &[
     "Copy",
     "Add (Linear dodge)",
@@ -364,7 +366,7 @@ pub fn blend_channel(mode: i32, b: f32, f: f32) -> f32 {
 /// `blend_alpha`: composite coverage; false preserves background alpha.
 #[inline]
 pub fn blend_px(mode: i32, bg: [f32; 4], fg: [f32; 4], opacity: f32, color_blending: i32, blend_alpha: bool, clamp: bool) -> [f32; 4] {
-    if mode == 7 {
+    if mode == SWITCH_BLEND_MODE {
         // Switch interpolates each channel directly, including alpha.
         let mut out = if opacity > 0.0 && opacity < 1.0 {
             // Fractional weights flush subnormals before multiplication, after the first product and after the final add.

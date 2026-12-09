@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use craft_behavior::PixelSize;
 use craft_host::queue::Cancel;
-use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails, thumb_image};
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
 use materialcraft_engine::NodeLibrary;
@@ -23,8 +24,17 @@ pub struct Thumbs {
 
 /// A cooked graph image as an egui thumbnail, in its stored display space.
 pub fn color_image(img: &Image, side: u32) -> ColorImage {
-    let small = img.resize(side, side, true);
-    ColorImage::from_rgba_unmultiplied([side as usize, side as usize], &crate::graph_pixels::rgba8(&small, true))
+    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
+    if img.width().is_multiple_of(side) && img.height().is_multiple_of(side) {
+        // Integer reductions use the texture's area average, including fine details between texel centres
+        let small = img.resize(side, side, true);
+        return ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true));
+    }
+    // A node face's small bilinear pass can sample directly on the UI thread while the graph's pixel workers are busy
+    let scale = 1.0 / side as f32;
+    thumb_image(PixelSize::new(side, side), side, |x, y| {
+        img.sample((x as f32 + 0.5) * scale, (y as f32 + 0.5) * scale, true).map(crate::graph_pixels::stored_byte)
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -77,7 +87,6 @@ pub enum LibraryThumb {
 /// Renders the library's pictures in the background.
 pub struct LibrarySource {
     library: Arc<NodeLibrary>,
-    generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
 }
@@ -87,7 +96,7 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
         match key {
             // Native node previews come from the built-in catalog, which a library reload does not change
             LibraryThumb::Node(_) => Revision::new(0),
-            LibraryThumb::Graph { .. } => Revision::new(self.generation),
+            LibraryThumb::Graph { package, graph } => Revision::new(self.library.preview_revision(package, graph)),
         }
     }
 
@@ -175,7 +184,6 @@ fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture
     let mut session = materialcraft_engine::Session::new(materialcraft_engine::core::Package::new("t"));
     session.pkg.graphs.push(materialcraft_engine::samples::template(id, "t", 8).map_err(|_| LoadFailure::Missing)?);
     session.material_preview = materialcraft_engine::MaterialPreview::for_graph(&session.pkg, 0);
-    session.preview_size = Some(256);
     session.cook();
     let maps = materialcraft_render::Maps::from_usages(session.material_maps());
     let rgba = materialcraft_render::render_cancellable(&scene, &maps, &light, &settings, side, side, cancel.flag()).ok_or(LoadFailure::Missing)?;
@@ -205,12 +213,10 @@ impl Thumbs {
         Thumbnails::in_context(ctx, "materialcraft-template-thumbs", ThumbnailOptions::new().max_side(96))
     }
 
-    /// The source that renders the library's pictures from `library`; `generation` is the session's
-    /// `library_generation`, so a reload re-renders graph pictures while the old ones stand in.
-    pub fn library_source(&self, library: &Arc<NodeLibrary>, generation: u64) -> LibrarySource {
+    /// The source that renders pictures from the installed library.
+    pub fn library_source(&self, library: &Arc<NodeLibrary>) -> LibrarySource {
         LibrarySource {
             library: Arc::clone(library),
-            generation,
             #[cfg(not(target_arch = "wasm32"))]
             persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
         }
@@ -314,4 +320,21 @@ fn render_native(id: &str, side: u32) -> Option<Vec<u8>> {
 
     let images = (def.cook)(&ctx).ok()?;
     Some(crate::graph_pixels::rgba8(&images.first()?.resize(side, side, true), true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_faces_preserve_filtered_pixels_and_alpha_at_each_thumbnail_size() {
+        for kind in [Kind::Gray, Kind::Color] {
+            let image = Image::generate_uv(6, 4, kind, |u, v| [u * v, 1.0 - v, u, v]);
+            for side in [2, 5, 9] {
+                let resized = image.resize(side, side, true);
+                let expected = ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&resized, true));
+                assert_eq!(color_image(&image, side), expected);
+            }
+        }
+    }
 }

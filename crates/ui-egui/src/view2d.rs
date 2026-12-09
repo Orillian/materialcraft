@@ -94,10 +94,23 @@ fn shown_name(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId) 
 
 /// The shown image's rect, computed from the `ImageCamera` view in `area`; `None` with no image.
 pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
-    let (_, image) = app.session.view2d_image()?;
-    let view = viewport::image_view(app, area, image);
-    let far = Point::new(f64::from(image.width()), f64::from(image.height()));
+    let size = Shown::current(app)?.size;
+    let view = viewport::image_view(app, area, size);
+    let far = Point::new(f64::from(size[0]), f64::from(size[1]));
     Some(Rect::from_two_pos(view.to_screen(Point::ZERO), view.to_screen(far)))
+}
+
+/// The exact displayed frame for clipboard callers, including commands received between draw passes
+pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcraft_engine::DisplaySnapshot>, &'static str> {
+    let Some(shown) = Shown::current(app) else { return Ok(None) };
+    if shown.refining_to.is_some() {
+        return Err(tr("The full-resolution image is not ready yet"));
+    }
+    let Some((width, height, pixels)) = &app.view2d.shown else { return Ok(None) };
+    if app.view2d.resize_source.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
+        return Err(tr("The updated image has not been drawn yet"));
+    }
+    Ok(Some(materialcraft_engine::DisplaySnapshot::image(*width, *height, pixels.clone(), app.view2d.shown_premultiplied)))
 }
 
 /// Runs the 2D view's command `id` (`view2d.fit`, `view2d.tiled`, `view2d.channel.*`); true when the id was its own.
@@ -190,9 +203,9 @@ fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: b
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_image(app: &mut MaterialCraftApp) {
-    let Some((node, image)) = app.session.view2d_image().map(|(node, image)| (node, image.clone())) else { return };
-
-    let name = shown_name(app, node).unwrap_or_else(|| "image".into());
+    let Some(shown) = Shown::current(app).filter(|image| image.refining_to.is_none()) else { return };
+    let image = shown.image;
+    let name = shown_name(app, shown.node).unwrap_or_else(|| "image".into());
     let dialog =
         craft_host::PickRequest::save("export").file_name(format!("{name}.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveImage(Box::new(image)));

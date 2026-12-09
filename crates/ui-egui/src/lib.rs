@@ -15,6 +15,7 @@ mod commands;
 pub mod control;
 mod control_hooks;
 pub mod cook;
+mod cook_progress;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
 pub mod docking;
@@ -24,6 +25,8 @@ pub mod export;
 pub mod function;
 pub mod graph;
 mod graph_drag_payload;
+#[cfg(not(target_arch = "wasm32"))]
+mod screen_preview;
 use materialcraft_engine::graph_pixels;
 mod help_links;
 mod history;
@@ -37,7 +40,6 @@ pub mod menus;
 mod new_graph_dialog;
 mod node_shortcuts;
 pub mod os_window;
-mod preview_resolution;
 #[path = "property/mod.rs"]
 pub mod properties;
 mod settings;

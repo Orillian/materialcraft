@@ -106,7 +106,7 @@ fn ranges(exposed: &ExposedParameter, value: f64) -> (RangeInclusive<f64>, Optio
     }
     // Reversed limits are ordered here so that widening keeps a track.
     let (low, high) = (min.min(max), min.max(max));
-    (low.min(value)..=high.max(value), Some(f64::MIN..=f64::MAX))
+    (low.min(value)..=high.max(value), Some(f64::NEG_INFINITY..=f64::INFINITY))
 }
 
 /// The input's step as the decimal it was written as: an `f32` step widened as is reads 0.1 as 0.100000001490116, and

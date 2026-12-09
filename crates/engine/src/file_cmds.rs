@@ -70,7 +70,7 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     } else {
         TEMPLATES.iter().find(|entry| entry.0 == template_id).map_or("Graph", |entry| entry.1)
     };
-    let width = u64p(parameters, "size").unwrap_or(1024);
+    let width = u64p(parameters, "size").unwrap_or(u64::from(materialcraft_core::DEFAULT_PARENT_SIZE));
     let height = u64p(parameters, "height").unwrap_or(width);
     let [width_log2, height_log2] = [width, height].map(Graph::parent_size_log2);
     let base = strp(parameters, "name").map(str::to_string).unwrap_or_else(|| label.replace(' ', "_"));
@@ -131,7 +131,7 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
 
 fn new_package(s: &mut Session, p: &J) -> Result<J> {
     let mut pkg = Package::new(strp(p, "name").unwrap_or("Untitled package"));
-    pkg.graphs.push(template("pbr", "New_graph", 10)?);
+    pkg.graphs.push(template("pbr", "New_graph", materialcraft_core::DEFAULT_PARENT_SIZE.ilog2())?);
     s.open_package(pkg, None)?;
     Ok(json!({"name": s.pkg.name}))
 }
@@ -447,12 +447,21 @@ fn save(_: &mut Session, _: &J) -> Result<J> {
 /// Cook the requested graph at full size and encode its requested outputs (`pattern` names files)
 pub fn export_outputs(s: &Session, request: &ExportRequest) -> Result<Vec<Exported>> {
     let options = crate::MaterialOptions { size: request.size, ..Default::default() };
-    let cooked = options.cook(s, request.graph, request.outputs.as_deref(), None)?;
-    encode_outputs(s.pkg.graph(request.graph)?, &cooked, request)
+    let cooked = options.cook_outputs(s, request.graph, request.outputs.as_deref())?;
+    let mut files = Vec::new();
+    encode_outputs(s.pkg.graph(request.graph)?, &cooked, request, &mut |file| {
+        files.push(file);
+        Ok(())
+    })?;
+    Ok(files)
 }
 
-pub(crate) fn encode_outputs(graph: &materialcraft_core::Graph, cooked: &materialcraft_eval::Cooked, request: &ExportRequest) -> Result<Vec<Exported>> {
-    let mut files = Vec::new();
+pub(crate) fn encode_outputs(
+    graph: &materialcraft_core::Graph,
+    cooked: &materialcraft_eval::Cooked,
+    request: &ExportRequest,
+    emit: &mut dyn FnMut(Exported) -> Result<()>,
+) -> Result<()> {
     let mut names = std::collections::HashSet::new();
     for (id, usage, identifier, image) in materialcraft_eval::outputs(graph, cooked) {
         let Some(image) = image.filter(|_| request.includes(&identifier)) else { continue };
@@ -462,9 +471,7 @@ pub(crate) fn encode_outputs(graph: &materialcraft_core::Graph, cooked: &materia
             return Err(bad("file.export", format!("duplicate export filename `{file}`: use unique output identifiers or a different filename pattern")));
         }
 
-        let node = graph.node(id)?;
-        let output_format = if node.base.format == materialcraft_core::OutputFormat::Inherit { graph.format } else { node.base.format };
-        let depth = request.depth.unwrap_or_else(|| Depth::from_format(output_format));
+        let depth = request.depth.unwrap_or_else(|| Depth::from_format(cooked.nodes.get(&id).map_or(graph.format, |result| result.base.format)));
 
         // Keep grayscale float exports scene-linear unless the caller picks a color space
         let srgb = request.color_space(&identifier, usage).encodes_srgb()
@@ -472,39 +479,41 @@ pub(crate) fn encode_outputs(graph: &materialcraft_core::Graph, cooked: &materia
                 && matches!(request.format.as_str(), "exr" | "hdr")
                 && !request.color_spaces.contains_key(&identifier));
         let bytes = encode(image, &request.format, depth, srgb)?;
-        files.push(Exported { file, bytes });
+        emit(Exported { file, bytes })?;
     }
 
-    if files.is_empty() {
+    if names.is_empty() {
         let reason = if request.outputs.is_some() { "the selected outputs are not connected" } else { "the graph has no connected output nodes" };
         return Err(bad("file.export", reason));
     }
 
-    Ok(files)
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn export(s: &mut Session, p: &J) -> Result<J> {
     let dir = strp(p, "dir").ok_or_else(|| bad("file.export", "`dir` is required"))?;
-    let (files, mut report) = crate::material_bake::export(s, p, crate::material_bake::read_input)?;
     let folder = std::path::Path::new(dir);
-    std::fs::create_dir_all(folder).map_err(|error| bad("file.export", format!("{dir}: {error}")))?;
-
-    // Check every name first so a rejected export leaves the folder untouched
-    if p.get("profile").and_then(J::as_str) != Some("materialx")
-        && let Some(existing) = files.iter().find(|exported| folder.join(&exported.file).exists())
-    {
-        return Err(bad(
-            "file.export",
-            format!("duplicate export filename `{}`: use unique output identifiers or a different filename pattern", existing.file),
-        ));
-    }
-
+    let replace = p.get("profile").and_then(J::as_str) == Some("materialx");
+    let mut staged = Vec::new();
+    let mut report = crate::material_bake::export_to(s, p, crate::material_bake::read_input, &mut |file| {
+        if staged.is_empty() {
+            std::fs::create_dir_all(folder).map_err(|error| bad("file.export", format!("{dir}: {error}")))?;
+        }
+        let path = folder.join(&file.file);
+        if !replace && path.exists() {
+            return Err(bad(
+                "file.export",
+                format!("duplicate export filename `{}`: use unique output identifiers or a different filename pattern", file.file),
+            ));
+        }
+        staged.push((path.display().to_string(), materialcraft_formats::StagedFile::write(&path, &file.bytes)?));
+        Ok(())
+    })?;
     let mut written = Vec::new();
-    for exported in files {
-        let path = folder.join(&exported.file);
-        materialcraft_formats::write_atomic(&path, &exported.bytes)?;
-        written.push(path.display().to_string());
+    for (name, file) in staged {
+        file.publish(replace)?;
+        written.push(name);
     }
     s.log(format!("Exported {} files to {dir}", written.len()));
     report["files"] = json!(written);

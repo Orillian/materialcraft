@@ -40,7 +40,7 @@ impl LoopSum {
             let op = ops.get(index)?;
             // A shared read, a second write or a callee that sees the sum can change a later term or the exit.
             if (index != read && index != write && refers_to(op, name))
-                || op.call.as_ref().is_some_and(|call| call_uses(&call.program, name))
+                || op.call.as_ref().is_some_and(|call| super::with_call_stack(|| call_uses(&call.program, name)))
                 || op
                     .inputs
                     .iter()
@@ -71,7 +71,7 @@ fn refers_to(op: &Instruction, name: &str) -> bool {
 
 fn call_uses(program: &Program, name: &str) -> bool {
     // Calls have already passed the compiler's depth and expanded instruction limits.
-    program.instructions.iter().any(|op| refers_to(op, name) || op.call.as_ref().is_some_and(|call| call_uses(&call.program, name)))
+    program.instructions.iter().any(|op| refers_to(op, name) || op.call.as_ref().is_some_and(|call| super::with_call_stack(|| call_uses(&call.program, name))))
 }
 
 pub(super) struct SumCycle {

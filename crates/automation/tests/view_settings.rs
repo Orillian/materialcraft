@@ -5,7 +5,7 @@ use serde_json::json;
 #[test]
 fn headless_graph_previews_use_the_selected_display_encoding() {
     let mut headless = Headless::new(new_session(), Filesystem::Denied);
-    headless.session.preview_size = Some(16);
+    headless.session.graph_mut().unwrap().size = [4; 2];
     let source = headless.command_run("graph.node.add", json!({"def": "uniform", "params": {"color": [0.2, 0.4, 0.8, 1.0]}})).unwrap();
     headless.command_run("view.2d", json!({"node": source["id"]})).unwrap();
     let options = RenderOptions { view: Some("2d".into()), width: Some(16), height: Some(16), ..Default::default() };

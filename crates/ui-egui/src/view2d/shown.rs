@@ -7,8 +7,12 @@ use crate::MaterialCraftApp;
 pub(super) struct Shown {
     pub(super) node: NodeId,
     pub(super) image: Image,
+    /// Display and navigation extent for the current request. The cooked image retains its original size
+    pub(super) size: [u32; 2],
     /// Identifies the cooked image: its result, its size and its port
     pub(super) key: u64,
+    pub(super) refining_to: Option<[u32; 2]>,
+    pub(super) draft: bool,
     /// The largest whole value of the image's format; float formats have none
     pub(super) levels: Option<u32>,
     /// Bits per channel, as the size line names them
@@ -17,21 +21,53 @@ pub(super) struct Shown {
 
 impl Shown {
     pub(super) fn current(app: &MaterialCraftApp) -> Option<Shown> {
-        let (node, image) = app.session.view2d_image()?;
-        let result = app.session.cooked.nodes.get(&node);
-        let format = result.map_or(OutputFormat::U16, |result| result.base.format);
+        let (node, port) = app.session.view2d_target()?;
+        let progress = crate::cook::progress(app);
+        let exact = progress.and_then(|p| p.pictures.get(&node));
+        let screen = progress.and_then(|p| p.screen.as_ref()).filter(|(id, result)| {
+            if *id != node {
+                return false;
+            }
+            // A manual zoom also gains from a new draft when the previous render had fewer texels
+            app.ui.image_camera.fit
+                || result.outputs.get(port).and_then(|o| o.as_image()).zip(app.session.cooked.image(node, port)).is_some_and(|(draft, old)| {
+                    draft.width() >= old.width() && draft.height() >= old.height() && (draft.width() > old.width() || draft.height() > old.height())
+                })
+        });
+        let result = exact.or_else(|| screen.map(|(_, result)| result)).or_else(|| app.session.cooked.nodes.get(&node))?;
+        let get = |port: usize| result.outputs.get(port)?.as_image().map(|image| (port, image));
+        let (port, image) = get(port).or_else(|| get(0))?;
+        let base = result.output_base(port)?;
+        let format = base.format;
         let levels = match format {
             OutputFormat::U8 => Some(u32::from(u8::MAX)),
             OutputFormat::Inherit | OutputFormat::U16 => Some(u32::from(u16::MAX)),
             OutputFormat::F16 | OutputFormat::F32 => None,
         };
         // The cooked key alone does not name the size or the port
-        let key = result.map_or(0, |result| result.key)
-            ^ u64::from(image.width()).rotate_left(16)
-            ^ u64::from(image.height())
-            ^ (app.session.view2d.port as u64).wrapping_mul(0x9e37);
+        let key = result.key ^ u64::from(image.width()).rotate_left(16) ^ u64::from(image.height()) ^ (port as u64).wrapping_mul(0x9e37);
 
-        Some(Shown { node, image: image.clone(), key, levels, bits: format.bits() })
+        let parent = app.session.graph().ok()?.parent_size_px();
+        let pixels = [image.width(), image.height()];
+        let (size, refining_to) = if exact.is_some() {
+            (pixels, None)
+        } else if screen.is_some() {
+            (base.size, Some(parent))
+        } else if let Some(previous) = app.session.cooked.parent_size.filter(|previous| *previous != parent) {
+            let extent = if base.scales_with_parent {
+                std::array::from_fn(|axis| {
+                    let shift = (parent[axis].ilog2() as i32 - previous[axis].ilog2() as i32).saturating_add(base.size_underflow[axis]);
+                    let maximum = f64::from(1u32 << materialcraft_engine::core::MAX_SIZE_LOG2);
+                    (f64::from(pixels[axis]) * 2f64.powi(shift)).round().clamp(1.0, maximum) as u32
+                })
+            } else {
+                pixels
+            };
+            (extent, Some(parent))
+        } else {
+            (pixels, None)
+        };
+        Some(Shown { node, image: image.clone(), size, key, levels, bits: format.bits(), refining_to, draft: exact.is_none() && screen.is_some() })
     }
 
     /// Bits per channel a histogram of this image counts in by default
@@ -41,5 +77,82 @@ impl Shown {
             Some(_) => 16,
             None => 32,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use materialcraft_engine::core::{Graph, Package, ParameterInheritance, Value};
+
+    #[test]
+    fn a_resized_instance_previews_each_port_at_its_own_extent() {
+        use materialcraft_engine::core::SizeMode;
+
+        let mut child = Graph::new("Maps");
+        for name in ["fixed", "relative"] {
+            let source = child.add_node("uniform", [0.0; 2]);
+            let base = &mut child.node_mut(source).unwrap().base;
+            (base.size_mode, base.size) = if name == "fixed" { (SizeMode::Absolute, [4, 3]) } else { (SizeMode::RelativeToParent, [-1, 0]) };
+            let output = child.add_node("output", [0.0; 2]);
+            child.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+            child.connect(source, "output", output, "input").unwrap();
+        }
+        let mut graph = Graph::new("Parent");
+        graph.size = [5, 3];
+        let instance = graph.add_node("graph_instance", [0.0; 2]);
+        graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(child.name.clone()));
+        let mut package = Package::new("Maps");
+        package.graphs.extend([graph, child]);
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), crate::UiState::default());
+        app.session.view2d.node = Some(instance);
+        app.session.cook();
+        app.run("graph.size", serde_json::json!({"width": 16, "height": 32})).unwrap();
+
+        let oracle = app.session.cook_full(app.session.graph);
+        for port in 0..2 {
+            app.session.view2d.port = port;
+            let shown = Shown::current(&app).unwrap();
+            let exact = oracle.image(instance, port).unwrap();
+            assert_eq!([shown.image.width(), shown.image.height()], [16, 8], "both source textures had the same extent");
+            assert_eq!(shown.size, [exact.width(), exact.height()]);
+            assert_eq!(shown.refining_to, Some([16, 32]));
+        }
+    }
+
+    #[test]
+    fn size_line_and_histogram_follow_the_displayed_instance_port() {
+        let mut child = Graph::new("Buffers");
+        for (name, format) in [("mask", OutputFormat::U8), ("height", OutputFormat::F32)] {
+            let source = child.add_node("uniform", [0.0; 2]);
+            let output = child.add_node("output", [0.0; 2]);
+            let node = child.node_mut(output).unwrap();
+            node.params.insert("identifier".into(), Value::Text(name.into()));
+            node.base.format = format;
+            node.base.format_mode = ParameterInheritance::Absolute;
+            child.connect(source, "output", output, "input").unwrap();
+        }
+        let mut parent = Graph::new("Viewer");
+        let instance = parent.add_node("graph_instance", [0.0; 2]);
+        parent.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(child.name.clone()));
+        let mut package = Package::new("Precision");
+        package.graphs.extend([parent, child]);
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), crate::UiState::default());
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.cook();
+        app.session.view2d.node = Some(instance);
+        let ports = materialcraft_engine::eval::ports(&app.session.pkg, app.session.graph().unwrap(), app.session.graph().unwrap().node(instance).unwrap()).1;
+        for (port, definition) in ports.iter().enumerate() {
+            app.session.view2d.port = port;
+            let shown = Shown::current(&app).unwrap();
+            let expected = if definition.id == "mask" { OutputFormat::U8 } else { OutputFormat::F32 };
+            assert_eq!(shown.bits, expected.bits());
+            assert_eq!(shown.histogram_bits(), if expected == OutputFormat::U8 { 8 } else { 32 });
+        }
+        app.session.view2d.port = 0;
+        let first = Shown::current(&app).unwrap();
+        app.session.view2d.port = ports.len();
+        let fallback = Shown::current(&app).unwrap();
+        assert_eq!((fallback.bits, fallback.key), (first.bits, first.key));
     }
 }

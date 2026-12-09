@@ -81,9 +81,29 @@ impl Session {
         if self.view_outputs_on_open && self.graph().is_ok_and(|graph| graph.function.is_none()) {
             self.material_preview = MaterialPreview::for_graph(&self.pkg, self.graph);
         }
+        self.select_cooked_graph();
+    }
+
+    /// Node identifiers are local to a graph. Only a preview published for this graph can fill its editor.
+    pub(crate) fn select_cooked_graph(&mut self) {
+        if self.cooked_graph == Some(self.graph) {
+            return;
+        }
+        let selected = self.material_cooked.remove(&self.graph);
+        let keep = self.material_preview.graphs();
+        self.material_cooked.retain(|graph, _| keep.contains(graph));
+        let old = std::mem::take(&mut self.cooked);
+        if let Some(graph) = self.cooked_graph.take().filter(|graph| keep.contains(graph)) {
+            self.material_cooked.insert(graph, old);
+        }
+        if let Some(cooked) = selected {
+            self.cooked = cooked;
+            self.cooked_graph = Some(self.graph);
+        }
     }
 
     pub(crate) fn clear_preview_results(&mut self) {
+        self.cooked = Default::default();
         self.cooked_graph = None;
         self.material_cooked.clear();
     }

@@ -39,7 +39,7 @@ fn bundled_voronoi_bitmaps_load_the_shared_resource_and_survive_portable_saving(
     }
     package.graphs.push(graph);
     let mut session = Session::with_library(package, std::sync::Arc::new(Default::default()));
-    session.preview_size = Some(64);
+    session.graph_mut().unwrap().size = [6; 2];
     let cooked = session.cook().clone();
     for node in &session.pkg.graphs[0].nodes {
         assert!(cooked.nodes[&node.id].error.is_none());
@@ -208,4 +208,35 @@ fn verify_library_resources(root: &std::path::Path) {
     std::fs::write(&local, sbs::write_sbs(&resource_package("sbs://resources/tile.svg")).unwrap()).unwrap();
     file_cmds::open_file(&mut session, local.to_str().unwrap()).unwrap();
     assert_eq!(session.pkg.resources[0].bytes.as_slice(), TILE);
+}
+
+#[test]
+fn reload_reuses_unchanged_packages_and_rechecks_missing_and_changed_sidecars() {
+    with_library_files("reload_reuses_unchanged_packages_and_rechecks_missing_and_changed_sidecars", |root| {
+        use materialcraft_engine::NodeLibrary;
+        use std::sync::Arc;
+        let old = NodeLibrary::shared();
+        let key = "sbs://nested/source.sbs";
+        let other = "sbs://functions.sbs";
+        let unchanged = NodeLibrary::reload();
+        assert!(Arc::ptr_eq(&old.packages[key], &unchanged.packages[key]));
+
+        let tile = root.join("assets/sbs/nested/resources/tile.svg");
+        std::fs::remove_file(&tile).unwrap();
+        let missing = NodeLibrary::reload();
+        assert!(!Arc::ptr_eq(&old.packages[key], &missing.packages[key]));
+        let changed = std::str::from_utf8(TILE).unwrap().replace("red", "tan");
+        assert_ne!(changed.as_bytes(), TILE);
+        std::fs::write(&tile, &changed).unwrap();
+        let restored = NodeLibrary::reload();
+        assert_eq!(restored.packages[key].resources[0].bytes.as_slice(), changed.as_bytes());
+        assert!(Arc::ptr_eq(&old.packages[other], &restored.packages[other]));
+
+        let mut changed_source = resource_package("resources/tile.svg");
+        changed_source.graphs[0].name = "Revised".into();
+        std::fs::write(root.join("assets/sbs/nested/source.sbs"), sbs::write_sbs(&changed_source).unwrap()).unwrap();
+        let revised = NodeLibrary::reload();
+        assert!(revised.packages[key].graph_by_name("Revised").is_some());
+        assert!(Arc::ptr_eq(&restored.packages[other], &revised.packages[other]));
+    });
 }

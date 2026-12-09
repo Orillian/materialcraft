@@ -17,32 +17,39 @@ pub fn output_name(pattern: &str, graph: &str, identifier: &str, usage: &str) ->
 /// Write `bytes` to `path` through a temporary file and a rename, so a failed write never leaves a truncated file behind
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("out");
-    let mut file = None;
-    let mut tmp = std::path::PathBuf::new();
-    for attempt in 0..100u32 {
-        tmp = parent.join(format!(".{name}.{}.{attempt}.tmp", std::process::id()));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            Ok(opened) => {
-                file = Some(opened);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(FormatError::Io(format!("{}: {e}", tmp.display()))),
+    StagedFile::write(path, bytes)?.publish(true)
+}
+
+/// A complete file beside its destination. An abandoned batch cleans up unpublished files on drop.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct StagedFile {
+    destination: std::path::PathBuf,
+    temporary: tempfile::TempPath,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StagedFile {
+    pub fn write(path: &std::path::Path, bytes: &[u8]) -> Result<Self> {
+        use std::io::Write;
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".materialcraft-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // As with a normal output file, the process umask selects the final permissions.
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
         }
+        let error = |e: std::io::Error| FormatError::Io(format!("{}: {e}", path.display()));
+        let mut file = builder.tempfile_in(parent).map_err(error)?;
+        file.write_all(bytes).and_then(|_| file.as_file().sync_all()).map_err(error)?;
+        Ok(Self { destination: path.to_owned(), temporary: file.into_temp_path() })
     }
-    let Some(mut file) = file else {
-        return Err(FormatError::Io(format!("{}: could not create a temporary file", path.display())));
-    };
-    let res = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    let res = res.and_then(|_| std::fs::rename(&tmp, path));
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+
+    pub fn publish(self, replace: bool) -> Result<()> {
+        let result = if replace { self.temporary.persist(&self.destination) } else { self.temporary.persist_noclobber(&self.destination) };
+        result.map_err(|error| FormatError::Io(format!("{}: {}", self.destination.display(), error.error)))
     }
-    res.map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))
 }
 
 #[cfg(all(test, unix))]

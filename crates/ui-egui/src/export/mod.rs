@@ -257,6 +257,7 @@ fn export(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
         app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
         return false;
     }
+    crate::edit_commit::flush_pending_text(app);
     match app.ui.export_tab {
         ExportTab::MaterialX | ExportTab::Mcmat => publish(app, settings),
         ExportTab::FromGraph => {
@@ -307,12 +308,24 @@ fn export_images(app: &mut MaterialCraftApp, settings: &ExportSettings, graphs: 
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut files = 0;
-        for request in requests {
-            let Some(result) = app.run("file.export", request) else { return false };
-            files += result["files"].as_array().map_or(0, Vec::len);
+        if app.material_export.busy() {
+            app.toast(tr("An export is running"), true);
+            return false;
         }
-        app.toast(format!("{} {files} {}", tr("Exported"), tr("files")), false);
+        app.material_export.submit(&app.session, move |session| {
+            let mut count = 0;
+            for request in requests {
+                match materialcraft_engine::execute(session, "file.export", &request) {
+                    Ok(result) => count += result["files"].as_array().map_or(0, Vec::len),
+                    Err(error) if count > 0 => {
+                        return Err(crate::i18n::trf("Exported {count} files. {error}", &[("count", &count), ("error", &error)]));
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Ok(crate::i18n::trf("Exported {count} files", &[("count", &count)]))
+        });
+        app.toast(tr("Exporting images"), false);
         true
     }
 }
@@ -354,7 +367,7 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if app.material_export.busy() {
-            app.toast(tr("A material export is running"), true);
+            app.toast(tr("An export is running"), true);
             return false;
         }
 
@@ -363,9 +376,9 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
             return false;
         }
 
-        let package = app.session.pkg.clone();
-        let environment = app.session.environment;
-        app.material_export.submit(command, params, package, environment);
+        app.material_export.submit(&app.session, move |session| {
+            materialcraft_engine::execute(session, command, &params).map(|report| material_export_message(&report)).map_err(|error| error.to_string())
+        });
         app.toast(tr("Exporting material"), false);
         true
     }
@@ -379,14 +392,10 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
                 Value::Null
             })
         } else {
-            materialcraft_engine::material_bake::export(&app.session, &params, materialcraft_engine::material_bake::read_input)
-                .map_err(|e| e.to_string())
-                .and_then(|(files, report)| {
-                    let files = files.into_iter().map(|f| (f.file, f.bytes)).collect::<Vec<_>>();
-                    let zip = crate::web_files::zip_files(&files)?;
-                    crate::web_files::download(app, &format!("{name}_materialx.zip"), zip);
-                    Ok(report)
-                })
+            crate::web_files::export_download(&app.session, &params, format!("{name}_materialx.zip"), true).map(|(file, bytes, report)| {
+                crate::web_files::download(app, &file, bytes);
+                report
+            })
         };
         match result {
             Ok(report) => {
@@ -404,24 +413,30 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
     }
 }
 
-/// Toast each material export that finished since the last pass
+/// Report each export that finished since the last pass
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
     // A refused worker spawn leaves the export queued with no lane; without this `busy()` refuses every later export
     app.material_export.queue.resume();
     while let Some(done) = app.material_export.queue.try_recv() {
         match done.result {
-            Ok(report) => app.toast(material_export_message(&report), false),
-            Err(error) => app.toast(error, true),
+            Ok(message) => app.toast(message, false),
+            Err(error) => {
+                if app.material_export.quit_after_export {
+                    app.material_export.quit_after_export = false;
+                    app.quit_confirmed = false;
+                }
+                app.toast(error, true);
+            }
         }
     }
 }
 
-/// The material export jobs: each runs `materialcraft_engine::execute` on a fresh `Session` through a host
-/// `JobQueue`, and `poll` drains the results into toasts.
+/// One submitted image batch or material publication, including its completion message.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct PublishJobs {
-    queue: craft_host::queue::JobQueue<(), Result<Value, String>>,
+    queue: craft_host::queue::JobQueue<(), Result<String, String>>,
+    pub(crate) quit_after_export: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -429,7 +444,7 @@ impl PublishJobs {
     /// A queue that runs its jobs on `jobs` and wakes the UI through `wake` when one finishes.
     pub(crate) fn new(jobs: std::sync::Arc<dyn craft_host::Jobs>, wake: craft_host::Wake) -> Self {
         let options = craft_host::queue::QueueOptions { lanes: 1, name: "materialcraft-publish", ..craft_host::queue::QueueOptions::default() };
-        Self { queue: craft_host::queue::JobQueue::new(jobs, wake, options) }
+        Self { queue: craft_host::queue::JobQueue::new(jobs, wake, options), quit_after_export: false }
     }
 
     /// True while a job is queued, running or finished and not yet drained, so a second export is refused.
@@ -438,21 +453,9 @@ impl PublishJobs {
         counts.queued + counts.running + counts.finished > 0
     }
 
-    /// Queues one export command on a fresh session holding `package`.
-    pub(crate) fn submit(
-        &self,
-        command: &'static str,
-        params: Value,
-        package: materialcraft_engine::core::Package,
-        env: materialcraft_engine::core::EvaluationEnvironment,
-    ) {
-        self.queue.submit((), craft_host::queue::Priority::VISIBLE, move |_| {
-            reported(|| {
-                let mut session = materialcraft_engine::Session::new(package);
-                session.environment = env;
-                materialcraft_engine::execute(&mut session, command, &params).map_err(|e| e.to_string())
-            })
-        });
+    fn submit(&self, source: &materialcraft_engine::Session, job: impl FnOnce(&mut materialcraft_engine::Session) -> Result<String, String> + Send + 'static) {
+        let snapshot = source.export_snapshot();
+        self.queue.submit((), craft_host::queue::Priority::VISIBLE, move |_| reported(|| job(&mut snapshot())));
     }
 
     /// True while an export waits for a worker: one the host could not start is started by a later pass.
@@ -468,8 +471,8 @@ pub(crate) const RETRY_AFTER: std::time::Duration = std::time::Duration::from_mi
 /// The outcome of `job`; a panic in it is an error to toast, as the queue would otherwise file no result and the
 /// export would vanish without a word.
 #[cfg(not(target_arch = "wasm32"))]
-fn reported(job: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Err(tr("The material export stopped unexpectedly").to_string()))
+fn reported(job: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Err(tr("The export stopped unexpectedly").to_string()))
 }
 
 /// Keep native and browser exports explicit about omitted shader connections.

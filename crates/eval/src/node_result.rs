@@ -17,9 +17,21 @@ pub struct NodeResult {
     pub ms: f32,
     pub key: u64,
     pub cached: bool,
+    /// Adapter which completed this node during this cook. Cache hits have no dispatch.
+    pub gpu: Option<Arc<materialcraft_nodes::atomic::BlurExecution>>,
 }
 
 impl NodeResult {
+    pub fn backend(&self) -> &'static str {
+        if self.cached {
+            "cache"
+        } else if self.gpu.is_some() {
+            "gpu"
+        } else {
+            "cpu"
+        }
+    }
+
     pub fn output_base(&self, index: usize) -> Option<crate::ResolvedBaseParameters> {
         self.outputs.get(index)?;
         Some(self.output_bases.as_deref().and_then(|ports| ports.get(index)).copied().unwrap_or(self.base))

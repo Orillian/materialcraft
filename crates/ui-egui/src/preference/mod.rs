@@ -62,10 +62,6 @@ pub(crate) fn discard(app: &mut MaterialCraftApp) {
 
 /// Row texts the pages borrow that are made at run time, not English keys.
 struct Texts {
-    /// The Preview size choice's option ids, one per `preview_resolution::SIZES` entry.
-    preview_ids: Vec<String>,
-    /// The Preview size choice's option names, in the same order.
-    preview_labels: Vec<String>,
     /// Where the autosaved copies go (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     autosave_help: String,
@@ -73,10 +69,7 @@ struct Texts {
 
 impl Texts {
     fn new() -> Texts {
-        let sizes = crate::preview_resolution::SIZES;
         Texts {
-            preview_ids: sizes.iter().map(u32::to_string).collect(),
-            preview_labels: sizes.iter().map(|size| crate::preview_resolution::label(*size)).collect(),
             #[cfg(not(target_arch = "wasm32"))]
             autosave_help: format!("{} {}", tr("The copies are numbered files in"), crate::user_dir("autosave").display()),
         }

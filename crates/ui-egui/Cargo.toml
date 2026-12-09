@@ -45,6 +45,7 @@ craft-quit = { workspace = true, features = ["ui"] }
 craft-i18n-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true
 eframe = { workspace = true, features = ["default_fonts"] }
 egui = { workspace = true, features = ["default_fonts"] }
 craft-atomic = { workspace = true }

@@ -40,6 +40,9 @@ impl<'a> ImageSource<'a> {
     fn texel(&self, x: u32, y: u32) -> [u32; 4] {
         let at = (y as usize * self.width as usize + x as usize) * 4;
         let Some(&[r, g, b, a]) = self.pixels.get(at..at + 4) else { return [0; 4] };
+        if a == u8::MAX {
+            return [r, g, b, a].map(u32::from);
+        }
         let [r, g, b] = if self.premultiplied { [r, g, b].map(u32::from) } else { [r, g, b].map(|c| premultiply(c, a)) };
         let alpha = u32::from(a);
         match &self.backdrop {
@@ -94,6 +97,21 @@ impl RasterSource for ImageSource<'_> {
         let factor = factor.max(1) as i32;
         let [columns, rows] = out.size;
         let (width, height) = (self.width as i32, self.height as i32);
+        // The ordinary full-resolution upload reads one stored pixel per texel
+        if factor == 1
+            && columns > 0
+            && region == region.intersect(&PixelRect::of_size(self.size()))
+            && out.size == [region.width() as usize, region.height() as usize]
+        {
+            for (y, row) in out.pixels.chunks_mut(columns).enumerate() {
+                for (x, destination) in row.iter_mut().enumerate() {
+                    let [r, g, b, a] = self.texel(region.x0 as u32 + x as u32, region.y0 as u32 + y as u32).map(|channel| channel as u8);
+                    *destination = Color32::from_rgba_premultiplied(r, g, b, a);
+                }
+            }
+            return;
+        }
+
         for row in 0..rows {
             for column in 0..columns {
                 let x0 = region.x0 + column as i32 * factor;
@@ -120,6 +138,26 @@ impl RasterSource for ImageSource<'_> {
                     *slot = color;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_resolution_uploads_match_the_clipped_read_on_the_same_source_pixels() {
+        let pixels = [255, 0, 0, 255, 90, 60, 20, 128, 30, 90, 80, 255, 10, 20, 30, 0];
+        let background = Image::filled(1, 1, materialcraft_engine::image::Kind::Color, [0.3, 0.6, 0.8, 0.5]);
+        for backdrop in [Backdrop::Clear, Backdrop::Black(None), Backdrop::Black(Some(&background))] {
+            let source = ImageSource::new([2, 2], &pixels, false, backdrop, Revision::new(1));
+            let mut tile = ColorImage::filled([1, 2], Color32::WHITE);
+            let mut clipped = ColorImage::filled([2, 2], Color32::WHITE);
+            source.read(PixelRect::new(1, 0, 2, 2), 1, &mut tile);
+            source.read(PixelRect::new(1, 0, 3, 2), 1, &mut clipped);
+
+            assert_eq!(clipped.pixels, [tile.pixels[0], Color32::TRANSPARENT, tile.pixels[1], Color32::TRANSPARENT]);
         }
     }
 }

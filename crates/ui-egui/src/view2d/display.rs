@@ -17,6 +17,34 @@ pub(super) fn display_pixels(image: &Image, view: &View2d) -> Vec<u8> {
     pixels
 }
 
+/// Sample the centre of each provisional display pixel from the last rendered RGBA image.
+/// All four channels come from the same texel, including its original alpha.
+pub(super) fn resize_preview(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+    let [width, height] = to.map(|side| side as usize);
+    let source_width = from[0] as usize;
+    let columns: Vec<_> = (0..to[0]).map(|x| source_pixel(x, from[0], to[0]) as usize).collect();
+    let source = pixels.as_chunks::<4>().0;
+    let mut resized = Vec::with_capacity(width * height);
+    let mut previous = None;
+    for y in 0..height {
+        let row = source_pixel(y as u32, from[1], to[1]) as usize;
+        if previous == Some(row) {
+            resized.extend_from_within(resized.len() - width..);
+        } else {
+            let start = row * source_width;
+            let texels = &source[start..start + source_width];
+            resized.extend(columns.iter().map(|&x| texels[x]));
+            previous = Some(row);
+        }
+    }
+    resized.into_flattened()
+}
+
+/// Source texel at the centre of a display pixel on an axis with nonzero lengths
+pub(super) fn source_pixel(at: u32, source: u32, display: u32) -> u32 {
+    (((2 * u64::from(at) + 1) * u64::from(source)) / (2 * u64::from(display))) as u32
+}
+
 /// The index of the single channel `channel` names; `None` for all of them
 pub(super) fn isolated_channel(channel: &str) -> Option<usize> {
     match channel {

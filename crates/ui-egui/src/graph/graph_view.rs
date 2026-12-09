@@ -10,7 +10,6 @@ pub struct GraphView {
     /// change of the canvas's shown key makes it take the keyboard, as main's canvas did.
     pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
-    pub(super) thumbnails_cleared: bool,
     pub(crate) search: Option<NodeSearch>,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
     pub rects: Vec<(NodeId, Rect)>,
@@ -61,6 +60,23 @@ pub fn wire_id(wire: &WireRef) -> u64 {
 }
 
 impl GraphView {
+    /// Once the widget starts a node move, the pointer owns its preview until release or cancellation.
+    /// The shared free layout can stop sending updates when the moved card leaves the original press point.
+    pub(crate) fn drag_offset(&mut self, ctx: &egui::Context, view: &craft_behavior::CanvasView) -> Option<Vec2> {
+        let offset = self.node_move.as_mut()?;
+        if let Some(delta) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            if !pointer.primary_down() {
+                return None;
+            }
+            Some(pointer.interact_pos()? - pointer.press_origin()?)
+        }) {
+            let delta = view.unmap_vec(delta);
+            *offset = egui::vec2(delta.x as f32, delta.y as f32);
+        }
+        (offset.length() > 0.5).then_some(*offset)
+    }
+
     /// The wires selected, as references, in the order they were picked; ids not on screen last frame drop out.
     pub(crate) fn selected_wire_refs(&self) -> Vec<WireRef> {
         // One pass over the wires, so a large selection does not search them once per id
@@ -111,7 +127,6 @@ impl Default for GraphView {
         GraphView {
             hover_focus: 0,
             inspected_node: None,
-            thumbnails_cleared: false,
             search: None,
             rects: Vec::new(),
             ports: Vec::new(),

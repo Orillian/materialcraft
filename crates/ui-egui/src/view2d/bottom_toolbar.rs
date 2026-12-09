@@ -53,8 +53,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let channel = settings.channel.clone();
     // Zoom In, Zoom Out and 1:1 keep the view's centre, so any rect with area places it; the canvas puts it in its own.
     let unit = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
-    let image =
-        shown.map(|shown| (super::viewport::image_view(app, unit, &shown.image), Size::new(f64::from(shown.image.width()), f64::from(shown.image.height()))));
+    let image = shown.map(|shown| (super::viewport::image_view(app, unit, shown.size), Size::new(f64::from(shown.size[0]), f64::from(shown.size[1]))));
     let fit = app.ui.image_camera.fit;
     let mut body_acts = Vec::new();
     let mut trailing_acts = Vec::new();

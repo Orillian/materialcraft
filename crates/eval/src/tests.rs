@@ -1,4 +1,5 @@
 mod font_resource;
+mod switch;
 
 use crate::{cache_key::graph_tree_hash, graph_instance::instances_reach};
 use craft_texture::{Image, Kind, Limits};
@@ -47,6 +48,24 @@ fn cooks_and_caches() {
 
     assert!(c.nodes[&noise].cached && !c.nodes[&blur].cached && !c.nodes[&out].cached);
     assert_eq!(outputs(&p.graphs[0], &c).len(), 1);
+}
+
+#[test]
+fn matching_fixed_and_relative_images_share_pixels_and_keep_their_own_resize_behavior() {
+    let (mut package, source, _, _) = sample();
+    let cache = Mutex::new(Cache::default());
+    let options = Options::new(&no_res);
+    let relative = cook(&package, 0, &options, &cache);
+    let node = package.graphs[0].node_mut(source).unwrap();
+    node.base.size_mode = materialcraft_core::SizeMode::Absolute;
+    node.base.size = [6; 2];
+
+    let fixed = cook(&package, 0, &options, &cache);
+
+    assert!(fixed.nodes[&source].cached);
+    assert!(std::sync::Arc::ptr_eq(relative.image(source, 0).unwrap().shared_data(), fixed.image(source, 0).unwrap().shared_data()));
+    assert!(relative.nodes[&source].base.scales_with_parent);
+    assert!(!fixed.nodes[&source].base.scales_with_parent);
 }
 
 #[test]
@@ -2530,4 +2549,71 @@ fn graph_seed_functions_use_the_allocated_size_below_one_texel() {
         assert_eq!([image.width(), image.height()], [1, 16]);
         assert_eq!(image.data(), control.image(instance, 0).unwrap().data());
     }
+}
+
+#[test]
+fn deeply_nested_materials_cook_the_leaf_and_reuse_only_current_pixels() {
+    let mut package = Package::new("Nested");
+    let mut leaf = Graph::new("Leaf");
+    leaf.size = [4, 4];
+    let color = leaf.add_node("uniform", [0.0; 2]);
+    leaf.node_mut(color).unwrap().params.insert("color_mode".into(), Value::Bool(true));
+    leaf.node_mut(color).unwrap().params.insert("color".into(), Value::Color([1.0, 0.0, 0.0, 1.0]));
+    let output = leaf.add_node("output", [0.0; 2]);
+    leaf.connect(color, "output", output, "input").unwrap();
+    package.graphs.push(leaf);
+    for i in 0..80 {
+        let mut parent = Graph::new(&format!("Layer{i}"));
+        parent.size = [4, 4];
+        let instance = parent.add_node("graph_instance", [0.0; 2]);
+        parent.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(package.graphs.last().unwrap().name.clone()));
+        let out = parent.add_node("output", [0.0; 2]);
+        parent.connect(instance, "output", out, "input").unwrap();
+        package.graphs.push(parent);
+    }
+    let options = Options::new(&no_res);
+    let cache = Mutex::new(Cache::default());
+    let last = package.graphs.len() - 1;
+    let red = cook(&package, last, &options, &cache);
+    assert!(red.nodes.values().all(|node| node.error.is_none()));
+    assert_eq!(red.image(output, 0).unwrap().data()[..4], [1.0, 0.0, 0.0, 1.0]);
+    assert!(cook(&package, last, &options, &cache).nodes.values().all(|node| node.cached));
+    package.graphs[0].node_mut(color).unwrap().params.insert("color".into(), Value::Color([0.0, 0.0, 1.0, 1.0]));
+    let blue = cook(&package, last, &options, &cache);
+    assert!(blue.nodes.values().all(|node| node.error.is_none()));
+    assert_eq!(blue.image(output, 0).unwrap().data()[..4], [0.0, 0.0, 1.0, 1.0]);
+}
+
+#[test]
+fn suspended_nested_cook_resumes_with_identical_pixels_and_obeys_cancellation() {
+    use std::{
+        future::Future,
+        sync::atomic::{AtomicBool, Ordering},
+        task::{Context, Poll, Waker},
+    };
+    let (mut package, ..) = sample();
+    let (parent, instance) = instancing("Parent", &package.graphs[0].name);
+    package.graphs.push(parent);
+    let stop = AtomicBool::new(false);
+    let mut options = Options::new(&no_res);
+    options.cancel = Some(&stop);
+    let cache = Mutex::new(Cache::new(0));
+    let expected = cook(&package, 1, &options, &cache);
+
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut replay = std::pin::pin!(cook_with_slices(&package, 1, &options, &cache, Some(0.0)));
+    let mut yields = 0;
+    let resumed = loop {
+        match replay.as_mut().poll(&mut cx) {
+            Poll::Pending => yields += 1,
+            Poll::Ready(result) => break result,
+        }
+    };
+    assert!(yields > package.graphs[1].nodes.len(), "nested nodes also yield");
+    assert_eq!(resumed.image(instance, 0).unwrap().data(), expected.image(instance, 0).unwrap().data());
+
+    let mut stale = std::pin::pin!(cook_with_slices(&package, 1, &options, &cache, Some(0.0)));
+    assert!(stale.as_mut().poll(&mut cx).is_pending());
+    stop.store(true, Ordering::Relaxed);
+    assert!(pollster::block_on(stale).cancelled);
 }

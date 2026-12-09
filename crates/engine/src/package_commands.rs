@@ -89,7 +89,7 @@ impl Session {
         crate::file_cmds::replace_package(self, Package::default(), None);
         self.document_open = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
-        self.cooked = Default::default();
+        self.release_cook_resources();
     }
 
     pub fn package(&self, document: u64) -> Result<&Package> {

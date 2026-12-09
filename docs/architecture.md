@@ -24,7 +24,8 @@ L3  engine    Session (open packages, active graph, selection, 2D/3D view state,
 L3  render    the 3D view: BVH ray casts, the height output displacing a subdivided mesh, the
               OpenPBR Surface model and simpler shaders with prefiltered IBL + SH diffuse, point
               lights with shadows, alpha transparency (layered ray compositing) and an alpha
-              channel view, ACES or plain sRGB tone mapping; procedural environments
+              channel view, ACES or plain sRGB tone mapping; procedural environments.
+              Native Vulkan compute for eligible blurs, directional warps and connected grayscale Switch blends
 L4  automation MCP server (rmcp), JSON-lines RPC (stdio/TCP with token), bridge client, workspace sandbox
 L5  ui-egui   the egui shell: docking (craft-ui), graph editor, library, properties, 2D/3D views,
               dialogs, menus, control channel with synthetic input
@@ -41,37 +42,94 @@ input images, resource bytes and (for instances) the sub-graph: equal keys hit t
 re-cooks only the nodes downstream of it, and undo finds earlier results again. A failing node shows
 a magenta image and its error; nodes after it still cook.
 
-The editor's output cache retains at most 256 MiB and 8192 entries; decoded resource images
-retain at most 128 MiB and 128 entries. Both evict least-recently-used data. An image larger than
-its cache budget serves the current cook without being retained in that cache. These are cache
-limits, not a limit on total process memory: open documents, undo, loaded library graphs, active
-cook results and GPU textures have their own lifetimes.
+The editor's output cache defaults to 256 MiB and allows up to 8192 entries. Users can change the memory limit under General → Cooker or through `session.resources`. It charges each shared pixel
+allocation once across producers, forwarded outputs and bound bitmaps. A traversal can reuse
+its completed nodes immediately. It admits new results to the session cache after the traversal
+so an early miss leaves later hits available. A bounded weak index lets a cook borrow a result
+that was evicted or too large for history while a displayed preview or another caller owns the
+complete result. Setting the budget to zero clears both history and the weak index.
+Each traversal also reuses the dependency hash
+of a linked graph while its package snapshot is immutable. Decoded resource images have a
+separate 128 MiB and 128-entry budget. Concurrent preview and export workers share a decode
+by resource content and color space. Removing a resource retires its pending cache entry when
+the live session refreshes the decoder. A worker can finish using the original bytes.
+Both caches use least-recently-used eviction. Closing the last package clears the history and
+releases the session's compute device once outstanding work finishes. The next package uses
+the configured budget and GPU preference.
+Active results, undo, open documents, driver buffers
+and display textures have their own lifetimes.
+
+Ordered access stamps let the history trim its oldest entries in one pass. Repeated hits compact
+the stamps in batches. A linked graph's key includes its cooking fields and each caller's ordered
+connector interface. Moving material nodes or editing graph annotations preserves linked outputs.
+Session inspection calculates channel means once per immutable plane and image layout. Its index
+holds weak references from the previous inspection, so releasing a preview releases its pixels.
+
+Native editor and headless sessions can dispatch wide normalized Blur, axial Directional Blur and
+normalized grayscale Directional Warp to Vulkan. In a single-output instance, the evaluator can
+also submit connected same-size directional warps and unmasked grayscale Switch blends together.
+It finishes the deeper input chain first so a blend can consume each directional sample while its
+accumulator is live. Each pass stores its declared precision. The executor recycles a plane after its
+last reader, and the final plane crosses back to the host for CPU consumers and export.
+The render crate owns the optional device, pipelines, sampling windows, reusable working planes
+and a bounded pair of warp inputs. The evaluator checks its output cache before submitting work.
+A declined group continues through ordinary node evaluation. The browser and standalone engine use the CPU oracle.
+For eligibility, controls and measurements, see the [optimization handoff](optimization/README.md).
 
 Each cook builds a borrowed `core::GraphIndex` for node and connection lookups. `PreparedGraph`
-resolves the needed nodes' ports once; `graph_execution` schedules them and `node_execution` handles
-a single node. Parameter resolution, graph instances, value execution, output collection and cache
+resolves the needed nodes' ports once. For an output request in a supported image-only graph,
+parameter evaluation on one-texel scratch images preserves the logical sizes, seeds and formats.
+A normalized grayscale Switch at either endpoint requests pixels from the selected input and retains
+the other input's drawing properties. Additional requested outputs still evaluate their dependencies.
+For large native cooks, a ready queue prioritizes the visible
+output's dependencies and the longest remaining chain. Finishing a node releases each consumer
+whose last input is ready. Independent nodes share reservations for in-flight content keys.
+`node_execution` handles a single node. Parameter resolution, graph instances, value execution, output collection and cache
 keys have separate modules. The index lives only for the cook, so it needs no invalidation protocol.
 
 Function execution shares one interpreter. Pixel Processor borrows the caller's variables and keeps
-only assignments in its per-pixel state; ordinary function evaluation retains the full environment
-for callers such as FX-Map that read the resulting variables.
+assignments in its per-pixel state. Pure arithmetic that reads a single position coordinate reuses
+the resulting row or column. Random draws, sampling, calls and stateful functions keep their
+per-pixel evaluation. Ordinary function evaluation retains the full environment for callers such
+as FX-Map that read the resulting variables.
 
-Sizes: generators take the graph ("parent") size; filters take their main input's size; both can be
-offset by powers of two or set absolutely. While editing, outputs are capped at the preview size
-(512 px by default), with pixel-based parameters scaled by `w / 256` so previews and full-size
-exports look the same. Exports cook at full size through the same cache.
+Generators take the graph's parent size and filters take their main input's size. Each node can
+apply a power-of-two offset or specify absolute dimensions. Editing, the 2D view, 3D material maps
+and exports use these same dimensions and share the cook cache. Each export starts with fresh
+input sampling state. It can reuse a matching instance from the editor while preserving the
+sampling levels of a fresh bake after a precision edit. Pixel-based parameters scale by
+`w / 256`. Plain image export
+takes its automatic depth from each output's resolved format. The native Export window runs
+image batches and material publication on a worker using the document captured on submission.
 
-The 2D toolbar and the 3D view's renderer settings expose the shared preview limit (256, 512, 1024,
-2048 or 4096 px, or Full size). This is a cap, so a 4K preview requires a graph/node configured
-for 4096 px or larger. Both controls run `view.previewSize` and persist the choice in preferences;
-control-channel calls to the same command also retain their size across UI frames. The 3D view
-uses those cooked maps, while its rendered frame follows the panel's physical pixel dimensions,
-or the render resolution its camera sets.
+The material graph's quick-node toolbar edits parent dimensions through `graph.size`. Width and
+height start linked. Unlock them for a rectangular graph, or reset both to 256 × 256. The 3D
+camera sets the rendered frame size independently of the material maps, using the panel's
+physical pixel dimensions or an explicit camera resolution.
 If the device supports smaller textures than the cooked image, the 2D view reduces only the
 uploaded texture to that limit; source pixels, readout and screenshots retain the cooked size.
 
-The desktop UI cooks on a worker thread (`ui-egui/src/cook.rs`) from a snapshot of the package and
-keeps drawing the last results; the browser cooks on the UI thread.
+Undo, autosave and cook snapshots share each graph’s immutable contents. Editing a graph gives
+the writer its own copy, so a submitted backup or export continues to see its original document.
+
+The desktop UI cooks on a worker thread (`ui-egui/src/cook.rs`) from a snapshot of the package.
+Node progress, a fitted preview and completion wake the editor. An intervening edit cancels the
+old cook and releases its queued pictures.
+It publishes progress and completed visible node images while the remaining branches cook. When
+Parent Size changes, the 2D canvas resizes the selected port's cached RGBA pixels to its new
+dimensions on the first frame. The default zoom lock holds the last magnification, even from
+Fit. With the lock off, Fit continues to frame the entire image. The size line shows the
+displayed dimensions and identifies the source of a temporary resize. Another resize samples
+the original source again. For a large integer enlargement of a small texture, the GPU can draw
+the original texels across the new extent. When the source has too little detail for the viewport,
+the native worker also evaluates a screen-sized draft of the selected branch. Fixed-size outputs
+keep their dimensions. Outputs with a size function keep their previous extent until an evaluation
+resolves it. Copy and Save become available with the exact picture. The 3D material switches when
+its maps are ready. On a graph switch,
+the editor can immediately use a result already cooked for that graph's 3D material assignment.
+Otherwise it waits for the selected graph's first result. The browser polls its preview cook across animation frames. Between
+nodes, including inside instances, the evaluator yields once its 8 ms slice expires. A newer
+edit discards the suspended job. Each individual CPU kernel still runs to completion.
 
 ## Commands and automation
 
@@ -82,10 +140,11 @@ Linked main and Function graph instances store a source path, graph name and cac
 resolves saved references on native open. Source snapshots share a flat registry of `Arc<Package>`
 values whose own registries are empty, so cross-file references cannot create ownership cycles.
 The registry is runtime state; SBS serializes the file references and connectors instead.
-Function instances resolve to bounded runtime call bodies before cooking. Each compiled call owns
-its program and reuses separate evaluation storage, so source lookup and compilation never happen
-per pixel. Calls share the execution-step budget and are capped at eight levels, 4096 nodes per
-graph and 8192 nodes across expanded calls.
+Function instances share resolved source bodies during a document refresh. Each compiled call
+owns its program and reuses its evaluation storage. Straight-line programs receive an execution
+budget based on their compiled instructions. Repeated call expansion and loops have separate work
+budgets. Material instances suspend on a heap stack, and publication walks reachable definitions
+iteratively. Both detect cycles. See the [large graph round trips](optimization/graph-structure.md).
 SBS Function nodes store the source URI in their instance data; a `materialcraftInterface` cache
 preserves unconnected input pins when a source file is unavailable.
 
@@ -136,8 +195,10 @@ resolving asset paths beside that owner. These become local resource snapshots w
 names on collisions; saving retains shared asset links inside the library or carries their bytes
 in portable saves. The owning package's graphs are not recursively imported for resource lookup.
 
-Every session loads the whole library folder once per process (`engine::node_library`, cached
-until `library.reload`). Each package joins every session's dependencies, so its graphs can be
+Sessions share the process’s parsed library (`engine::node_library`). On native startup,
+independent files parse concurrently and the results are assembled in catalog order. A reload checks each file’s content and
+each sidecar requested by its parser, including missing files. Matching inputs retain the parsed
+package or layout. Each package joins every session's dependencies, so its graphs can be
 instanced, and the Library lists them: function graphs under Functions, sorted into its
 sub-categories by their folder (`Functions/Math/Pi` → Constant), other graphs under the category
 their attributes name: the category picks the top level (`Generator` → Texture generators, `Filter`
@@ -151,7 +212,9 @@ registry; only sources reachable from open packages refresh their instance inter
 
 Library thumbnails cook one visible native node or graph at a time, with 32 MiB of output caching and 16 MiB
 of decoded-image caching. Only output dependencies are evaluated. Editing takes priority, and
-leaving a tile or reloading the library cancels its cook between nodes. The next job waits for
+leaving a tile or invalidating its source cancels its cook between nodes. A document switch
+keeps the installed library's texture revisions. On an explicit library reload, requested
+graphs keep their revisions when their preview inputs match. The next job waits for
 that worker to finish; hidden tiles cannot accumulate queued work or workers. At most 256
 finished previews retain GPU textures (about 5 MiB of pixels).
 
@@ -175,9 +238,12 @@ The same actions are available through `library.cache.configure` and `library.ca
 `session.inspect` exposes `libraryCachePreferences`. These commands never edit package contents.
 
 Background workers do all reads, encoding, atomic writes (`craft-atomic`) and eviction; none run
-on the UI thread. Keys include the preview size, an executable content digest (including local
-rebuilds with an unchanged release version), and, for SBS graphs, the source packages and all
-resource bytes in their dependency closure. Changes become visible after `library.reload` or
+on the UI thread. Keys include the preview size and an executable content digest (including local
+rebuilds with an unchanged release version). For a complete SBS material, the key follows
+connected outputs through graph and function references and includes the bytes of the referenced
+resources. Moving graph nodes or editing an independent sibling leaves the tile reusable.
+Dynamic resource bindings and incomplete materials use a conservative package key. Changes
+to installed files become visible after `library.reload` or
 the next launch, just like the in-memory library. Corrupt, oversized or unavailable cache files
 are misses; failed or cancelled renders are never persisted. Concurrent writers use a
 nonblocking file lock to share the disk budget. The browser keeps previews in memory only.
@@ -390,7 +456,7 @@ See [atomic-workflow.md](atomic-workflow.md) for the tested scope and remaining 
 
 ## Other apps
 
-The MCMAT v3 publisher (`formats/src/material/`) copies a selected graph, its reachable graph and function definitions, and their resource bytes into a single SBS document with local references. The shared `craft-mcmat` crate writes the ZIP. The reader selects the sole root graph by its location. `engine/src/material_bake.rs` evaluates variations through the CPU cook engine. The CLI exposes the same entry for inspection, TextureCraft's labeled map export and the MaterialX OpenPBR export. Supplied images override the graph's saved input previews for that cook.
+The MCMAT v3 publisher (`formats/src/material/`) copies a selected graph, its reachable graph and function definitions, and their resource bytes into a single SBS document with local references. The shared `craft-mcmat` crate writes the ZIP. The reader selects the sole root graph by its location. `engine/src/material_bake.rs` evaluates variations through the session's cook engine. The CLI exposes the same entry for inspection, TextureCraft's labeled map export and the MaterialX OpenPBR export. Supplied images override the graph's saved input previews for that cook.
 
 Preview cooks publish the editor graph and assigned material graphs together. A synchronous cook
 invalidates older worker results. Displacement uses the assigned Height source even while another

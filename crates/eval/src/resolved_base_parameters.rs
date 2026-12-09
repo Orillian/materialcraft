@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedBaseParameters {
     pub size: [u32; 2],
+    /// A cached picture can be scaled with Parent Size while its replacement cooks
+    #[serde(skip)]
+    pub scales_with_parent: bool,
     /// This texture inherits or evaluates a size controlled by a runtime parameter.
     #[serde(skip)]
     pub dynamic_size: bool,
@@ -40,6 +43,9 @@ impl ResolvedBaseParameters {
         let (size, size_underflow) = graph.resolved_output_size(parent.map(|base| (base.size, base.size_underflow)), None);
         Self {
             size,
+            scales_with_parent: graph.absolute_output_size.is_none()
+                && graph.output_size_function.is_none()
+                && parent.is_none_or(|base| base.scales_with_parent),
             dynamic_size: graph.absolute_output_size.is_none() && parent.is_some_and(|base| base.dynamic_size),
             bound_size: graph.output_size_setting().0 != materialcraft_core::SizeMode::Absolute && parent.is_some_and(|base| base.bound_size),
             bound_seed: false,
@@ -120,6 +126,7 @@ impl ResolvedBaseParameters {
         let inherited_pixel_size = base.pixel_size_mode.resolve([1.0; 2], input.map(|base| base.pixel_size), parent.pixel_size);
         Self {
             size,
+            scales_with_parent: size_mode.resolve(false, input.map(|base| base.scales_with_parent), parent.scales_with_parent),
             size_underflow,
             dynamic_size: size_mode.resolve(false, input.map(|base| base.dynamic_size), parent.dynamic_size),
             bound_size: size_mode.resolve(false, input.map(|base| base.bound_size), parent.bound_size),
@@ -230,6 +237,7 @@ pub(crate) fn evaluate(
         values.insert(parameter, parameter.value(&evaluated));
     }
 
+    resolved.scales_with_parent &= !base.functions.contains_key(&BaseParameter::OutputSize);
     resolved.dynamic_size |= computed_size;
     resolved.bound_size |= bound_size;
     resolved.bound_seed = bound_seed;

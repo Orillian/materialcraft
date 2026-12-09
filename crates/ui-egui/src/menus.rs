@@ -170,11 +170,6 @@ pub const CATALOG: &[Row] = &[
     it("Tools", "View outputs in 3D view", "ui.graph.viewOutputs", None),
     it("Tools", "Reset and view outputs in 3D view", "ui.graph.resetViewOutputs", None),
     it("Tools", "Clear cache", "ui.clearCache", None),
-    sub("Tools", "Preview size", "256 px", "ui.preview.256", None),
-    sub("Tools", "Preview size", "512 px", "ui.preview.512", None),
-    sub("Tools", "Preview size", "1024 px", "ui.preview.1024", None),
-    sub("Tools", "Preview size", "2048 px", "ui.preview.2048", None),
-    sub("Tools", "Preview size", "Full size", "ui.preview.0", None),
     it("Tools", "Create graph from selection", "graph.createFromSelection", None),
     sep("Tools"),
     it("Tools", "Plugin Manager...", "ui.pluginManager", None),
@@ -217,6 +212,35 @@ pub const CATALOG: &[Row] = &[
 
 fn is_ui(id: &str) -> bool {
     id.starts_with("ui.")
+}
+
+/// Let Escape dismiss one submenu even when the mouse is parked on the row that opened it.
+/// The next pointer event supplies its position again.
+pub(crate) fn release_submenu_hover(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use craft_ui::runtime::overlay;
+    use egui::Event;
+    let Some(escape) = raw.events.iter().position(|event| matches!(event, Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. })) else {
+        return;
+    };
+    let Some(menu) = overlay::top(ctx).and_then(|id| overlay::entry(ctx, id)) else { return };
+    if menu.keys != craft_behavior::OwnerClass::Menu
+        || !menu.parent.and_then(|id| overlay::entry(ctx, id)).is_some_and(|parent| parent.keys == craft_behavior::OwnerClass::Menu)
+        || ctx.input(|i| i.pointer.any_down())
+    {
+        return;
+    }
+    let mut hover = ctx.pointer_hover_pos();
+    for event in &raw.events[..escape] {
+        match event {
+            Event::PointerMoved(at) => hover = Some(*at),
+            Event::PointerGone => hover = None,
+            Event::PointerButton { .. } | Event::Touch { .. } => return,
+            _ => {}
+        }
+    }
+    if menu.anchor.zip(hover).is_some_and(|(row, at)| row.contains(at)) {
+        raw.events.insert(escape, Event::PointerGone);
+    }
 }
 
 /// Whether an item can run now
@@ -285,12 +309,6 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
 
     if let Some(panel) = crate::docking::view_panel(id) {
         app.ui.dock.toggle(panel);
-        return;
-    }
-
-    if let Some(size) = id.strip_prefix("ui.preview.").and_then(|s| s.parse::<u32>().ok()) {
-        app.ui.prefs.preview_size = size;
-        app.apply_prefs();
         return;
     }
 

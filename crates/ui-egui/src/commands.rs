@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use craft_keymap::{Binding, CommandDef, CommandKind, CommandRef, CommandScope, Platform, Scope};
-use craft_menu::{Item, MenuBar, Node};
+#[cfg(not(target_arch = "wasm32"))]
+use craft_menu::Item;
+use craft_menu::{MenuBar, Node};
 use craft_tracked::Tracked;
 use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired};
 use materialcraft_engine::LibraryEntry;
@@ -145,11 +147,9 @@ fn def(command: CommandRef, label: &str, home: &Scope, chord: Option<&str>) -> C
     }
 }
 
-/// The kind of a menu bar row: the rows `checked` answers for are toggles, the preview sizes one choice of a group.
+/// The kind of a menu bar row.
 fn kind(id: &str) -> CommandKind {
-    if id.starts_with("ui.preview.") {
-        CommandKind::Radio { group: Some("preview".into()) }
-    } else if matches!(id, "ui.view.graph" | "ui.graph.snapToGrid" | "ui.cook.suspend" | "ui.view.toolbar") || crate::docking::view_panel(id).is_some() {
+    if matches!(id, "ui.view.graph" | "ui.graph.snapToGrid" | "ui.cook.suspend" | "ui.view.toolbar") || crate::docking::view_panel(id).is_some() {
         CommandKind::Toggle
     } else {
         CommandKind::Command
@@ -244,7 +244,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
 
     // The canvases' Hand takes a focused canvas's Space first; production binds Space to the node search and the 2D
     // tiling and has no Space pan
-    built(defs, generation).replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
+    let delete = menus::shortcut_of("edit.delete").and_then(menus::parse_shortcut).map(Binding::new);
+    built(defs, generation)
+        .replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
+        // The shared Delete command also binds Backspace. MaterialCraft reserves it for Delete and relink.
+        .replace_defaults("edit.delete", delete.into_iter().collect())
 }
 
 /// The catalog of `defs`, leaving out a def the board refuses (reported to the log), so the rest still run.
@@ -366,9 +370,6 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
         "ui.graph.snapToGrid" => Some(app.ui.prefs.snap_to_grid),
         "ui.cook.suspend" => Some(app.cooker.suspended),
         "ui.view.toolbar" => Some(app.ui.prefs.show_toolbar),
-        id if id.starts_with("ui.preview.") => {
-            id.strip_prefix("ui.preview.").and_then(|size| size.parse::<u32>().ok()).map(|size| size == app.ui.prefs.preview_size)
-        }
         id => crate::docking::view_panel(id).map(|panel| app.ui.dock.is_open(panel)),
     }
 }

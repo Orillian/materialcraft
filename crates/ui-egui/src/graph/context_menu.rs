@@ -79,7 +79,7 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
         item("file.save", "Save package", Value::Null),
     ]);
     rows.extend(super::edit_menu::selection_rows(json!({"at": point})));
-    if let Some(row) = super::wire_actions::swap_row(app, None) {
+    if let Some(row) = super::wire_actions::swap_row(app, &app.graph.selected_wire_refs(), None) {
         rows.push(row);
     }
     rows

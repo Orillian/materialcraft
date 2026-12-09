@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn relief_tracks_assigned_height_while_another_graph_is_open() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let (scene_key, _) = base_scene(&mut app);
         let original = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn a_pending_relief_change_keeps_the_scene_of_the_displayed_frame() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let (scene_key, _) = base_scene(&mut app);
         let maps = Maps::from_usages(app.session.material_maps());
@@ -544,7 +544,7 @@ mod tests {
     #[test]
     fn replacing_displayed_frames_releases_each_previous_scene() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let context = egui::Context::default();
         let mut previous = None;

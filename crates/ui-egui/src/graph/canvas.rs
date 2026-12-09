@@ -11,7 +11,7 @@ use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
 use crate::state::{GraphCamera, graph_zoom};
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
-use craft_behavior::{CanvasView, Selection, keyed};
+use craft_behavior::{CanvasView, Selection};
 use craft_theme::variant::Tone;
 use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
@@ -26,7 +26,7 @@ use egui::{Pos2, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
 use materialcraft_engine::core::NodeId;
 use materialcraft_engine::nodes::PortKind;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The graph panel: toolbar row and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -78,9 +78,10 @@ const FRAME_TITLE: f32 = 32.0;
 /// ones every `GRID_SUBDIVISIONS` of them.
 const GRID_SUBDIVISIONS: u32 = 8;
 
-/// The screen sizes node titles and footers stay between at any zoom, so a zoomed-out graph stays readable.
-fn node_text() -> NodeTextBounds {
-    NodeTextBounds::default().title(7.0, 16.0).footer(5.5, 13.0)
+/// Keep labels legible until the card itself becomes too small to contain them.
+fn node_text(zoom: f32) -> NodeTextBounds {
+    let card_side = super::node_kind::NODE_W * zoom;
+    NodeTextBounds::default().title(7.0_f32.min(card_side), 16.0).footer(5.5_f32.min(card_side), 13.0)
 }
 
 /// One port of a node as the canvas publishes it: id, label, value kind and whether it is an output.
@@ -91,6 +92,7 @@ type PortInfo = (String, String, PortKind, bool);
 #[derive(Default)]
 struct NodeList {
     ids: Vec<NodeId>,
+    rows: HashMap<NodeId, usize>,
     /// Each node's card in graph units, moved by the running move preview.
     positions: Vec<Rect>,
     kinds: Vec<MaterialKind>,
@@ -106,31 +108,33 @@ struct NodeList {
 }
 
 /// The material graph's nodes and wires for this pass, or nothing when no graph is open.
-fn node_list(app: &MaterialCraftApp, ctx: &egui::Context, layers: &AnnotationLayers) -> Option<NodeList> {
+fn node_list(app: &MaterialCraftApp, layers: &AnnotationLayers, moving: Option<egui::Vec2>) -> Option<NodeList> {
     let graph = app.session.graph().ok()?;
     let index = materialcraft_engine::core::GraphIndex::new(graph);
-    let carried = layers.carried();
+    let carried = layers.carried().map(|(contents, by)| (contents.nodes.iter().copied().collect::<HashSet<_>>(), by));
+    let selected: HashSet<_> = app.session.selection.iter().copied().collect();
     let mut list = NodeList::default();
     let mut bounds = Rect::NOTHING;
     for node in &graph.nodes {
         let (ins, outs) = materialcraft_engine::eval::ports_with_connections(&app.session.pkg, node, index.incoming(node.id).iter().copied());
         let ports = ins.iter().map(|port| (port.id.clone(), port.label.clone(), port.kind, false));
         let ports: Vec<PortInfo> = ports.chain(outs.iter().map(|port| (port.id.clone(), port.label.clone(), port.kind, true))).collect();
-        let kind = MaterialKind::new(app, ctx, node, ins, outs);
+        let kind = MaterialKind::new(app, node, ins, outs);
         let mut pos = node.pos;
-        if let Some(by) = app.graph.node_move.filter(|by| by.length() > 0.5 && app.session.selection.contains(&node.id)) {
+        if let Some(by) = moving.filter(|_| selected.contains(&node.id)) {
             pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid));
         }
         let mut rect = kind.rect(pos);
-        if let Some((_, by)) = carried.filter(|(contents, _)| contents.nodes.contains(&node.id)) {
-            rect = rect.translate(by);
+        if let Some((_, by)) = carried.as_ref().filter(|(nodes, _)| nodes.contains(&node.id)) {
+            rect = rect.translate(*by);
         }
         bounds = bounds.union(rect);
+        list.rows.entry(node.id).or_insert(list.ids.len());
         list.ids.push(node.id);
         list.positions.push(rect);
         list.kinds.push(kind);
         list.ports.push(ports);
-        list.failed.push(app.session.cooked.nodes.get(&node.id).is_some_and(|result| result.error.is_some()));
+        list.failed.push(crate::cook::display_node(app, node.id).is_some_and(|result| result.error.is_some()));
         list.bypassed.push(node.disabled);
     }
     for frame in &graph.frames {
@@ -139,12 +143,8 @@ fn node_list(app: &MaterialCraftApp, ctx: &egui::Context, layers: &AnnotationLay
     }
     list.extent = if bounds.is_positive() { doc_rect(bounds) } else { DocRect::ZERO };
 
-    let mut at = HashMap::new();
-    for (place, id) in list.ids.iter().enumerate() {
-        at.entry(*id).or_insert(place);
-    }
     for connection in &graph.connections {
-        let (Some(&from), Some(&to)) = (at.get(&connection.from), at.get(&connection.to)) else { continue };
+        let (Some(&from), Some(&to)) = (list.rows.get(&connection.from), list.rows.get(&connection.to)) else { continue };
         let port_of = |node: usize, id: &str, output: bool| list.ports.get(node)?.iter().position(|port| port.3 == output && port.0 == id);
         let (Some(from_port), Some(to_port)) = (port_of(from, &connection.from_port, true), port_of(to, &connection.to_port, false)) else { continue };
         let wire: WireRef = (connection.to, connection.to_port.clone());
@@ -200,23 +200,22 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let pixels_per_point = ctx.pixels_per_point();
     let layers = annotations::layers(app);
-    let Some(list) = node_list(app, &ctx, &layers) else { return };
+    let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
+    let moving = app.graph.drag_offset(&ctx, &given);
+    let Some(list) = node_list(app, &layers, moving) else { return };
     let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
     let kinds: Vec<&dyn NodeKind<()>> = list.kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
-    let graph_ids: Vec<GraphNodeId> = (0..list.ids.len() as u32).map(GraphNodeId::new).collect();
-    let source = keyed(&graph_ids, |id| *id);
-    let selection = canvas_events::given_selection(&app.session.selection, &list.ids);
+    let source = super::CanvasNodes(list.ids.len());
+    let selection = canvas_events::given_selection(&app.session.selection, &list.rows);
     let mut wire_selection = app.graph.selected_wires.clone();
     let queued = app.graph.pending_views.clone();
     // The camera holds the graph point at the canvas's top left, so the view is built in the room the canvas fills this
     // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
-    let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
     // Fitting frames the nodes with 40 graph units around them and no screen margin, as 0.4.1's camera fit did
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
     // Fit Layers (F) shows the selected nodes, else the whole graph.
-    let picked =
-        list.ids.iter().zip(&list.positions).filter(|(id, _)| app.session.selection.contains(*id)).fold(Rect::NOTHING, |all, (_, rect)| all.union(*rect));
+    let picked = selection.items.iter().filter_map(|id| list.positions.get(id.0 as usize)).copied().fold(Rect::NOTHING, Rect::union);
     let room = given.rect.size();
     let layer_bounds = || Some(layers_frame(if picked.is_positive() { doc_rect(picked) } else { list.extent }, room));
     let mut navigation = NavigationOptions::default();
@@ -268,16 +267,15 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)
-                            .text_bounds(node_text())
+                            .text_bounds(node_text(space.view.zoom as f32))
                             .annotation_selection(Bind::given(layers.selected()))
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
                             .takes_drop(DropKind::new(DropPlace::Spot, |target: &ExplorerTarget, _| matches!(target, ExplorerTarget::Resource { .. })))
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
-                        if let Some(transform) = space.view.layer_transform() {
-                            graph = graph.zoom(transform);
-                        }
+                        graph = graph.zoom(crate::state::graph_transform(&space.view));
                         let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, _| {
                             let at = id.0 as usize;
+                            list.kinds[at].prepare_thumbnail(app, &ctx, list.ids[at]);
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
@@ -296,7 +294,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.graph.selected_wires = wire_selection;
         publish(app, &list, &view, &response.annotation_rects);
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
-        canvas_events::apply(app, ui, &response, &list.ids);
+        canvas_events::apply(app, ui, &response, &list.ids, &list.rows);
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
     }
 

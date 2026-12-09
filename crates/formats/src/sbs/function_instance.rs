@@ -14,15 +14,11 @@ pub(super) fn read(element: XmlNode<'_, '_>, value: Option<&Value>, type_code: u
     let inputs: Vec<_> = child_element(element, "materialcraftInterface")
         .into_iter()
         .flat_map(|interface| children_named(interface, "input"))
-        .take(4097)
         .map(|port| GraphPort {
             identifier: child_value(port, "identifier").unwrap_or("").into(),
             type_code: child_value(port, "type").and_then(|value| value.parse().ok()).unwrap_or(0),
         })
         .collect();
-    if inputs.len() > 4096 {
-        return Err("Function instance exceeds the 4096-input limit".into());
-    }
     let names: std::collections::BTreeSet<_> = inputs.iter().map(|port| &port.identifier).collect();
     if names.len() != inputs.len() {
         return Err("Duplicate Function input identifiers".into());

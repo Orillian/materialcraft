@@ -6,6 +6,12 @@ use std::sync::atomic::AtomicBool;
 /// What to cook and how
 #[derive(Clone)]
 pub struct Options<'a> {
+    /// Scheduling and delivery of completed nodes in the displayed graph.
+    pub observer: Option<&'a crate::CookObserver<'a>>,
+    /// Live count of completed device operations in the observed graph and its instances
+    pub gpu_progress: Option<&'a std::sync::atomic::AtomicUsize>,
+    pub blur_executor: Option<&'a dyn materialcraft_nodes::atomic::BlurExecutor>,
+    pub(crate) device_work: Option<&'a std::sync::Mutex<crate::GpuWork>>,
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub parent_tiling: Option<[bool; 2]>,
     pub parent_pixel_ratio: Option<i32>,
@@ -41,11 +47,25 @@ pub struct Options<'a> {
     /// Root package supplies the shared registry when evaluating an external graph
     pub registry: Option<&'a materialcraft_core::Package>,
     pub resource_root: Option<&'a crate::ResourceDecoder<'a>>,
+    pub(crate) resource_package: Option<&'a str>,
 }
 
 impl<'a> Options<'a> {
+    pub(crate) fn decode_resource(&self, key: &str) -> Option<Image> {
+        if let Some(package) = self.resource_package {
+            let (name, space) = materialcraft_nodes::BitmapColorSpace::split_resource_key(key);
+            (self.resource)(&space.resource_key(&format!("{package}\0{name}")))
+        } else {
+            (self.resource)(key)
+        }
+    }
+
     pub fn new(resource: &'a crate::ResourceDecoder<'a>) -> Options<'a> {
         Options {
+            observer: None,
+            gpu_progress: None,
+            blur_executor: None,
+            device_work: None,
             environment: Default::default(),
             parent_tiling: None,
             parent_pixel_ratio: None,
@@ -67,6 +87,7 @@ impl<'a> Options<'a> {
             graph_stack: Vec::new(),
             registry: None,
             resource_root: None,
+            resource_package: None,
         }
     }
 }

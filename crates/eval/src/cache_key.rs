@@ -66,7 +66,7 @@ pub(crate) fn graph_tree_hash_with_registry(registry: &Package, package: &Packag
         let Some(graph) = package.graphs.get(index) else { continue };
 
         index.hash(&mut hasher);
-        serde_json::to_string(graph).unwrap_or_default().hash(&mut hasher);
+        crate::graph_digest::hash(graph, &mut hasher);
         for (id, resource_name) in &graph.input_images {
             package.resource(resource_name).map(|resource| resource.bytes.content_hash()).hash(&mut hasher);
             id.hash(&mut hasher);
@@ -74,6 +74,7 @@ pub(crate) fn graph_tree_hash_with_registry(registry: &Package, package: &Packag
         }
 
         for instance in graph.functions().flat_map(|function| &function.nodes).filter_map(|node| node.instance.as_ref()) {
+            serde_json::to_string(&instance.defaults).unwrap_or_default().hash(&mut hasher);
             let source = if instance.package.is_empty() { Some(package) } else { registry.dependencies.get(&instance.package).map(AsRef::as_ref) };
             if let Some(source) = source
                 && let Some((index, _)) = source.graph_by_name(&instance.graph)

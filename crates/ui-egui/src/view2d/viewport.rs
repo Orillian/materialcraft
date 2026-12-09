@@ -8,7 +8,7 @@ use craft_behavior::kurbo::{Point, Size};
 use craft_behavior::{CancelReason, CanvasView, PixelSize};
 use craft_ui::canvas::{
     AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, PasteboardColor, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath,
-    ToolPointer, ViewCommands, ViewTarget, WheelScheme, tool_pass,
+    ToolPointer, ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
 };
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
@@ -48,24 +48,40 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         return;
     };
 
-    let size = [shown.image.width(), shown.image.height()];
+    let size = shown.size;
     let document = Size::new(f64::from(size[0]), f64::from(size[1]));
     let settings = app.session.view2d.clone();
-    let mut camera = zoom_lock(app, size);
+    let parent = app.session.graph().ok().map(|g| (app.session.document_id, app.session.graph, g.parent_size_px()));
+    let parent_changed = app
+        .view2d
+        .parent_size
+        .zip(parent)
+        .is_some_and(|((doc, graph, previous), (current_doc, current_graph, current))| doc == current_doc && graph == current_graph && previous != current);
+    let mut camera = zoom_lock(app, size, parent_changed);
     let revision = revision(shown, &settings);
     let pixels = fill_screenshot(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
     let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
+    let original_size = [shown.image.width(), shown.image.height()];
+    // When a small source covers the viewport, drawing its integer enlargement directly avoids uploading duplicated texels
+    let compact = app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
+        && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
+        && (!all_channels || settings.checkerboard || settings.background.is_none());
+    let (raster_size, raster_pixels) = match &app.view2d.resize_source {
+        Some(original) if compact => (original_size, Arc::clone(original)),
+        _ => (size, pixels),
+    };
     let background = if all_channels && !settings.checkerboard { background(app) } else { None };
     let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black(background.as_deref()) } else { Backdrop::Clear };
-    let source = ImageSource::new(size, &pixels, premultiplied, backdrop, revision);
+    let source = ImageSource::new(raster_size, &raster_pixels, premultiplied, backdrop, revision);
     let edges = settings.uv.then(|| super::uv_overlay::edges(app));
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
     let ppp = ui.ctx().pixels_per_point();
-    // The canvas's own rect from last pass: the room left here also holds the panel row laid out after the canvas
-    let area = app.view2d.area.unwrap_or_else(|| ui.available_rect_before_wrap());
-    let given = camera.view(area).aspect(f64::from(physical_stretch(app, &shown.image)));
+    // Canvas fits an unplaced view to this pass's actual viewport before handling input
+    // A manual camera already has a placement; Canvas replaces its rect and preserves its zoom and centre
+    let area = if camera.fit { Rect::ZERO } else { Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)) };
+    let given = camera.view(area).aspect(f64::from(physical_stretch(app, size)));
     // The fitted image fills the view edge to edge, as in production
     let target = ViewTarget::new(document).fit_margin(0.0).fit_ceiling(super::ZOOM_SCHEME.with_hundred(f64::from(ppp)).max_device());
     let mut navigation = NavigationOptions::default();
@@ -75,16 +91,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     navigation.flick_panning = false;
     // The image pans freely past its edges, a fitted one too, as in production: no clamp to the document
     navigation.overscroll = true;
-    // While the fit holds every pass starts from the fitted view, so the image follows the area; a user's move (a
-    // middle pan) moves away from it and ends it. A queued placement would run after that move and undo it.
-    let given = if camera.fit {
-        let mut fitted = given;
-        let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();
-        ViewCommands::FitOnScreen.apply(&mut fitted, &target, None, ppp, &scheme);
-        fitted
-    } else {
-        given
-    };
     let sampling = settings.information;
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
     app.view2d.hand.options = navigation;
@@ -106,7 +112,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             if settings.tiled {
                 display = display.extent(Extent::Tiled).uncapped(true);
             }
-            display.show_at(ui, body.rect);
+            if raster_size == size {
+                display.show_at(ui, body.rect);
+            } else if let Some(mut space) = canvas_space(&body.env) {
+                let [sx, sy]: [f64; 2] = std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(raster_size[axis]));
+                space.view.center.x /= sx;
+                space.view.center.y /= sy;
+                space.view.zoom *= sy;
+                space.view.aspect *= sx / sy;
+                with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
+            }
             let paint = AppPaint::new(|painter, view: CanvasView| {
                 paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
             });
@@ -115,7 +130,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     );
 
     let output = canvas.output;
-    app.view2d.area = Some(output.view.map_or(output.response.rect, |view| view.rect));
+    let area = output.view.map_or(output.response.rect, |view| view.rect);
+    if !area.is_positive() || !craft_ui::runtime::measure::effect(ui.ctx(), "2D viewport placement") {
+        return;
+    }
+
+    app.view2d.image_size = Some(size);
+    app.view2d.parent_size = parent;
     let hosted = hosted.unwrap_or_default();
     // The Hand's pan is the host's report, the wheel, a middle pan and the view commands the canvas's: either ends the fit.
     let moved = output.navigated || hosted.pan.is_some();
@@ -123,13 +144,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let next = if output.navigated && hosted.pan.is_none() { output.view.or(hosted.view) } else { hosted.view.or(output.view) }.unwrap_or(given);
     camera = ImageCamera::from_view(&next, camera.fit && !moved);
     app.ui.image_camera = camera;
+    app.view2d.viewport_side = Some((area.width().max(area.height()) * ppp).ceil() as u32);
 
     // A press and every drag step place the sampler; the readout keeps the last pixel the pointer was over.
     if let Some(fraction) = sampler.picked {
         app.run("view.2d", json!({"sampler": fraction}));
     }
     if let Some(fraction) = sampler.hover {
-        app.view2d.hover = Some(pixel(&shown.image, fraction));
+        app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
     size_line(ui, output.response.rect, shown);
 }
@@ -157,26 +179,35 @@ fn release(app: &mut MaterialCraftApp) {
     state.shown = None;
     state.shown_premultiplied = false;
     state.shown_revision = None;
+    state.resize_source = None;
     state.histogram = None;
     state.image_size = None;
+    state.parent_size = None;
+    state.viewport_side = None;
     state.hover = None;
 }
 
 /// The saved camera after the zoom lock's rule for a new image size: without the lock a manual zoom keeps the image as
 /// large on screen as the last one. The same size as last pass (a second pass of the frame among them) changes nothing.
-fn zoom_lock(app: &mut MaterialCraftApp, size: [u32; 2]) -> ImageCamera {
+fn zoom_lock(app: &MaterialCraftApp, size: [u32; 2], parent_changed: bool) -> ImageCamera {
     let image = Size::new(f64::from(size[0]), f64::from(size[1]));
-    let camera = app.ui.image_camera.sanitized_for(image);
-    let Some(previous) = app.view2d.image_size.replace(size) else { return camera };
-    if previous == size || app.session.view2d.maintain_zoom || camera.fit {
+    let mut camera = app.ui.image_camera.sanitized_for(image);
+    let Some(previous) = app.view2d.image_size else { return camera };
+    if previous == size || (camera.fit && !(parent_changed && app.session.view2d.maintain_zoom)) {
         return camera;
     }
-    let longest_side = |size: [u32; 2]| f64::from(size[0].max(size[1]).max(1));
-    ImageCamera { zoom: camera.zoom * longest_side(previous) / longest_side(size), ..camera }.sanitized_for(image)
+    // The zoom lock holds the displayed magnification when Parent Size changes, including from an initial fit
+    camera.fit = false;
+    camera.center = std::array::from_fn(|axis| camera.center[axis] * f64::from(size[axis]) / f64::from(previous[axis].max(1)));
+    if !app.session.view2d.maintain_zoom {
+        let longest_side = |extent: [u32; 2]| f64::from(extent[0].max(extent[1]).max(1));
+        camera.zoom *= longest_side(previous) / longest_side(size);
+    }
+    camera.sanitized_for(image)
 }
 
 /// The revision of the picture: the cooked image and every setting that changes its texels.
-fn revision(shown: &Shown, view: &View2d) -> Revision {
+pub(super) fn revision(shown: &Shown, view: &View2d) -> Revision {
     let mut hasher = DefaultHasher::new();
     (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background).hash(&mut hasher);
     Revision::new(hasher.finish())
@@ -185,21 +216,35 @@ fn revision(shown: &Shown, view: &View2d) -> Revision {
 /// The display pixels of the shown image, the screenshot buffer `view.screenshot` and the copy read: computed once per
 /// picture revision, the whole image, shared with the picture.
 fn fill_screenshot(app: &mut MaterialCraftApp, shown: &Shown, revision: Revision) -> Arc<Vec<u8>> {
-    if app.view2d.shown_revision == Some(revision)
-        && let Some((_, _, pixels)) = &app.view2d.shown
+    let state = &mut app.view2d;
+    let same_source = state.shown_revision == Some(revision);
+    if same_source
+        && let Some((w, h, pixels)) = &state.shown
+        && [*w, *h] == shown.size
     {
         return Arc::clone(pixels);
     }
-    let pixels = Arc::new(super::display::display_pixels(&shown.image, &app.session.view2d));
-    app.view2d.shown = Some((shown.image.width(), shown.image.height(), Arc::clone(&pixels)));
-    app.view2d.shown_premultiplied = app.session.view2d.premultiplied;
-    app.view2d.shown_revision = Some(revision);
+    // Rapid size changes always sample the original, and switching a channel refreshes its source
+    let previous = state.shown.take();
+    let original = state.resize_source.take().or_else(|| previous.map(|(_, _, pixels)| pixels));
+    let original = original.filter(|_| same_source).unwrap_or_else(|| Arc::new(super::display::display_pixels(&shown.image, &app.session.view2d)));
+    let source_size = [shown.image.width(), shown.image.height()];
+    let pixels = if shown.size == source_size {
+        original
+    } else {
+        let resized = super::display::resize_preview(&original, source_size, shown.size);
+        state.resize_source = Some(original);
+        Arc::new(resized)
+    };
+    state.shown = Some((shown.size[0], shown.size[1], Arc::clone(&pixels)));
+    state.shown_premultiplied = app.session.view2d.premultiplied;
+    state.shown_revision = Some(revision);
     pixels
 }
 
 /// The view of `image` through the saved camera in `area`, with the physical size's proportions
-pub(super) fn image_view(app: &MaterialCraftApp, area: Rect, image: &Image) -> CanvasView {
-    app.ui.image_camera.view(area).aspect(f64::from(physical_stretch(app, image)))
+pub(super) fn image_view(app: &MaterialCraftApp, area: Rect, size: [u32; 2]) -> CanvasView {
+    app.ui.image_camera.view(area).aspect(f64::from(physical_stretch(app, size)))
 }
 
 /// Where `view` draws an image of `size` pixels on screen
@@ -209,13 +254,13 @@ fn tile(view: &CanvasView, size: [u32; 2]) -> Rect {
 }
 
 /// How much wider the image is drawn so it has the proportions of the graph's physical size
-fn physical_stretch(app: &MaterialCraftApp, image: &Image) -> f32 {
+fn physical_stretch(app: &MaterialCraftApp, size: [u32; 2]) -> f32 {
     if !app.session.view2d.physical_size {
         return 1.0;
     }
 
     let Ok(graph) = app.session.graph() else { return 1.0 };
-    stretch_for(graph.physical_size, [image.width(), image.height()])
+    stretch_for(graph.physical_size, size)
 }
 
 /// The width factor that gives a `pixels` sized image the proportions of `physical`; 1 without a physical size
@@ -313,7 +358,19 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 /// any image. It senses nothing, so every press stays the canvas's.
 fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
-    let line = format!("{} x {} ({kind}, {}bpc)", shown.image.width(), shown.image.height(), shown.bits);
+    let [width, height] = shown.size;
+    let mut line = format!("{width} x {height} ({kind}, {}bpc)", shown.bits);
+    if let Some([width, height]) = shown.refining_to {
+        line.push_str(" · ");
+        let (image_width, image_height) = (shown.image.width(), shown.image.height());
+        if shown.draft {
+            line.push_str(&crate::i18n::trf("Rendering · {width} × {height} draft", &[("width", &image_width), ("height", &image_height)]));
+        } else if shown.size == [image_width, image_height] {
+            line.push_str(&crate::i18n::trf("Rendering Parent Size {width} × {height}", &[("width", &width), ("height", &height)]));
+        } else {
+            line.push_str(&crate::i18n::trf("Rendering · resized from {width} × {height}", &[("width", &image_width), ("height", &image_height)]));
+        }
+    }
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let ink: ViewportInk = cx.token_group();
@@ -324,6 +381,7 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown) {
     let backing = corner.painter().add(Shape::Noop);
     let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(ink.text)));
     let text = Text::spans(&[run]).show(&mut corner);
+    ui.ctx().accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
     corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, Color32::from_black_alpha(SIZE_LINE_BACKING)));
 }
 
@@ -339,12 +397,6 @@ fn fraction_under(pointer: Pos2, tile: Rect, tiled: bool) -> Option<[f32; 2]> {
     } else {
         fraction.iter().all(|coordinate| (0.0..1.0).contains(coordinate)).then_some(fraction)
     }
-}
-
-/// The pixel at a position given as fractions of the image
-fn pixel(image: &Image, fraction: [f32; 2]) -> [u32; 2] {
-    let along = |fraction: f32, side: u32| ((fraction.clamp(0.0, 1.0) * side as f32) as u32).min(side.saturating_sub(1));
-    [along(fraction[0], image.width()), along(fraction[1], image.height())]
 }
 
 /// The decoded background image, read again only when another file is chosen
@@ -407,7 +459,7 @@ mod tests {
 
         for index in 0..8u64 {
             let image = Image::filled(2048, 64, materialcraft_engine::image::Kind::Color, [index as f32 / 8.0; 4]);
-            let shown = Shown { node: NodeId(0), image, key: index + 1, levels: None, bits: "32" };
+            let shown = Shown { node: NodeId(0), image, size: [2048, 64], key: index + 1, levels: None, bits: "32", refining_to: None, draft: false };
             let revision = revision(&shown, &app.session.view2d);
             fill_screenshot(&mut app, &shown, revision);
             let retained = app.view2d.shown.as_ref().map_or(0, |(_, _, pixels)| pixels.capacity());

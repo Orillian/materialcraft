@@ -9,7 +9,6 @@ fn run(s: &mut Session, id: &str, params: Value) -> Value {
 fn grouping_noise_preserves_pixels_seed_and_undo() {
     for seed in [0, 42, 12345] {
         let mut s = new_session();
-        s.preview_size = None;
         run(&mut s, "graph.size", json!({"width": 64, "height": 32}));
         run(&mut s, "graph.format", json!({"format": "f32"}));
         run(&mut s, "graph.seed", json!({"seed": seed}));
@@ -46,7 +45,6 @@ fn grouping_noise_preserves_pixels_seed_and_undo() {
 
         let bytes = formats::sbs::write_sbs(&s.pkg).unwrap();
         let mut reopened = Session::new(formats::sbs::read_sbs(&bytes, "seed.sbs", &|_| None).unwrap().pkg);
-        reopened.preview_size = None;
         let reopened_output = reopened.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
 
         assert_eq!(reopened.cook().image(reopened_output, 0).unwrap().data(), before.data());

@@ -25,7 +25,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
         Stack::new().show(ui, |ui, _| {
             ui.push_id("pointer", |ui| match app.view2d.hover {
                 Some(position) => {
-                    readout(ui, &PixelReadout::at(&shown.image, position), shown.levels, false, &app.session.view2d);
+                    readout(ui, &PixelReadout::at(&shown.image, shown.size, position), shown.levels, false, &app.session.view2d);
                 }
                 None => {
                     Text::new(tr("Move the pointer over the image to read its pixels")).shade(Shade::Muted).show(ui);
@@ -35,7 +35,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
             if let Some(sampler) = app.session.view2d.sampler {
                 Divider::horizontal().show(ui);
                 ui.push_id("sampler", |ui| {
-                    remove_sampler = readout(ui, &PixelReadout::at_fraction(&shown.image, sampler), shown.levels, true, &app.session.view2d);
+                    let position = PixelReadout::position(shown.size, sampler);
+                    remove_sampler = readout(ui, &PixelReadout::at(&shown.image, shown.size, position), shown.levels, true, &app.session.view2d);
                 });
             }
         });

@@ -7,11 +7,11 @@ pub const MAX_GRID_SIZE: u32 = 1024;
 /// `position` rounded to the grid of spacing `grid`; `None` does not snap
 pub fn snap_position(position: [f32; 2], grid: Option<u32>) -> [f32; 2] {
     position.map(|coordinate| {
-        let coordinate = if coordinate.is_finite() { coordinate.clamp(-1e7, 1e7) } else { 0.0 };
+        let coordinate = if coordinate.is_finite() { coordinate } else { 0.0 };
         match grid {
             Some(grid) => {
-                let grid = grid.clamp(MIN_GRID_SIZE, MAX_GRID_SIZE) as f32;
-                (coordinate / grid).round() * grid
+                let grid = f64::from(grid.clamp(MIN_GRID_SIZE, MAX_GRID_SIZE));
+                ((f64::from(coordinate) / grid).round() * grid) as f32
             }
             None => coordinate,
         }

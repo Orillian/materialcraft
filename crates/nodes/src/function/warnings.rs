@@ -4,10 +4,7 @@ use std::collections::BTreeMap;
 pub fn warnings(graph: &FunctionGraph) -> Vec<String> {
     let Some(output) = super::output_node(graph) else { return vec!["No output node defined".into()] };
 
-    // Match the evaluator's node budget to bound work on malformed graphs
-    if graph.nodes.len() > 4096 {
-        return vec!["Function exceeds the 4096-node limit".into()];
-    }
+    // Removing each visited node also terminates traversal of malformed cycles.
     let mut remaining: BTreeMap<_, _> = graph.nodes.iter().map(|node| (node.id, node)).collect();
     let mut pending = vec![output.id];
     let mut has_value_source = false;

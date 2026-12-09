@@ -208,7 +208,20 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .show(ui, |ui, body| {
             for (pane, rect) in body.group_frames::<LibraryPane>() {
                 Stack::new().show_at(ui, rect, |ui, _| match pane {
-                    LibraryPane::Tree => category_tree(app, ui, &all),
+                    LibraryPane::Tree => {
+                        let version = egui::Id::unique((
+                            app.session.document_id,
+                            app.session.revision(),
+                            app.session.library_generation(),
+                            &app.ui.library_category,
+                            &app.ui.library_expanded,
+                            app.ui.library_favorites.len(),
+                            &app.ui.prefs.language,
+                        ))
+                        .value();
+                        let tree = CategoryTree { version, app, entries: &all };
+                        craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
+                    }
                     LibraryPane::Tiles => items(app, ui, &all, &target),
                 });
             }
@@ -383,6 +396,15 @@ impl DisplayOrder<String> for CategoryRows {
 impl ItemSource<String> for CategoryRows {}
 
 /// Draw known categories first, followed by categories supplied by packages.
+#[derive(craft_ui::contract::MemoProps)]
+struct CategoryTree<'a> {
+    version: u64,
+    #[memo_props(covered_by = "version", reason = "the tree reads the selected category, open rows and favorite count")]
+    app: &'a mut MaterialCraftApp,
+    #[memo_props(covered_by = "version", reason = "the library generation and the active package version cover the resolved entries")]
+    entries: &'a [LibraryEntry],
+}
+
 fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntry]) {
     let rows = CategoryRows::of(app, entries);
     let selection = rows.index_of(&app.ui.library_category).map_or_else(Selection::default, |_| Selection::single(app.ui.library_category.clone()));
@@ -597,8 +619,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
     let request = ThumbRequest::for_cell(tile_grid().cell_picture_side(ui), ctx.pixels_per_point());
-    let pictures =
-        Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library, app.session.library_generation()), request };
+    let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
     let selection =
         app.ui.library_selected.as_ref().filter(|id| rows.at.contains_key(id.as_str())).map_or_else(Selection::default, |id| Selection::single(id.clone()));
     let hue = |entry: &LibraryEntry| match &entry.item {

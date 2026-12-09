@@ -30,6 +30,13 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
     let busy = !app.cooker.suspended && app.cooker.busy();
     let message = if app.cooker.suspended {
         StatusMessage::new(tr("Engine suspended: choose Suspend engine in the Tools menu again (Shift+Escape) to resume")).tone(Tone::Warn)
+    } else if busy && let Some(progress) = crate::cook::progress(app) {
+        let [width, height] = progress.size;
+        let gpu = progress.gpu_operations.load(std::sync::atomic::Ordering::Relaxed);
+        StatusMessage::new(crate::i18n::trf(
+            "Computing {width} × {height} · {done}/{total} nodes · {gpu} GPU operations",
+            &[("width", &width), ("height", &height), ("done", &progress.count()), ("total", &progress.total), ("gpu", &gpu)],
+        ))
     } else if busy {
         StatusMessage::new(tr("Computing..."))
     } else {
@@ -48,18 +55,40 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         });
 }
 
-/// Engine threads, last compute time, preview size, cache size and version, in one line.
-fn readout(app: &MaterialCraftApp) -> String {
+/// Show the available CPU capacity and the route of the selected node's displayed result.
+pub(crate) fn readout(app: &MaterialCraftApp) -> String {
     let cache = app.session.cache.lock().map(|c| c.bytes()).unwrap_or(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let preview = app.session.preview_size.map_or_else(|| tr("full size").to_string(), |p| format!("{p} px"));
+    let route = if let [id] = app.session.selection.as_slice() {
+        let result = if crate::cook::preview_ready(app) {
+            app.session.cooked.nodes.get(id)
+        } else {
+            crate::cook::progress(app).and_then(|progress| progress.pictures.get(id))
+        };
+        let backend = match result {
+            Some(node) if node.error.is_some() => tr("Error"),
+            Some(node) => match node.backend() {
+                "gpu" => tr("GPU"),
+                "cache" => tr("Cache"),
+                _ => tr("CPU"),
+            },
+            None => tr("Awaiting result"),
+        };
+        format!("  |  {}: {backend}", tr("Selected node"))
+    } else {
+        String::new()
+    };
+    let graph_gpu = if app.cooker.busy() || app.session.dirty || app.session.cooked.nodes.is_empty() {
+        String::new()
+    } else {
+        let gpu: usize = app.session.cooked.gpu_work.operations.values().sum();
+        format!(" · {}", crate::i18n::trf("{count} GPU operations", &[("count", &gpu)]))
+    };
     format!(
-        "{}: CPU ({threads} {})  |  {}: {:.0} ms  |  {}: {preview}  |  {}: {} MB  |  {} {}",
-        tr("Engine"),
-        tr("threads"),
+        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {} MiB  |  {} {}",
+        tr("Available CPU threads"),
         tr("Last compute"),
         app.session.cooked.ms,
-        tr("Preview"),
         tr("Cache"),
         cache >> 20,
         tr("Version"),

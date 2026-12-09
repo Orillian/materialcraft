@@ -1,6 +1,6 @@
 use craft_texture::Image;
 use materialcraft_core::{BaseParameter, Graph, OutputFormat, SizeMode, Value};
-use materialcraft_eval::{Cooked, Options};
+use materialcraft_eval::Cooked;
 use materialcraft_nodes::BitmapColorSpace;
 use serde_json::Value as J;
 use std::{borrow::Cow, collections::BTreeMap};
@@ -111,8 +111,11 @@ impl MaterialOptions {
         }
 
         let decoder = session.resource_decoder();
-        let mut options = Options::new(&decoder);
-        options.environment = session.environment;
+        let mut options = session.evaluation_options(&decoder);
+        // A bake acquires each input afresh. Using the same keys as a first preview lets matching
+        // instance outputs hit the cache while edited stamps with retained mip levels stay distinct.
+        let fresh_sampling = materialcraft_eval::PreviewSampling::default();
+        options.previous_sampling = Some(&fresh_sampling);
         options.max_size = max_size;
         options.only = Some(roots);
         options.inputs.clone_from(&self.inputs);
@@ -124,6 +127,18 @@ impl MaterialOptions {
             return Err(bad("material.cook", format!("graph `{}`, node {}: {error}", graph.sbs_path(), id.0)));
         }
 
+        Ok(cooked)
+    }
+
+    pub(crate) fn cook_outputs(&self, session: &Session, index: usize, selected: Option<&[String]>) -> Result<Cooked> {
+        let mut cooked = self.cook(session, index, selected, None)?;
+        let graph = session.pkg.graph(index)?;
+        // Map encoding only reads output images. Profile encoders still consult upstream node parameters.
+        for node in graph.nodes.iter().filter(|node| node.def != "output") {
+            if let Some(result) = cooked.nodes.get_mut(&node.id) {
+                result.outputs = Default::default();
+            }
+        }
         Ok(cooked)
     }
 }

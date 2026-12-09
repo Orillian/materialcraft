@@ -1,8 +1,7 @@
 use crate::{NodeOutput, ResolvedBaseParameters};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-const DEFAULT_LIMIT_BYTES: usize = 256 << 20;
 const MAX_ENTRIES: usize = 8192;
 
 #[derive(Clone)]
@@ -14,6 +13,13 @@ pub(crate) struct CachedOutputs {
 /// LRU cache of node outputs, bounded by bytes
 pub struct Cache {
     entries: HashMap<u64, (CachedOutputs, usize, u64)>,
+    // Oldest first. Repeated hits append cheaply and stale stamps are discarded in batches.
+    recency: VecDeque<(u64, u64)>,
+    // Each reference is owned by an entry, so a live plane address cannot be recycled
+    plane_refs: HashMap<usize, usize>,
+    // A large export must not displace a displayed plane merely because two keys share low bits.
+    live: HashMap<u64, crate::weak_outputs::WeakOutputs>,
+    live_order: VecDeque<u64>,
     bytes: usize,
     cap: usize,
     tick: u64,
@@ -27,17 +33,39 @@ mod tests;
 impl Default for Cache {
     fn default() -> Self {
         // Active graph results are retained separately; history must not reserve a gigabyte
-        Cache::new(DEFAULT_LIMIT_BYTES)
+        Cache::new((Self::DEFAULT_MIB as usize) << 20)
     }
 }
 
 impl Cache {
+    pub const DEFAULT_MIB: u32 = 256;
+
     pub fn new(cap_bytes: usize) -> Cache {
-        Cache { entries: HashMap::new(), bytes: 0, cap: cap_bytes, tick: 0, input_hashes: HashMap::new() }
+        Cache {
+            entries: HashMap::new(),
+            recency: VecDeque::new(),
+            plane_refs: HashMap::new(),
+            live: HashMap::new(),
+            live_order: VecDeque::new(),
+            bytes: 0,
+            cap: cap_bytes,
+            tick: 0,
+            input_hashes: HashMap::new(),
+        }
     }
 
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Apply a new history budget without discarding newer results that still fit.
+    pub fn set_limit(&mut self, bytes: usize) {
+        self.cap = bytes;
+        if bytes == 0 {
+            self.clear();
+        } else {
+            self.trim(MAX_ENTRIES);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -48,8 +76,16 @@ impl Cache {
         self.entries.is_empty()
     }
 
+    pub(crate) fn enabled(&self) -> bool {
+        self.cap != 0
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.recency.clear();
+        self.plane_refs.clear();
+        self.live.clear();
+        self.live_order.clear();
         self.input_hashes.clear();
         self.bytes = 0;
     }
@@ -57,34 +93,112 @@ impl Cache {
     pub(crate) fn get(&mut self, key: u64) -> Option<CachedOutputs> {
         self.tick = self.tick.saturating_add(1);
         let tick = self.tick;
-        self.entries.get_mut(&key).map(|entry| {
+        if let Some(entry) = self.entries.get_mut(&key) {
             entry.2 = tick;
-            entry.0.clone()
-        })
+            let outputs = entry.0.clone();
+            self.touch(key);
+            return Some(outputs);
+        }
+
+        self.live.get(&key)?.upgrade()
     }
 
     pub(crate) fn put(&mut self, key: u64, outputs: Arc<Vec<NodeOutput>>, bases: Option<Arc<[ResolvedBaseParameters]>>) {
-        let metadata = bases.as_deref().map_or(0, std::mem::size_of_val);
-        let size = outputs.iter().fold(metadata, |total, output| total.saturating_add(output.memory_bytes()));
-        if let Some(old) = self.entries.remove(&key) {
-            self.bytes = self.bytes.saturating_sub(old.1);
+        if !self.enabled() {
+            return;
         }
-
-        // Oversized results remain owned by their cooks
-        // Empty results would permit unbounded zero-byte cache metadata
-        if outputs.is_empty() || size == 0 || size > self.cap {
+        let local = outputs.iter().fold(bases.as_deref().map_or(0, std::mem::size_of_val), |size, output| size.saturating_add(output.value_bytes()));
+        let mut standalone = local;
+        let mut planes = Vec::new();
+        for plane in outputs.iter().flat_map(NodeOutput::planes) {
+            let id = Arc::as_ptr(plane.shared_data()) as usize;
+            if !planes.iter().any(|&(other, _)| id == other) {
+                let bytes = plane.shared_data().capacity().saturating_mul(size_of::<f32>());
+                standalone = standalone.saturating_add(bytes);
+                planes.push((id, bytes));
+            }
+        }
+        self.remove(key);
+        if outputs.is_empty() || standalone == 0 {
+            return;
+        }
+        let entry = CachedOutputs { values: outputs, bases };
+        if standalone > self.cap {
+            self.remember_live(key, &entry);
             return;
         }
 
-        while self.bytes > self.cap - size || self.entries.len() >= MAX_ENTRIES {
-            let Some((&oldest_key, _)) = self.entries.iter().min_by_key(|(_, entry)| entry.2) else { break };
-            if let Some(entry) = self.entries.remove(&oldest_key) {
-                self.bytes = self.bytes.saturating_sub(entry.1);
+        // Claim the new entry's references before evicting a bridge that shares its plane
+        self.bytes += local;
+        for (id, bytes) in planes {
+            let refs = self.plane_refs.entry(id).or_default();
+            if *refs == 0 {
+                self.bytes += bytes;
+            }
+            *refs += 1;
+        }
+        self.trim(MAX_ENTRIES - 1);
+        self.tick = self.tick.saturating_add(1);
+        self.entries.insert(key, (entry, local, self.tick));
+        self.touch(key);
+    }
+
+    fn touch(&mut self, key: u64) {
+        // At most two stamps per live entry on average, with a small floor for tiny histories.
+        if self.recency.len() >= 2 * self.entries.len().max(32) {
+            self.recency.retain(|&(tick, key)| self.entries.get(&key).is_some_and(|entry| entry.2 == tick));
+        }
+        self.recency.push_back((self.tick, key));
+    }
+
+    fn remember_live(&mut self, key: u64, outputs: &CachedOutputs) {
+        let Some(hint) = crate::weak_outputs::WeakOutputs::from_live(outputs) else { return };
+        if let Some(existing) = self.live.get_mut(&key) {
+            // An export may own an equivalent plane only until its files are written.
+            // Keep the existing owner's result as long as its ports can still be borrowed.
+            if !existing.is_live() {
+                *existing = hint;
+            }
+            return;
+        }
+        if self.live_order.len() == MAX_ENTRIES
+            && let Some(oldest) = self.live_order.pop_front()
+        {
+            self.live.remove(&oldest);
+        }
+        self.live_order.push_back(key);
+        self.live.insert(key, hint);
+    }
+
+    fn trim(&mut self, max_entries: usize) {
+        while self.bytes > self.cap || self.entries.len() > max_entries {
+            let Some((tick, oldest_key)) = self.recency.pop_front() else { break };
+            if self.entries.get(&oldest_key).is_some_and(|entry| entry.2 == tick)
+                && let Some(outputs) = self.remove(oldest_key)
+            {
+                self.remember_live(oldest_key, &outputs);
             }
         }
+    }
 
-        self.tick = self.tick.saturating_add(1);
-        self.entries.insert(key, (CachedOutputs { values: outputs, bases }, size, self.tick));
-        self.bytes += size;
+    fn remove(&mut self, key: u64) -> Option<CachedOutputs> {
+        let (entry, local, _) = self.entries.remove(&key)?;
+        self.bytes -= local;
+        let mut seen = Vec::new();
+        for plane in entry.values.iter().flat_map(NodeOutput::planes) {
+            let id = Arc::as_ptr(plane.shared_data()) as usize;
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            if let Some(refs) = self.plane_refs.get_mut(&id) {
+                *refs -= 1;
+                if *refs == 0 {
+                    self.plane_refs.remove(&id);
+                    self.bytes -= plane.shared_data().capacity() * size_of::<f32>();
+                }
+            }
+        }
+        Some(entry)
     }
 }

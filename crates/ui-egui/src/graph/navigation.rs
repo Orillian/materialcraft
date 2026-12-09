@@ -4,9 +4,8 @@ use egui::{Pos2, pos2};
 use serde_json::json;
 
 pub(super) fn view_center(app: &MaterialCraftApp) -> Pos2 {
-    let c = &app.ui.graph_camera;
-    let v = app.graph.view;
-    pos2(c.pan[0] + v.width() * 0.5 / c.zoom, c.pan[1] + v.height() * 0.5 / c.zoom)
+    let center = app.ui.graph_camera.view(app.graph.view).center;
+    pos2(center.x as f32, center.y as f32)
 }
 
 /// Add library entry `id` (a comment, frame, pin or graph instance) in the middle of the view

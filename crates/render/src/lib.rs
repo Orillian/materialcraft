@@ -21,3 +21,18 @@ pub use relief::Relief;
 pub use view_settings::{raised, relief_of, relief_triangles, uv_repeats};
 
 pub use preview::{Lighting, Maps, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod compute;
+
+/// Lazily initialized cook acceleration for native sessions. Web cooks run synchronously on the CPU.
+pub fn blur_executor() -> Option<std::sync::Arc<dyn materialcraft_nodes::atomic::BlurExecutor>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        compute::executor()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}

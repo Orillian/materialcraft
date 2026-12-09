@@ -14,7 +14,7 @@ use crate::graph::{NODE_W, PortHit, WireRef, wire_id};
 use craft_behavior::canvas::CanvasView;
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::value::EditEvent;
-use craft_behavior::{Selection, SelectionModel as _, keyed};
+use craft_behavior::{Selection, SelectionModel as _};
 use craft_ui::canvas::{Canvas, NavigationOptions, ViewTarget, WheelScheme, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, CollectionEvent, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
@@ -24,6 +24,7 @@ use egui::{Pos2, Rect, Ui, Vec2, pos2, vec2};
 use materialcraft_engine::FunctionEdit;
 use materialcraft_engine::core::NodeId as GraphNodeId;
 use serde_json::json;
+use std::collections::{HashMap, HashSet};
 
 /// How far above a frame a fit reaches, so the frame's title shows.
 const FRAME_TITLE: f32 = 32.0;
@@ -49,8 +50,8 @@ fn to_screen(view: &CanvasView, at: Pos2) -> Pos2 {
 }
 
 /// The editor's selection as the graph's: `NodeId(i)` is `ids[i]`, the last pick is the selection lead.
-fn given_selection(selection: &[u32], ids: &[u32]) -> Selection<NodeId> {
-    let items: Vec<NodeId> = selection.iter().filter_map(|id| ids.iter().position(|node| node == id)).map(|at| NodeId::new(at as u32)).collect();
+fn given_selection(selection: &[u32], positions: &HashMap<u32, usize>) -> Selection<NodeId> {
+    let items: Vec<NodeId> = selection.iter().filter_map(|id| positions.get(id)).map(|&at| NodeId::new(at as u32)).collect();
     let lead = items.last().copied();
     Selection::new(items, lead, lead)
 }
@@ -74,15 +75,16 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the menu.
     let ids: Vec<u32> = graph.nodes.iter().map(|node| node.id).collect();
-    let index = |id: u32| ids.iter().position(|node| *node == id).map(|at| NodeId::new(at as u32));
-    let keys: Vec<NodeId> = (0..ids.len()).map(|at| NodeId::new(at as u32)).collect();
+    let positions: HashMap<u32, usize> = ids.iter().enumerate().rev().map(|(at, id)| (*id, at)).collect();
+    let index = |id: u32| positions.get(&id).map(|at| NodeId::new(*at as u32));
 
     // A node that left the graph leaves the selection, and so does a wire whose input is no longer fed.
-    editor.selection.retain(|id| ids.contains(id));
+    editor.selection.retain(|id| positions.contains_key(id));
     let live: Vec<FunctionWire> = wires(&graph).collect();
     let live_ids: Vec<u64> = live.iter().map(|wire| wire_id(&wire.wire)).collect();
-    editor.selected_wires.items.retain(|id| live_ids.contains(id));
-    let gone = |key: &Option<u64>| key.is_some_and(|key| !live_ids.contains(&key));
+    let live_set: HashSet<_> = live_ids.iter().copied().collect();
+    editor.selected_wires.items.retain(|id| live_set.contains(id));
+    let gone = |key: &Option<u64>| key.is_some_and(|key| !live_set.contains(&key));
     if gone(&editor.selected_wires.lead) || gone(&editor.selected_wires.anchor) {
         let items = std::mem::take(&mut editor.selected_wires.items);
         editor.selected_wires = Selection::new(items.clone(), items.last().copied(), items.first().copied());
@@ -94,19 +96,20 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     app.ui.frame_all = false;
 
     // graph-w10's accessors hand the backdrops, notes and markers as owned lists (ge.A9).
+    let selected: HashSet<_> = editor.selection.iter().copied().collect();
     let layers = annotations::layers(app);
     let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
-    let carried: Option<(Vec<u32>, Vec2)> = layers.carried().map(|(contents, by)| (contents.function_nodes.clone(), by));
+    let carried = layers.carried().map(|(contents, by)| (contents.function_nodes.iter().copied().collect::<HashSet<_>>(), by));
 
     // The move preview shifts the selected nodes as the commit will; a press that has not moved shifts nothing.
-    let moving = app.graph.node_move.filter(|by| by.length() > 0.5);
+    let moving = app.graph.drag_offset(ui.ctx(), &editor.view);
     let rects: Vec<Rect> = graph
         .nodes
         .iter()
         .map(|node| {
             let mut pos = node.pos;
             if let Some(by) = moving
-                && editor.selection.contains(&node.id)
+                && selected.contains(&node.id)
             {
                 pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(snap));
             }
@@ -121,8 +124,9 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         .iter()
         .zip(&live_ids)
         .filter_map(|(wire, id)| {
-            let source = graph.node(wire.from)?;
-            Some(Wire::new(*id, PortRef::new(index(wire.from)?, FunctionKind::output_port_of(source)), PortRef::new(index(wire.to)?, wire.input)))
+            let from = index(wire.from)?;
+            let source = graph.nodes.get(from.0 as usize)?;
+            Some(Wire::new(*id, PortRef::new(from, FunctionKind::output_port_of(source)), PortRef::new(index(wire.to)?, wire.input)))
         })
         .collect();
 
@@ -141,15 +145,12 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         .unwrap_or_default();
     let all = rects.iter().chain(&frames).fold(Rect::NOTHING, |all, rect| all.union(*rect));
     let extent = doc_rect(if all.is_positive() { all } else { Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)) });
-    let chosen = rects
-        .iter()
-        .zip(&ids)
-        .filter(|(_, id)| editor.selection.is_empty() || editor.selection.contains(id))
-        .fold(Rect::NOTHING, |all, (rect, _)| all.union(*rect));
+    let chosen =
+        rects.iter().zip(&ids).filter(|(_, id)| editor.selection.is_empty() || selected.contains(id)).fold(Rect::NOTHING, |all, (rect, _)| all.union(*rect));
     let chosen = chosen.is_positive().then(|| doc_rect(chosen));
     let layer_bounds = || chosen;
 
-    let given = given_selection(&editor.selection, &ids);
+    let given = given_selection(&editor.selection, &positions);
     let queued = std::mem::take(&mut editor.queued);
     let mut navigation = NavigationOptions::default();
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
@@ -157,7 +158,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     navigation.pinch_zooms = true;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
-    let source = keyed(&keys, |key| *key);
+    let source = crate::graph::CanvasNodes(ids.len());
     let annotation = layers.selected;
     let start_view = editor.view;
     let wire_selection = &mut editor.selected_wires;
@@ -182,7 +183,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                     .view(start_view)
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
-                        let zoom = space.view.layer_transform();
                         let kinds: Vec<FunctionKind<'_>> = graph.nodes.iter().map(|node| FunctionKind::new(node, graph.output == Some(node.id))).collect();
                         let kinds: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
                         let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
@@ -201,9 +201,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             .takes_drop(DropKind::new::<FunctionLibraryDrag>(DropPlace::Spot, |_, _| true))
                             .takes_drop(DropKind::new::<crate::graph_drag_payload::GraphDragPayload>(DropPlace::Spot, |_, _| true))
                             .takes_drop(DropKind::new::<crate::graph::LibraryDrag>(DropPlace::Spot, |_, _| true));
-                        if let Some(zoom) = zoom {
-                            nodes = nodes.zoom(zoom);
-                        }
+                        nodes = nodes.zoom(crate::state::graph_transform(&space.view));
                         let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
                         // In the picture slot, under the nodes.
                         let _ = CanvasGrid::new(crate::i18n::tr("Grid"))
@@ -287,8 +285,11 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         }
     }
     // The press that opened the link's menu is reported once; the menu is drawn on every pass until it closes.
-    if let Some(wire) = editor.menu_wire.clone() {
-        crate::graph::wire_actions::wire_menu(app, ui, &response.collection.response, wire, editor.menu_at);
+    if let Some(wire) = &editor.menu_wire
+        && let Some(target) = editor.command_target()
+    {
+        let target = materialcraft_engine::SelectionTarget::Function(target);
+        crate::graph::wire_actions::wire_menu(app, ui, &response.collection.response, wire, editor.menu_at, &editor.selected_wire_refs(app), Some(&target));
     }
 
     annotations::apply(app, &response.annotations);

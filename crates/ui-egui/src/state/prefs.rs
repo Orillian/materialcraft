@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use materialcraft_engine::{CameraPrefs, HistoryPrefs, LibraryCachePrefs};
+use materialcraft_engine::{CameraPrefs, CookResources, HistoryPrefs, LibraryCachePrefs};
 
 /// Preferences (Edit ▸ Preferences)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -9,14 +9,11 @@ pub struct Prefs {
     /// UI language code (`i18n::LANGUAGES`)
     pub language: String,
     pub ui_scale: f32,
-    /// Largest node output while editing (0 = full size)
-    pub preview_size: u32,
     /// Minutes between autosaves of a modified package (0 = off)
     pub autosave_minutes: u32,
     pub history: HistoryPrefs,
+    pub cook_resources: CookResources,
     pub library_cache: LibraryCachePrefs,
-    /// Show node thumbnails in the graph
-    pub thumbnails: bool,
     pub snap_to_grid: bool,
     /// The graph units snapping rounds to (`graph.grid.size`)
     pub grid_size: u32,
@@ -61,11 +58,10 @@ impl Default for Prefs {
         Prefs {
             language: crate::i18n::os_language().into(),
             ui_scale: 1.0,
-            preview_size: 512,
             autosave_minutes: 5,
             history: HistoryPrefs::default(),
             library_cache: LibraryCachePrefs::default(),
-            thumbnails: true,
+            cook_resources: CookResources::default(),
             snap_to_grid: true,
             grid_size: materialcraft_engine::graph_grid::GRID_SPACING,
             library_list: false,
@@ -99,6 +95,7 @@ mod tests {
         assert!(old.snap_to_grid);
         assert_eq!(old.history, HistoryPrefs::default());
         assert_eq!(old.library_cache, LibraryCachePrefs::default());
+        assert_eq!(old.cook_resources, CookResources::default());
         assert_eq!((old.recent_limit, old.autosave_versions, old.invert_zoom), (10, 6, false));
         assert!(old.tab_opens_node_search && old.wire_drop_opens_node_search && old.view_outputs_on_open && old.show_toolbar);
         assert_eq!(old.appearance, Prefs::default().appearance);

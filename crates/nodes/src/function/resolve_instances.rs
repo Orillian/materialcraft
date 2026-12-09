@@ -1,14 +1,35 @@
 use materialcraft_core::{FunctionGraph, GraphPort, Package};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
-/// Resolve calls once per document edit, with bounded source expansion
+/// Resolve each distinct source body once for this document edit.
 pub fn resolve_instances(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>) {
-    let mut remaining = super::MAX_EXPANDED_NODES;
-    resolve(function, local, sources, &mut Vec::new(), &mut remaining);
+    InstanceResolver::new(local, sources).resolve(function);
 }
 
-fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>, stack: &mut Vec<(usize, String)>, remaining: &mut usize) {
-    *remaining = remaining.saturating_sub(function.nodes.len());
+type Key = (usize, usize);
+type Bodies = BTreeMap<Key, (Arc<FunctionGraph>, u32)>;
+
+/// Share resolved bodies across all editable function canvases in one immutable source snapshot.
+pub struct InstanceResolver<'a> {
+    local: &'a Package,
+    sources: &'a BTreeMap<String, Arc<Package>>,
+    bodies: Bodies,
+}
+
+impl<'a> InstanceResolver<'a> {
+    pub fn new(local: &'a Package, sources: &'a BTreeMap<String, Arc<Package>>) -> Self {
+        Self { local, sources, bodies: BTreeMap::new() }
+    }
+
+    pub fn resolve(&mut self, function: &mut FunctionGraph) {
+        resolve(function, self.local, self.sources, &mut BTreeSet::new(), &mut self.bodies);
+    }
+}
+
+fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>, active: &mut BTreeSet<Key>, bodies: &mut Bodies) {
     for node in &mut function.nodes {
         let Some(instance) = &mut node.instance else {
             node.source = None;
@@ -18,26 +39,16 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
         let source = if instance.package.is_empty() { Some(local) } else { sources.get(&instance.package).map(AsRef::as_ref) };
         let resolved = (|| {
             let source = source.ok_or_else(|| format!("Missing source file for `{}`", instance.graph))?;
-            let (_, graph) = source.graph_by_name(&instance.graph).ok_or_else(|| format!("Missing Function Graph `{}`", instance.graph))?;
+            let (index, graph) = source.graph_by_name(&instance.graph).ok_or_else(|| format!("Missing Function Graph `{}`", instance.graph))?;
             instance.label = graph.display_name().into();
             let body = graph.function.as_ref().ok_or("Only Function Graphs can be used in a function")?;
-            let key = (std::ptr::from_ref(source) as usize, graph.sbs_path());
-            if stack.contains(&key) {
+            let key = (std::ptr::from_ref(source) as usize, index);
+            if active.contains(&key) {
                 return Err("Function Graph dependency cycle".into());
             }
 
-            if body.nodes.len() > 4096 {
-                return Err("Function Graph exceeds the 4096-node graph limit".into());
-            }
-
-            if stack.len() >= super::MAX_CALL_DEPTH || body.nodes.len() > *remaining {
-                return Err(format!("Function instances exceed the {}-level or {}-node expanded limit", super::MAX_CALL_DEPTH, super::MAX_EXPANDED_NODES));
-            }
-
-            if graph.exposed.len() > 4096
-                || graph.exposed.iter().map(|parameter| &parameter.id).collect::<std::collections::BTreeSet<_>>().len() != graph.exposed.len()
-            {
-                return Err("Function inputs must have unique identifiers and at most 4096 entries".into());
+            if graph.exposed.iter().map(|parameter| &parameter.id).collect::<std::collections::BTreeSet<_>>().len() != graph.exposed.len() {
+                return Err("Function inputs must have unique identifiers".into());
             }
 
             let previous: BTreeMap<_, _> = instance.inputs.iter().zip(&node.inputs).map(|(port, value)| (port.identifier.clone(), *value)).collect();
@@ -74,21 +85,27 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
 
             node.inputs = instance.inputs.iter().map(|port| previous.get(&port.identifier).copied().flatten()).collect();
 
-            let mut body = body.clone();
-            stack.push(key);
-            resolve(&mut body, source, sources, stack, remaining);
-            stack.pop();
-
-            let output = super::output_node(&body).ok_or_else(|| format!("{}: no output node defined", instance.graph))?;
-            let types = super::node_types(&body)?;
-            let type_code = types.get(&output.id).copied().unwrap_or(256);
+            let (body, type_code) = if let Some(resolved) = bodies.get(&key) {
+                resolved.clone()
+            } else {
+                let mut body = body.clone();
+                active.insert(key);
+                super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies));
+                active.remove(&key);
+                let output = super::output_node(&body).ok_or_else(|| format!("{}: no output node defined", instance.graph))?;
+                let types = super::node_types(&body)?;
+                let type_code = types.get(&output.id).copied().unwrap_or(256);
+                let resolved = (Arc::new(body), type_code);
+                bodies.insert(key, resolved.clone());
+                resolved
+            };
             instance.outputs = vec![GraphPort { identifier: "output".into(), type_code }];
             node.type_code = type_code;
             if conflicting_input {
                 return Err(format!("{}: a connected input no longer exists in the source", instance.graph));
             }
 
-            Ok(Arc::new(body))
+            Ok(body)
         })();
         node.source = Some(resolved);
     }

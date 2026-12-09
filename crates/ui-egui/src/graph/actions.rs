@@ -31,11 +31,6 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         "graph.align" => Some(selected > 1),
         "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
-        "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material && refs.is_empty() => None,
-        "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material => Some(true),
-        "graph.wire.swap" | "graph.wire.delete" | "edit.delete" if !refs.is_empty() => {
-            super::wire_actions::enabled(app, command, &refs, selection_target.as_ref())
-        }
         "ui.graph.viewOutputs" | "ui.graph.resetViewOutputs" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
         "ui.graph.previousPin" | "ui.graph.nextPin" => Some(app.graph.annotation_target.items(&app.session).is_ok_and(|items| !items.pins.is_empty())),
         "ui.graph.copyInfo" | "ui.graph.view2d" => Some(true),
@@ -73,17 +68,16 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
     match command {
         "graph.wire.swap" => return super::wire_actions::swap_selected_wires(app),
         "graph.wire.delete" => return super::wire_actions::delete_selected_wires(app),
-        "edit.delete" | "edit.deleteRelink" => {
-            let refs = match target {
-                EditorTarget::Material => app.graph.selected_wire_refs(),
-                EditorTarget::Function => app.function_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
-                EditorTarget::Pattern => app.pattern_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
-            };
-            // Selected links take Delete; otherwise the engine's command deletes the selected nodes
-            if !refs.is_empty() {
-                return super::wire_actions::delete_selected_wires(app);
+        "edit.delete" | "edit.deleteRelink" if target == EditorTarget::Material => {
+            let refs = app.graph.selected_wire_refs();
+            if refs.is_empty() {
+                return false;
             }
-            return false;
+            let parameters = json!({"graph": app.session.graph, "ids": app.session.selection});
+            if super::wire_actions::delete_selection(app, command, parameters, &refs) {
+                app.graph.selected_wires = Default::default();
+            }
+            return true;
         }
         "graph.align" => {
             let Some(mode) = params.get("mode").and_then(Value::as_str) else { return false };
@@ -207,13 +201,11 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             app.run("view.3d.outputs", json!({"reset": command == "ui.graph.resetViewOutputs"}));
         }
         "ui.graph.computeThumbnails" => {
-            app.graph.thumbnails_cleared = false;
-            app.ui.prefs.thumbnails = true;
             app.session.dirty = true;
         }
         "ui.graph.clearThumbnails" => {
             app.thumbs.clear_nodes(ctx);
-            app.graph.thumbnails_cleared = true;
+            ctx.request_repaint();
         }
         "ui.graph.previousPin" | "ui.graph.nextPin" => {
             if let Some(view) = pin_target(app, command == "ui.graph.nextPin") {

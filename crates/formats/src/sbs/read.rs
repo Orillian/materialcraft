@@ -1,4 +1,4 @@
-use super::{constant::MAX_GRAPHS, placeholder::report_placeholders, sbs_read::SbsRead, sbs_reader::SbsReader, warnings::Warnings, xml::child_value};
+use super::{placeholder::report_placeholders, sbs_read::SbsRead, sbs_reader::SbsReader, warnings::Warnings, xml::child_value};
 use crate::Result;
 use materialcraft_core::Package;
 use roxmltree::Node as XmlNode;
@@ -31,8 +31,6 @@ pub(super) fn read_document(
         external_resource_names: HashMap::new(),
         direct_resource_names: HashMap::new(),
         used_resource_names: HashSet::new(),
-        node_count: 0,
-        wire_count: 0,
     };
 
     for (uid, file) in doc.dependencies() {
@@ -52,15 +50,11 @@ pub(super) fn read_document(
 
     // Name every graph first so instances can refer to graphs defined later in the file
     let mut names: Vec<String> = Vec::new();
-    for (path, graph) in graph_elements.iter().take(MAX_GRAPHS) {
+    for (path, graph) in &graph_elements {
         let identifier = child_value(*graph, "identifier").unwrap_or("").trim();
         let name = if identifier.is_empty() { "Graph" } else { identifier }.to_string();
         reader.graph_names.insert(path.clone(), path.clone());
         names.push(name);
-    }
-
-    if graph_elements.len() > MAX_GRAPHS {
-        reader.warnings.add(format!("only the first {MAX_GRAPHS} graphs were read"));
     }
 
     for ((path, graph), name) in graph_elements.iter().zip(names) {

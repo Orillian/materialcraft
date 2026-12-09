@@ -35,10 +35,6 @@ impl FunctionEdit {
     pub(crate) fn apply(&self, graph: &mut FunctionGraph, grid: u32) -> Result<Json, String> {
         match self {
             Self::Add { operation, at, snap } => {
-                if graph.nodes.len() >= 4096 {
-                    return Err("the function exceeds the 4096-node limit".into());
-                }
-
                 let definition = materialcraft_nodes::function::definition(operation).ok_or("unknown function operation")?;
                 let id = graph.next_id();
                 graph.nodes.push(FunctionNode {

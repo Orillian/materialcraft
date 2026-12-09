@@ -21,7 +21,13 @@ const INVERT_ZOOM: &str = "general.invertZoom";
 const AUTOSAVE: &str = "general.autosave";
 #[cfg(not(target_arch = "wasm32"))]
 const VERSIONS: &str = "general.autosaveVersions";
-const PREVIEW: &str = "general.previewSize";
+const COOK_CACHE: &str = "general.cookCache";
+#[cfg(not(target_arch = "wasm32"))]
+const GPU_FILTERS: &str = "general.gpuFilters";
+
+fn cook_cache_range() -> std::ops::RangeInclusive<i64> {
+    0..=i64::from(materialcraft_engine::CookResources::MAX_CACHE_MIB)
+}
 /// The Brightness options' ids: the index of each `appearance::brightness_choices` entry.
 const BRIGHTNESS_IDS: [&str; 4] = ["0", "1", "2", "3"];
 const ACCENT: &str = "general.accent";
@@ -56,19 +62,12 @@ fn brightness(appearance: &AppChoice) -> usize {
         .unwrap_or(0)
 }
 
-pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
+pub(super) fn page<'a>(prefs: &'a Prefs, _texts: &'a Texts) -> PageSpec<'a> {
     let languages = crate::i18n::offered().iter().map(|language| Entry::new(language.code, language.name)).collect();
     let brightness_value = BRIGHTNESS_IDS.get(brightness(&prefs.appearance)).copied().unwrap_or(BRIGHTNESS_IDS[0]);
     let brightness_options = BRIGHTNESS_IDS.iter().zip(crate::appearance::brightness_labels()).map(|(id, label)| Entry::new(*id, tr(label))).collect();
     let accent_value = Accent::ALL.iter().position(|accent| *accent == prefs.accent).and_then(|at| ACCENT_IDS.get(at)).copied().unwrap_or(ACCENT_IDS[0]);
     let accent_options = ACCENT_IDS.iter().zip(Accent::ALL).map(|(id, accent)| Entry::new(*id, tr(accent.label()))).collect();
-    let preview_value = crate::preview_resolution::SIZES
-        .iter()
-        .position(|size| *size == prefs.preview_size)
-        .and_then(|at| texts.preview_ids.get(at))
-        .map_or("", String::as_str);
-    let preview_options = texts.preview_ids.iter().zip(&texts.preview_labels).map(|(id, label)| Entry::new(id.as_str(), label.clone())).collect();
-
     let mut groups = vec![
         GroupSpec::new(
             Some(tr("Recent documents")),
@@ -92,12 +91,18 @@ pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
         vec![
             RowSpec::new(AUTOSAVE, tr("Autosave every (minutes, 0 = off)"), RowKind::Custom),
             RowSpec::new(VERSIONS, tr("Keep up to"), RowKind::int(i64::from(prefs.autosave_versions), versions_range()).unit_text(tr("versions")))
-                .help(&texts.autosave_help),
+                .help(&_texts.autosave_help),
         ],
     ));
     groups.push(GroupSpec::new(
         Some(tr("Cooker")),
-        vec![RowSpec::new(PREVIEW, tr("Preview size while editing"), RowKind::choice(preview_value, preview_options))],
+        vec![
+            RowSpec::new(COOK_CACHE, tr("Cook cache limit (MiB, 0 = off)"), RowKind::int(i64::from(prefs.cook_resources.cache_mib), cook_cache_range()))
+                .help(tr("Memory for reusing previous node outputs. Open previews also hold their displayed images.")),
+            #[cfg(not(target_arch = "wasm32"))]
+            RowSpec::new(GPU_FILTERS, tr("Allow GPU filters"), RowKind::Bool(prefs.cook_resources.gpu_filters))
+                .help(tr("Eligible filters can use the GPU. Other filters run on the CPU.")),
+        ],
     ));
 
     let mut page = PageSpec::new(GENERAL, tr(GENERAL_TITLE), Vec::new());
@@ -107,6 +112,13 @@ pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
 
 pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
     match (key, value) {
+        (COOK_CACHE, PrefValue::Int(mib)) => {
+            if let Some(value) = whole(mib, cook_cache_range()) {
+                prefs.cook_resources.cache_mib = value;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        (GPU_FILTERS, PrefValue::Bool(on)) => prefs.cook_resources.gpu_filters = on,
         (RECENT, PrefValue::Int(count)) => {
             if let Some(count) = whole(count, recent_range()) {
                 prefs.recent_limit = count;
@@ -130,11 +142,6 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
         (VERSIONS, PrefValue::Int(count)) => {
             if let Some(count) = whole(count, versions_range()) {
                 prefs.autosave_versions = count;
-            }
-        }
-        (PREVIEW, PrefValue::Choice(id)) => {
-            if let Ok(size) = id.parse() {
-                prefs.preview_size = size;
             }
         }
         _ => {}
@@ -183,5 +190,5 @@ pub(super) fn reset(prefs: &mut Prefs, defaults: &Prefs) {
     prefs.invert_zoom = defaults.invert_zoom;
     prefs.autosave_minutes = defaults.autosave_minutes;
     prefs.autosave_versions = defaults.autosave_versions;
-    prefs.preview_size = defaults.preview_size;
+    prefs.cook_resources = defaults.cook_resources;
 }

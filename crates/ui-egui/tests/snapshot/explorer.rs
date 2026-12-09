@@ -63,7 +63,7 @@ fn explorer_resources_drag_into_the_graph() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.run("file.newPackage", json!({"name": "Drag resources"})).unwrap();
     app.run("file.new", json!({"template": "empty"})).unwrap();
-    app.session.preview_size = Some(16);
+    app.session.graph_mut().unwrap().size = [4; 2];
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>"#;
     file_cmds::add_resource(&mut app.session, "Mask.svg", svg.to_vec(), None).unwrap();
     let bitmap = formats::encode(&formats::decode(svg, false).unwrap(), "png", formats::Depth::U8, true).unwrap();

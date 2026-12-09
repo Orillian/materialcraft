@@ -142,7 +142,6 @@ impl OpenDocument {
         // A worker from the previous document must never publish into this one
         session.cook_epoch = session.cook_epoch.wrapping_add(1);
         session.clear_preview_results();
-        session.cooked = Default::default();
         session.clear_decoded();
         session.dirty = true;
         // The library entries resolve against the active package's dependencies

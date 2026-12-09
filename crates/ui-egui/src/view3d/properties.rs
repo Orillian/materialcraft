@@ -262,8 +262,6 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
         set(app, "displacement", &checkbox(ui, "Raise the mesh by the height output", view.displacement, true));
     });
-
-    section(ui, "view3d-preview", tr("Preview resolution"), |ui| crate::preview_resolution::show(app, ui));
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {

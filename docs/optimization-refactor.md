@@ -11,12 +11,23 @@ linked resources, undo and redo, graph output precision and color conventions, a
 of exported images and portable materials. Keep automation file access within its configured
 roots. [Architecture](architecture.md) · [Control protocol](control-protocol.md) · [Code style](../CODE_STYLE.md)
 
-The CPU cook engine is the output oracle. The current 3D preview also renders on the CPU.
-The planned GPU gate covers offscreen wgpu presentation. If the implementation later adds
-accelerated operations, capture the original CPU outputs first and verify actual device execution,
-output parity, resource limits and CPU fallback through the normal caller. Measure preparation,
-transfers and completed output along with device execution.
+The CPU cook engine is the output oracle. The 3D preview also renders on the CPU.
+The [first pass](optimization/README.md) and [follow-up audit](optimization/audit.md) cover the output cache, CPU evaluator,
+native Vulkan Blur and Directional Blur, and automatic selection. Offscreen presentation tests
+exercise wgpu drawing. Measure preparation, transfers and completed output along with
+device execution.
 [GPU CI plan](testing-ci.md#gpu-ci-plan) · [GPU measurement guide](optimization-playbook/gpu-and-accelerators.md)
+
+The [session and export audit](optimization/lifetime.md) follows the editor through 48 edits,
+undo, redo, the last package closing, and reopening. It also covers concurrent bitmap decoding,
+graph changes, delivered PNG precision and the native Export window.
+
+The [graph structure audit](optimization/graph-structure.md) covers package and embedded-graph counts,
+wide interfaces, nested evaluation, publication, and preservation of connections on save.
+
+The Bricks 001 replay follows a 1024² to 2048² edit through parallel branch scheduling, grayscale
+Directional Warp on native Vulkan, the fitted 2D preview and the completed 3D material. It compares
+all nine exported maps at both sizes to their original CPU results. [Resize measurements](optimization/brick-resize.md)
 
 ## First measurements
 

@@ -420,7 +420,7 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     let mut accounted_stamps = 0;
     let stream_chunk = (visit_limit / 4).clamp(1, 4_096);
     let mut uniform_order = None;
-    let mut raster_work = raster::RasterWork::new();
+    let mut raster_work = raster::RasterWork::new(context.w, context.h);
     let mut repeated_roots = None;
     let mut quadrant_fork = (grayscale && opacity_depth > 6 && !context.b("cull_outside")).then(|| super::quadrant_fork::QuadrantFork::new(opacity_depth - 6));
     let mut repeated_six_level: Option<super::repeated_six_level::RepeatedSixLevelRuns> = None;

@@ -3,6 +3,7 @@ use materialcraft_core::OutputFormat;
 use rayon::prelude::*;
 
 mod mip_window;
+pub(super) use mip_window::normalized_taps;
 
 /// Filter on a periodic sheared grid, accounting for the transverse shift at a seam.
 pub(super) fn sheared(input: &Image, reach: f32, horizontal: bool, slope: f32, source: OutputFormat, destination: OutputFormat) -> Option<Image> {

@@ -10,6 +10,7 @@ use craft_ui::graph::{NodeEvent, NodeGraphResponse, NodeId as GraphNodeId, PortR
 use egui::{Pos2, Ui, Vec2, pos2};
 use materialcraft_engine::core::NodeId;
 use serde_json::json;
+use std::collections::HashMap;
 
 use super::editor_target::EditorTarget;
 use super::node_search::SearchWire;
@@ -20,20 +21,20 @@ use crate::graph_drag_payload::GraphDragPayload;
 
 /// The framework selection of the session's `selected` nodes: `NodeId(i)` is the node at position `i` of `nodes`, the
 /// one list the pass builds from `graph.nodes`. The last selected node is the selection lead, the first the anchor.
-pub(super) fn given_selection(selected: &[NodeId], nodes: &[NodeId]) -> Selection<GraphNodeId> {
-    let items: Vec<GraphNodeId> = selected.iter().filter_map(|id| nodes.iter().position(|node| node == id)).map(|at| GraphNodeId::new(at as u32)).collect();
+pub(super) fn given_selection(selected: &[NodeId], rows: &HashMap<NodeId, usize>) -> Selection<GraphNodeId> {
+    let items: Vec<GraphNodeId> = selected.iter().filter_map(|id| rows.get(id)).map(|&at| GraphNodeId::new(at as u32)).collect();
     let (lead, anchor) = (items.last().copied(), items.first().copied());
     Selection::new(items, lead, anchor)
 }
 
 /// Maps the events, calls `annotations::apply`, `context_menu::show`, `wire_actions::wire_menu` and the node search
 /// open; `nodes` is the pass's node list the graph's `NodeId`s index.
-pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGraphResponse<()>, nodes: &[NodeId]) {
+pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGraphResponse<()>, nodes: &[NodeId], rows: &HashMap<NodeId, usize>) {
     let node = |id: &GraphNodeId| nodes.get(id.0 as usize).copied();
     for event in &response.collection.events {
         match event {
             CollectionEvent::Selection { change, by, .. } => {
-                select(app, nodes, change.clone());
+                select(app, nodes, rows, change.clone());
                 // A click picks one node: plainly (`Set`) or with Ctrl (`Toggle`).
                 let clicked = match change {
                     SelectionChange::Set(keys) if keys.len() == 1 => keys.first(),
@@ -80,15 +81,15 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
     match app.graph.menu_wire.clone() {
         Some(wire) => {
             let at = app.graph.menu_at;
-            super::wire_actions::wire_menu(app, ui, &response.collection.response, wire, at);
+            super::wire_actions::wire_menu(app, ui, &response.collection.response, &wire, at, &app.graph.selected_wire_refs(), None);
         }
         None => super::context_menu::show(app, ui, response, nodes),
     }
 }
 
 /// Applies a selection change to the session's nodes, as the replaced dispatch wrote them (`input.rs:75, :130`).
-fn select(app: &mut MaterialCraftApp, nodes: &[NodeId], change: SelectionChange<GraphNodeId>) {
-    let mut selection = given_selection(&app.session.selection, nodes);
+fn select(app: &mut MaterialCraftApp, nodes: &[NodeId], rows: &HashMap<NodeId, usize>, change: SelectionChange<GraphNodeId>) {
+    let mut selection = given_selection(&app.session.selection, rows);
     selection.apply(change);
     app.session.selection = selection.items.iter().filter_map(|id| nodes.get(id.0 as usize).copied()).collect();
     app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);

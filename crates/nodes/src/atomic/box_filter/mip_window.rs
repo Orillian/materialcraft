@@ -79,6 +79,30 @@ fn window(position: u32, length: u32, reach: f32, tile: bool, edges: Edges) -> V
     taps
 }
 
+pub(in crate::atomic) fn normalized_taps(axis: crate::atomic::BlurAxis, length: u32, position: u32) -> Vec<crate::atomic::BlurTap> {
+    let mut taps = window(position, length, axis.reach, axis.tile, Edges::Paired);
+    if axis.horizontal {
+        taps.reverse();
+    }
+    taps.into_iter()
+        .filter_map(|tap| {
+            let (level, first, second, fraction) = match tap.read {
+                Read::Texel { level, position } => {
+                    let index = position.rem_euclid(i64::from(length >> level)) as u32;
+                    (level as u32, index, index, None)
+                }
+                Read::Filtered(uv) => {
+                    let (first, fraction) = texture_sampler::axis(uv, length, axis.tile);
+                    let address = |i: i64| if axis.tile { i.rem_euclid(i64::from(length)) as u32 } else { i.clamp(0, i64::from(length) - 1) as u32 };
+                    (0, address(first), address(first + 1), Some(fraction))
+                }
+                Read::AcrossSeam { .. } => return None,
+            };
+            Some(crate::atomic::BlurTap { level, first, second, fraction, weight: tap.weight })
+        })
+        .collect()
+}
+
 pub(super) fn filter(input: &Image, reach: f32, horizontal: bool, tile: bool, source: OutputFormat, destination: OutputFormat, edges: Edges) -> Image {
     let radius = 0.5 + reach;
     let length = if horizontal { input.width() } else { input.height() };

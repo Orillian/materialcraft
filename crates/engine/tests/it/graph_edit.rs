@@ -47,7 +47,7 @@ fn function_and_pattern_clipboards_keep_internal_links_and_respect_direction() {
 }
 
 #[test]
-fn pattern_paste_capacity_failure_is_atomic_and_root_is_preserved() {
+fn large_pattern_paste_preserves_root_and_invalid_clipboard_is_atomic() {
     let mut graph = PatternGraph::with_root(PatternNodeKind::Dot);
     let node = graph.nodes[0].clone();
     graph.nodes = (1..4096).map(|id| materialcraft_engine::core::PatternNode { id, ..node.clone() }).collect();
@@ -57,6 +57,11 @@ fn pattern_paste_capacity_failure_is_atomic_and_root_is_preserved() {
     assert!(graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.paste", [0.0; 2], Some(materialcraft_engine::graph_grid::GRID_SPACING)).is_err());
     assert_eq!(graph, before);
     assert_eq!(selection, vec![1]);
+    clipboard[1].id = 2;
+    graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.paste", [0.0; 2], None).unwrap();
+    assert_eq!(graph.root, before.root);
+    assert_eq!(graph.nodes.len(), before.nodes.len() + clipboard.len());
+    assert_eq!(selection.len(), 2);
 }
 
 #[test]
@@ -131,4 +136,40 @@ fn connected_selection_performance() {
     before.sort_by(f64::total_cmp);
     after.sort_by(f64::total_cmp);
     println!("4096-node downstream selection, median of three: scan {:.3} ms; shared index {:.3} ms", before[1], after[1]);
+}
+
+#[test]
+fn large_material_clipboard_preserves_its_chain_and_undo() {
+    use materialcraft_engine::{
+        Session,
+        core::{Connection, Graph, Package},
+        execute,
+    };
+    use serde_json::json;
+    let mut graph = Graph::new("Long chain");
+    let first = graph.add_node("uniform", [0.0; 2]);
+    let mut previous = first;
+    for _ in 0..10_000 {
+        let next = graph.add_node("dot", [0.0; 2]);
+        graph.connections.push(Connection { from: previous, from_port: "output".into(), to: next, to_port: "input".into() });
+        previous = next;
+    }
+    let original = graph.nodes.len();
+    let mut package = Package::new("Clipboard");
+    package.graphs.push(graph);
+    let mut session = Session::new(package);
+    execute(&mut session, "edit.selectAll", &json!({})).unwrap();
+    execute(&mut session, "edit.copy", &json!({})).unwrap();
+    execute(&mut session, "edit.paste", &json!({})).unwrap();
+    assert_eq!(session.selection.len(), original);
+    let tail = *session.selection.last().unwrap();
+    let pasted = session.graph().unwrap();
+    assert_eq!(pasted.nodes.len(), 2 * original);
+    assert_eq!(pasted.connections.len(), 2 * (original - 1));
+    let upstream = materialcraft_engine::core::GraphIndex::new(pasted).upstream(tail);
+    assert_eq!(upstream.len(), original - 1);
+    assert!(!upstream.contains(&first));
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.graph().unwrap().nodes.len(), original);
+    assert_eq!(session.graph().unwrap().connections.len(), original - 1);
 }

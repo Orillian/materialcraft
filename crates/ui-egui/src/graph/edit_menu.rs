@@ -7,12 +7,21 @@ pub(crate) fn row(command: &str, label: &str, params: Value) -> craft_menu::Node
 
 /// Builds the selection edit rows in their established menu order.
 pub(crate) fn selection_rows(params: Value) -> Vec<craft_menu::Node> {
+    let mut rows = vec![
+        row("edit.paste", "Paste", params.clone()),
+        row("edit.pasteWithoutLinks", "Paste without link", params),
+        row("edit.selectAll", "Select all", Value::Null),
+        row("ui.graph.previousPin", "Previous pin", Value::Null),
+        row("ui.graph.nextPin", "Next pin", Value::Null),
+        craft_menu::Node::Separator,
+    ];
+    rows.extend(selected_rows());
+    rows
+}
+
+/// Commands acting on the current selection, shared by canvas and node context menus.
+pub(crate) fn selected_rows() -> impl Iterator<Item = craft_menu::Node> {
     let commands = [
-        ("Paste", "edit.paste"),
-        ("Paste without link", "edit.pasteWithoutLinks"),
-        ("Select all", "edit.selectAll"),
-        ("Previous pin", "ui.graph.previousPin"),
-        ("Next pin", "ui.graph.nextPin"),
         ("Copy selection", "edit.copy"),
         ("Delete selection", "edit.delete"),
         ("Delete and relink", "edit.deleteRelink"),
@@ -22,13 +31,5 @@ pub(crate) fn selection_rows(params: Value) -> Vec<craft_menu::Node> {
         ("Select downstream nodes", "graph.selectDownstream"),
         ("Disable selection", "graph.node.disable"),
     ];
-    let mut rows = Vec::with_capacity(commands.len() + 1);
-    for (label, command) in commands {
-        if command == "edit.copy" {
-            rows.push(craft_menu::Node::Separator);
-        }
-        let parameters = if matches!(command, "edit.paste" | "edit.pasteWithoutLinks") { params.clone() } else { Value::Null };
-        rows.push(craft_menu::Node::Item(craft_menu::Item::new(craft_keymap::CommandRef::with_params(command, parameters), crate::i18n::tr(label))));
-    }
-    rows
+    commands.into_iter().map(|(label, command)| row(command, label, Value::Null))
 }

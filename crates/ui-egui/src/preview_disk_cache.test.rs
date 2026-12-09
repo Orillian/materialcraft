@@ -323,3 +323,125 @@ fn running_preview_observes_limits_changed_during_its_render() {
     );
     assert!(!cache.path([1; 32], SIDE).exists());
 }
+
+#[test]
+fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
+    use materialcraft_engine::{
+        NodeLibrary,
+        core::{Graph, Package, Resource, ResourceBytes, Value},
+        formats,
+        image::Image,
+    };
+    use std::{cell::Cell, sync::Arc};
+
+    fn library(shared: bool, solo: bool, move_node: bool) -> Arc<NodeLibrary> {
+        let mut package = Package::new("tiles");
+        for (name, invert) in [("common", shared), ("solo", solo)] {
+            let image = Image::gray(16, 16, |x, _| if invert { 1.0 - x as f32 / 16.0 } else { x as f32 / 16.0 });
+            let bytes = formats::encode(&image, "png", formats::Depth::U8, false).unwrap();
+            package.resources.push(Resource::new(name, format!("{name}.png"), ResourceBytes::new(bytes)));
+        }
+        for (name, def, parameter, value) in
+            [("Shared", "bitmap", "resource", "common"), ("Linked", "graph_instance", "graph", "Shared"), ("Solo", "bitmap", "resource", "solo")]
+        {
+            let mut graph = Graph::new(name);
+            let node = graph.add_node(def, [if move_node { 200.0 } else { 0.0 }, 0.0]);
+            graph.node_mut(node).unwrap().params.insert(parameter.into(), Value::Text(value.into()));
+            let output = graph.add_node("output", [350.0, 0.0]);
+            graph.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text("output".into()));
+            graph.connect(node, "output", output, "input").unwrap();
+            package.graphs.push(graph);
+        }
+        let mut library = NodeLibrary::default();
+        library.packages.insert("tiles".into(), Arc::new(package));
+        Arc::new(library)
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = cache(root.path());
+    let cancel = Cancel::new();
+    let mut previous = Vec::new();
+    let mut renders = Vec::new();
+    for stage in 0..5 {
+        let library = library(stage >= 3, stage >= 4, stage >= 2);
+        let count = Cell::new(0);
+        let mut outputs = Vec::new();
+        for graph in ["Shared", "Linked", "Solo"] {
+            let key = library.preview_fingerprint("tiles", graph, cancel.flag()).unwrap();
+            let pixels = cache
+                .get_or_render(key, SIDE, &cancel, || {
+                    count.set(count.get() + 1);
+                    let image = NodeLibrary::preview(&library, "tiles", graph, SIDE).expect("a non-flat library tile");
+                    Some(crate::graph_pixels::rgba8(&image.resize(SIDE, SIDE, true), true))
+                })
+                .unwrap();
+            outputs.push(pixels);
+        }
+        if stage > 0 {
+            let changed: Vec<usize> = (0..3).filter(|&i| outputs[i] != previous[i]).collect();
+            assert_eq!(
+                changed,
+                match stage {
+                    3 => vec![0, 1],
+                    4 => vec![2],
+                    _ => Vec::new(),
+                }
+            );
+        }
+        previous = outputs;
+        renders.push(count.get());
+    }
+    println!("library-tile-renders,{renders:?}");
+    assert_eq!(renders, [3, 0, 0, 2, 1], "cold, unchanged, layout-only, shared bitmap, independent bitmap");
+}
+
+#[test]
+fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
+    use super::super::{LibrarySource, LibraryThumb, Thumbs};
+    use craft_host::queue::Priority;
+    use craft_ui::primitives::{Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    struct Counted<'a>(LibrarySource, &'a Cell<usize>);
+    impl ThumbSource<LibraryThumb> for Counted<'_> {
+        fn revision(&self, key: &LibraryThumb, request: &ThumbRequest) -> Revision {
+            self.0.revision(key, request)
+        }
+        fn render(&self, key: &LibraryThumb, request: &ThumbRequest) -> ThumbRender {
+            self.1.set(self.1.get() + 1);
+            self.0.render(key, request)
+        }
+    }
+
+    let mut session = materialcraft_engine::new_session();
+    let thumbs = Thumbs::default();
+    let ctx = egui::Context::default();
+    let jobs = Arc::new(craft_host::ManualJobs::new());
+    let store = Thumbnails::in_context(&ctx, "library-test", ThumbnailOptions::new().lanes(1).jobs(jobs.clone()));
+    let key = LibraryThumb::Graph { package: "sbs://blur_hq.sbs".into(), graph: "blur_hq".into() };
+    let renders = Cell::new(0);
+    let ask = |session: &materialcraft_engine::Session| {
+        let source = Counted(thumbs.library_source(&session.library), &renders);
+        let mut ready = false;
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            for _ in 0..3 {
+                ready = matches!(store.state(ui.ctx(), &source, &key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE), TextureState::Ready(_));
+            }
+        });
+        ready
+    };
+
+    assert!(!ask(&session));
+    assert!(!ask(&session));
+    assert!(jobs.run_next());
+    assert!(ask(&session));
+    materialcraft_engine::execute(&mut session, "file.newPackage", &serde_json::json!({})).unwrap();
+    let after_switch = ask(&session);
+    materialcraft_engine::execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
+    let after_reload = ask(&session);
+    println!("library-memory-renders,{},switch-ready={after_switch},reload-ready={after_reload}", renders.get());
+    assert!(after_switch && after_reload);
+    assert_eq!(renders.get(), 1);
+    assert!(!jobs.run_next());
+}
