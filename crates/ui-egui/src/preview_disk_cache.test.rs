@@ -163,7 +163,14 @@ fn rereading_an_old_tile_protects_it_from_the_next_eviction() {
         let age = SystemTime::now() - Duration::from_secs(hours * FILE_TOUCH_INTERVAL_SECS);
         File::options().write(true).open(path).unwrap().set_modified(age).unwrap();
     }
+    #[cfg(windows)]
+    let reader = {
+        use std::os::windows::fs::OpenOptionsExt;
+        File::options().read(true).share_mode(1).open(&hot).unwrap()
+    };
     assert_eq!(cache.read(&hot, SIDE), Some(pixels()));
+    #[cfg(windows)]
+    drop(reader);
     cache.write(&new, SIDE, &pixels()).unwrap();
     assert!(hot.exists() && new.exists());
     assert!(!cold.exists());

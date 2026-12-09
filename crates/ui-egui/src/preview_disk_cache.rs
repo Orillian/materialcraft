@@ -99,13 +99,19 @@ impl PreviewDiskCache {
 
         let refresh_age =
             metadata.modified().ok().and_then(|mtime| mtime.elapsed().ok()).is_some_and(|age| age >= Duration::from_secs(FILE_TOUCH_INTERVAL_SECS));
-        let mut file = if cfg!(windows) && refresh_age {
-            // Windows denies SetFileTime on a read-only handle. A read-only cache still serves hits.
-            File::options().read(true).write(true).open(path).or_else(|_| File::open(path))
+        #[cfg(windows)]
+        let file = if refresh_age {
+            use std::os::windows::fs::OpenOptionsExt;
+            // SetFileTime needs attribute access. Asking for data writes would conflict with other readers.
+            const GENERIC_READ: u32 = 0x8000_0000;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            File::options().access_mode(GENERIC_READ | FILE_WRITE_ATTRIBUTES).open(path).or_else(|_| File::open(path))
         } else {
             File::open(path)
-        }
-        .ok()?;
+        };
+        #[cfg(not(windows))]
+        let file = File::open(path);
+        let mut file = file.ok()?;
         let mut bytes = Vec::new();
         Read::by_ref(&mut file).take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
