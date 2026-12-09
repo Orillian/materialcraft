@@ -5,6 +5,30 @@ use std::collections::BTreeMap;
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
+    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let plane = |stride: u16| Image::gray(256, 256, |x, y| f32::from(((y * 256 + x) as u16).wrapping_mul(stride)) / 65535.0).with_integer_sampling(true);
+    let fg = plane(1571);
+    let bg = plane(9041);
+    for opacity in [0.1_f32, 0.2713, 0.8] {
+        let filters = [
+            GrayFilter::Switch { foreground: 0, background: 1, opacity, destination: OutputFormat::U16 },
+            GrayFilter::Switch { foreground: 2, background: 2, opacity: 1.0, destination: OutputFormat::U16 },
+        ];
+        let reference = Image::gray(256, 256, |x, y| {
+            let foreground = fg.get_gray(i64::from(x), i64::from(y), false) * opacity;
+            bg.get_gray(i64::from(x), i64::from(y), false).mul_add(1.0 - opacity, foreground)
+        });
+        let expected = output_precision::apply(reference, OutputFormat::U16);
+        let (actual, stats) = executor.gray_filters(&[&fg, &bg], &filters, None).unwrap();
+        assert_eq!(stats.dispatches, 2);
+        let mismatch = actual.data().iter().zip(expected.data()).position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(mismatch, None, "stored Switch with opacity {opacity}");
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback() {
     use materialcraft_core::Value;
     let executor = NativeFilters { force: true, device: Mutex::default() };
