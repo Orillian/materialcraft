@@ -447,19 +447,23 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     let key = LibraryThumb::Graph { package: "sbs://blur_hq.sbs".into(), graph: "blur_hq".into() };
     let renders = Cell::new(0);
     let uploads = Cell::new(0);
+    let tile_uploads = Cell::new(0);
     let ask = |session: &materialcraft_engine::Session| {
         let source = Counted(thumbs.library_source(&session.library), &renders);
-        let mut ready = false;
+        let mut texture = None;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
             for _ in 0..3 {
-                ready = matches!(store.state(ui.ctx(), &source, &key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE), TextureState::Ready(_));
+                if let TextureState::Ready(tile) = store.state(ui.ctx(), &source, &key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE) {
+                    texture = Some(tile.id);
+                }
             }
         });
 
         // The headless frame observes texture uploads without a renderer to consume them
         uploads.set(uploads.get() + frame.textures_delta.set.len());
+        tile_uploads.set(tile_uploads.get() + frame.textures_delta.set.iter().filter(|(id, _)| Some(*id) == texture).count());
         frame.textures_delta.clear();
-        ready
+        texture.is_some()
     };
 
     assert!(!ask(&session));
@@ -467,13 +471,17 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     assert!(jobs.run_next());
     assert!(ask(&session));
     let settled_uploads = uploads.get();
+    // The tile leaves the visible rows, then returns in the same document.
+    let _ = ctx.run_ui(Default::default(), |_| {});
+    assert!(ask(&session));
     materialcraft_engine::execute(&mut session, "file.newPackage", &serde_json::json!({})).unwrap();
     let after_switch = ask(&session);
     materialcraft_engine::execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
     let after_reload = ask(&session);
-    println!("library-memory-renders,{},switch-ready={after_switch},reload-ready={after_reload}", renders.get());
+    println!("library-memory-renders,{},tile-uploads={},switch-ready={after_switch},reload-ready={after_reload}", renders.get(), tile_uploads.get());
     assert!(after_switch && after_reload);
     assert_eq!(renders.get(), 1);
+    assert_eq!(tile_uploads.get(), 1);
     assert_eq!(uploads.get(), settled_uploads);
     assert!(!jobs.run_next());
 }

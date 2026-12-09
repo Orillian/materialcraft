@@ -1,5 +1,6 @@
 """Replay full inspection, linked edits, embedded resources and history pressure through shipping callers."""
 import argparse
+import codecs
 import copy
 import hashlib
 import json
@@ -16,6 +17,12 @@ from replay import BUILD_NAMES, release_cli, archive_members, command, has_editi
 
 def emit(work, **fields):
     print(json.dumps({"work": work, **fields}), flush=True)
+
+
+def reference_rows(path):
+    data = path.read_bytes()
+    encoding = "utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    return [json.loads(line) for line in data.decode(encoding).splitlines() if line.strip()]
 
 
 def checksum(path):
@@ -227,7 +234,7 @@ if __name__ == "__main__":
     dest = args.new_directory.resolve()
     dest.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(args.mixed_2k_project, dest / "mixed.mcraft")
-    references = [json.loads(line) for path in args.reference or [] for line in path.read_text().splitlines() if line]
+    references = [row for path in args.reference or [] for row in reference_rows(path)]
     for work in args.work:
         result = {"inspection": inspect_replay, "bitmap": bitmap_replay, "pressure": pressure_replay, "linked": linked_layout_replay}[work](cli, dest)
         if not args.reference or work == "pressure":
