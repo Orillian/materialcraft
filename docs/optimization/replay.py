@@ -11,6 +11,7 @@ import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
+from process_memory import wait_peak_kib
 
 
 BUILD_NAMES = ("release", "original", "candidate")
@@ -191,18 +192,13 @@ def replay(cli, root, sizes, repeats, reference, require_gpu, require_cpu, sweep
     def run(*args, binary=cli, env=None):
         argv = [binary, *map(str, args)]
         start = time.perf_counter()
-        if sys.platform.startswith("linux"):
-            # wait4 reports this child's peak, independently of all earlier replays.
-            with tempfile.TemporaryFile() as output, subprocess.Popen(argv, stdout=output, env=env) as proc:
-                _, status, usage = os.wait4(proc.pid, 0)
-                proc.returncode = os.waitstatus_to_exitcode(status)
-                if proc.returncode:
-                    raise subprocess.CalledProcessError(proc.returncode, argv)
-                elapsed = (time.perf_counter() - start) * 1000
-                output.seek(0)
-                return json.load(output), elapsed, usage.ru_maxrss
-        proc = subprocess.run(argv, check=True, stdout=subprocess.PIPE, text=True, env=env)
-        return json.loads(proc.stdout), (time.perf_counter() - start) * 1000, None
+        with tempfile.TemporaryFile() as output, subprocess.Popen(argv, stdout=output, env=env) as proc:
+            peak = wait_peak_kib(proc)
+            if proc.returncode:
+                raise subprocess.CalledProcessError(proc.returncode, argv)
+            elapsed = (time.perf_counter() - start) * 1000
+            output.seek(0)
+            return json.load(output), elapsed, peak
 
     for size in sizes:
         case = root / str(size)

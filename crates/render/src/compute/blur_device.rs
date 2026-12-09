@@ -8,6 +8,35 @@ use wgpu::util::DeviceExt;
 
 pub(super) const WORKGROUP_SIDE: u32 = 8;
 
+pub(super) fn filter_instance() -> Option<wgpu::Instance> {
+    // An explicit Windows backend selection must reach the cook worker as well as presentation.
+    // Keep the suite's ordinary shared instance and adapter ranking for automatic selection.
+    #[cfg(windows)]
+    if let Some(selected) = wgpu::Backends::from_env() {
+        static VULKAN: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+        static DX12: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+        let supported = (wgpu::Backends::VULKAN | wgpu::Backends::DX12) & wgpu::Instance::enabled_backend_features();
+        let admitted = selected & supported;
+        if admitted.is_empty() {
+            return None;
+        }
+        if admitted == supported {
+            return craft_gpu_device::native_instance().ok();
+        }
+        let instance = if admitted == wgpu::Backends::DX12 { &DX12 } else { &VULKAN };
+        return Some(
+            instance
+                .get_or_init(|| {
+                    let mut descriptor = craft_gpu_device::native_descriptor();
+                    descriptor.backends = admitted;
+                    wgpu::Instance::new(descriptor)
+                })
+                .clone(),
+        );
+    }
+    craft_gpu_device::native_instance().ok()
+}
+
 pub(super) struct BlurDevice {
     pub opened: Opened,
     windows: BlurWindows,
@@ -23,7 +52,7 @@ pub(super) struct BlurDevice {
 
 impl BlurDevice {
     pub fn open(force: bool) -> Option<Self> {
-        let instance = craft_gpu_device::native_instance().ok()?;
+        let instance = filter_instance()?;
         let timestamps = std::env::var_os("MATERIALCRAFT_COMPUTE_TIMESTAMPS").is_some_and(|value| value == "1");
         let optional_features = if timestamps { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
         let opened =
@@ -33,7 +62,10 @@ impl BlurDevice {
     }
 
     pub(super) fn from_opened(opened: Opened, force: bool) -> Option<Self> {
-        if opened.candidate.backend != wgpu::Backend::Vulkan || (!force && opened.candidate.device_type == wgpu::DeviceType::Cpu) {
+        let backend = opened.candidate.backend;
+        if !(backend == wgpu::Backend::Vulkan || cfg!(windows) && backend == wgpu::Backend::Dx12)
+            || (!force && opened.candidate.device_type == wgpu::DeviceType::Cpu)
+        {
             return None;
         }
 

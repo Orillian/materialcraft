@@ -1,9 +1,8 @@
-"""Measure catalog reload, edit history and multi-map export through the release CLI on Linux."""
+"""Measure catalog reload, edit history and multi-map export through the release CLI."""
 
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -11,6 +10,7 @@ import tempfile
 import time
 
 from replay import BUILD_NAMES, release_cli, command, mcp_tools
+from process_memory import process_kib, wait_peak_kib
 
 
 def uniform_graph(name, count):
@@ -31,9 +31,9 @@ def elapsed_ms(start):
     return round((time.perf_counter() - start) * 1000, 3)
 
 
-def memory_kib(pid, field):
-    status = Path(f"/proc/{pid}/status").read_text().splitlines()
-    return int(next(line.split()[1] for line in status if line.startswith(field + ":")))
+def resident_mib(pid):
+    value = process_kib(pid)["workingSet"]
+    return value / 1024 if value is not None else None
 
 
 def file_digests(directory, paths):
@@ -60,7 +60,7 @@ def edit_history(cli, directory):
             result["reloadMs"].append(elapsed_ms(start))
         result["entries"] = catalog["entries"]
         call("package_open", {"path": source.name})
-        result["openMiB"] = memory_kib(pid, "VmRSS") / 1024
+        result["openMiB"] = resident_mib(pid)
 
         edits = []
         for gesture in range(10):
@@ -69,7 +69,7 @@ def edit_history(cli, directory):
                 run("graph.node.param", id=1, param="color", value=[(gesture * 8 + step + 1) / 100, 0, 0, 1])
                 edits.append(elapsed_ms(start))
             run("edit.finish")
-        result["editsMiB"] = memory_kib(pid, "VmRSS") / 1024
+        result["editsMiB"] = resident_mib(pid)
         undos = []
         for _ in range(10):
             start = time.perf_counter()
@@ -93,8 +93,7 @@ def map_export(cli, directory):
     recipe.write_text(json.dumps({"open": str(source), "steps": steps}))
 
     with tempfile.TemporaryFile() as reply, subprocess.Popen([cli, "batch", recipe], stdout=reply) as process:
-        _, status, usage = os.wait4(process.pid, 0)
-        process.returncode = os.waitstatus_to_exitcode(status)
+        peak = wait_peak_kib(process)
         reply.seek(0)
         result = json.load(reply)
         if process.returncode or result.get("failed"):
@@ -102,7 +101,7 @@ def map_export(cli, directory):
     files = sorted(outputs.glob("*.bmp"))
     if len(files) != 16:
         raise ValueError(f"Expected 16 exported maps, found {len(files)}")
-    return {"peakKiB": usage.ru_maxrss, "bytes": sum(path.stat().st_size for path in files), "sha256": file_digests(outputs, files)}
+    return {"peakKiB": peak, "bytes": sum(path.stat().st_size for path in files), "sha256": file_digests(outputs, files)}
 
 
 def bricks_export(cli, directory):
@@ -110,8 +109,10 @@ def bricks_export(cli, directory):
     stages = []
     with mcp_tools(cli, library_root, directory, with_pid=True) as (call, pid):
         def record(name, start):
-            stages.append({"stage": name, "ms": elapsed_ms(start), "peakKiB": memory_kib(pid, "VmHWM"),
-                           "residentKiB": memory_kib(pid, "VmRSS")})
+            elapsed = elapsed_ms(start)
+            usage = process_kib(pid)
+            stages.append({"stage": name, "ms": elapsed, "peakKiB": usage["peakWorkingSet"],
+                           "residentKiB": usage["workingSet"]})
 
         start = time.perf_counter()
         call("package_open", {"path": "materials/pbr/bricks_001.sbs"})

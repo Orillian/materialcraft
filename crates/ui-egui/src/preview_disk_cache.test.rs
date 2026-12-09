@@ -152,6 +152,24 @@ fn corrupt_oversized_and_wrong_size_files_are_misses_and_repaired() {
 }
 
 #[test]
+fn rereading_an_old_tile_protects_it_from_the_next_eviction() {
+    let _serial = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = tempfile::tempdir().unwrap();
+    let cache = cache(root.path());
+    let [hot, cold, new] = [1, 2, 3].map(|id| cache.path([id; 32], SIDE));
+    cache.settings.update(PreviewCacheLimits { budget_bytes: MAX_FILE_BYTES * 2, max_entries: 2 }, false);
+    for (path, hours) in [(&hot, 3), (&cold, 2)] {
+        cache.write(path, SIDE, &pixels()).unwrap();
+        let age = SystemTime::now() - Duration::from_secs(hours * FILE_TOUCH_INTERVAL_SECS);
+        File::options().write(true).open(path).unwrap().set_modified(age).unwrap();
+    }
+    assert_eq!(cache.read(&hot, SIDE), Some(pixels()));
+    cache.write(&new, SIDE, &pixels()).unwrap();
+    assert!(hot.exists() && new.exists());
+    assert!(!cold.exists());
+}
+
+#[test]
 fn cache_budget_evicts_old_files_and_preserves_unrelated_files() {
     let _serial = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = tempfile::tempdir().unwrap();

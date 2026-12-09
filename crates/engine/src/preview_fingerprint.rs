@@ -36,30 +36,48 @@ impl NodeLibrary {
         if std::ptr::eq(self, previous) {
             return;
         }
-        let requested = previous.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if self.packages.len() == previous.packages.len()
-            && self.packages.iter().all(|(path, p)| previous.packages.get(path).is_some_and(|old| std::sync::Arc::ptr_eq(p, old)))
-        {
-            let mut seen = self.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner);
-            for (package, graphs) in requested {
-                let current = seen.entry(package).or_default();
-                for (graph, revision) in graphs {
-                    current.entry(graph).or_insert(revision);
-                }
-            }
+        let mut requested = previous.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if requested.is_empty() {
             return;
         }
-
+        let all_shared = self.packages.len() == previous.packages.len()
+            && self.packages.iter().all(|(path, p)| previous.packages.get(path).is_some_and(|old| std::sync::Arc::ptr_eq(p, old)));
         let cancel = AtomicBool::new(false);
-        for (package, graphs) in requested {
-            for (graph, revision) in graphs {
-                let Some(key) = self.preview_fingerprint(&package, &graph, &cancel) else { continue };
-                if previous.preview_fingerprint(&package, &graph, &cancel) == Some(key) {
-                    let mut seen = self.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner);
-                    seen.entry(package.clone()).or_default().entry(graph).or_insert(revision);
+        if !all_shared {
+            requested.retain(|package, graphs| {
+                if !self.preview_sources_shared(previous, package) {
+                    graphs.retain(|graph, _| {
+                        self.preview_fingerprint(package, graph, &cancel).is_some_and(|key| previous.preview_fingerprint(package, graph, &cancel) == Some(key))
+                    });
                 }
+                !graphs.is_empty()
+            });
+        }
+        let mut seen = self.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (package, graphs) in requested {
+            let current = seen.entry(package).or_default();
+            for (graph, revision) in graphs {
+                current.entry(graph).or_insert(revision);
             }
         }
+    }
+
+    // Reload preserves a package Arc only after verifying the document and every sidecar.
+    // A changed dependency still needs the per-graph content check, including layout-only edits.
+    fn preview_sources_shared<'a>(&'a self, previous: &Self, root: &'a str) -> bool {
+        let mut pending = vec![root];
+        let mut visited = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            if !visited.insert(path) {
+                continue;
+            }
+            let Some(source) = self.packages.get(path) else { return false };
+            if !previous.packages.get(path).is_some_and(|old| std::sync::Arc::ptr_eq(source, old)) {
+                return false;
+            }
+            pending.extend(source.graphs.iter().flat_map(|graph| graph.instances()).map(|instance| instance.package.as_str()).filter(|path| !path.is_empty()));
+        }
+        true
     }
 
     /// Hash the reachable preview graphs and referenced bitmap bytes. The disk store also keys

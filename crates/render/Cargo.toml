@@ -21,3 +21,6 @@ craft-gpu-device.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 log.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["dx12"] }

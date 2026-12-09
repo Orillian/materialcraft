@@ -1,6 +1,9 @@
 #[path = "snapshot/linked_preview.rs"]
 mod linked_preview;
 
+#[path = "snapshot/brick_resize.rs"]
+mod brick_resize;
+
 #[path = "snapshot/parameter_functions.rs"]
 mod parameter_functions;
 

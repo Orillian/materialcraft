@@ -19,7 +19,7 @@ use std::sync::{
 // Cap the base plane separately from device binding limits. A job also owns a mip chain,
 // its output and a readback; an adjacent filter may have one previous output on device
 const MAX_PLANE_BYTES: usize = 64 << 20;
-// The cold crossover includes opening Vulkan. A one-axis job amortizes that cost later
+// The cold crossover includes opening a compute device. A one-axis job amortizes that cost later
 const COLD_PIXEL_PASSES: u64 = 2 * 2048 * 2048;
 const WARM_PIXELS: u64 = 512 * 512;
 

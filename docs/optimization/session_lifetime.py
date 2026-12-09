@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,14 +10,22 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from replay import BUILD_NAMES, release_cli, command, has_editing_limit, mcp_tools
+from process_memory import process_kib
 
 
-def memory(pid):
-    status = Path(f"/proc/{pid}/status")
-    if not status.exists():
-        return {}
-    return {name: int(value.split()[0]) for line in status.read_text().splitlines()
-            for name, _, value in [line.partition(":")] if name in ("VmRSS", "VmHWM")}
+def windows_gpu_kib(pid):
+    # WDDM accounts dedicated and shared allocations separately on every adapter.
+    query = (f"$rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory "
+             f"-Filter \"Name LIKE 'pid_{int(pid)}[_]%'\" -ErrorAction Stop; "
+             "$dedicated = 0L; $shared = 0L; foreach ($r in $rows) {"
+             "$dedicated += $r.DedicatedUsage; $shared += $r.SharedUsage }; "
+             "@{dedicated=$dedicated; shared=$shared} | ConvertTo-Json -Compress")
+    try:
+        result = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+                                         text=True, timeout=15)
+        return {k: v // 1024 for k, v in json.loads(result).items()}
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return {"dedicated": None, "shared": None}
 
 
 def gpu_memory_mib(pid):
@@ -42,7 +51,12 @@ def replay(cli, project, directory, expect_release, nvidia_memory):
 
         def snapshot(stage):
             stats = run("session.resources") if has_resources else {}
-            stages[stage] = {"linux_kib": memory(pid), **stats}
+            usage = process_kib(pid)
+            stages[stage] = {"processKiB": usage, **stats}
+            if sys.platform.startswith("linux"):
+                stages[stage]["linux_kib"] = {"VmRSS": usage["workingSet"], "VmHWM": usage["peakWorkingSet"]}
+            if os.name == "nt":
+                stages[stage]["gpuKiB"] = windows_gpu_kib(pid)
             if nvidia_memory:
                 stages[stage]["nvidia_process_mib"] = gpu_memory_mib(pid)
 

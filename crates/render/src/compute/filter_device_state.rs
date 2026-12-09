@@ -17,7 +17,7 @@ impl FilterDeviceState {
 
     pub fn acquire(&mut self, force: bool, warp: bool) -> Option<(&mut BlurDevice, f64)> {
         if warp && !force && matches!(self, Self::Cold) {
-            // A single warp costs less on CPU than starting Vulkan
+            // A single warp costs less on CPU than opening a compute device
             *self = Self::WarpSeen;
             return None;
         }

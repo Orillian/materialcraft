@@ -60,6 +60,25 @@ fn incomplete_and_cancelled_keys_are_not_persisted() {
     assert!(key(&library).is_none());
 }
 
+/// The library command validates the texture revisions of tiles that have already been displayed.
+#[test]
+#[ignore = "release replay with the installed library"]
+fn validate_displayed_tiles_after_an_unrelated_library_edit() {
+    let original = NodeLibrary::shared();
+    let tiles = [("sbs://blur_hq.sbs", "blur_hq"), ("sbs://noise_clouds_3_v2.sbs", "clouds_3"), ("sbs://materials/pbr/bricks_001.sbs", "bricks_001")];
+    let revisions = tiles.map(|(pkg, graph)| original.preview_revision(pkg, graph));
+    assert!(revisions.iter().all(|key| *key != 0));
+    for _ in 0..7 {
+        let mut loaded = NodeLibrary::default();
+        loaded.packages.clone_from(&original.packages);
+        loaded.packages.insert("sbs://extra.sbs".into(), Arc::new(Package::new("Extra")));
+        let start = std::time::Instant::now();
+        loaded.reuse_preview_revisions(&original);
+        println!("three-tile-validation-us {}", start.elapsed().as_micros());
+        assert_eq!(revisions, tiles.map(|(pkg, graph)| loaded.preview_revision(pkg, graph)));
+    }
+}
+
 #[test]
 fn replacing_a_library_retires_textures_that_depend_on_a_changed_source() {
     let build = || {
@@ -73,7 +92,8 @@ fn replacing_a_library_retires_textures_that_depend_on_a_changed_source() {
     let parent = first.preview_revision("root", "main");
     let child = first.preview_revision("child", "sub");
     let other = first.preview_revision("independent", "other");
-    let mut changed = build();
+    let mut changed = NodeLibrary::default();
+    changed.packages.clone_from(&first.packages);
     Arc::make_mut(changed.packages.get_mut("child").unwrap()).graphs[0].seed += 1;
     changed.reuse_preview_revisions(&first);
     assert_ne!(changed.preview_revision("root", "main"), parent);

@@ -97,7 +97,15 @@ impl PreviewDiskCache {
             return None;
         }
 
-        let mut file = File::open(path).ok()?;
+        let refresh_age =
+            metadata.modified().ok().and_then(|mtime| mtime.elapsed().ok()).is_some_and(|age| age >= Duration::from_secs(FILE_TOUCH_INTERVAL_SECS));
+        let mut file = if cfg!(windows) && refresh_age {
+            // Windows denies SetFileTime on a read-only handle. A read-only cache still serves hits.
+            File::options().read(true).write(true).open(path).or_else(|_| File::open(path))
+        } else {
+            File::open(path)
+        }
+        .ok()?;
         let mut bytes = Vec::new();
         Read::by_ref(&mut file).take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -117,7 +125,7 @@ impl PreviewDiskCache {
         decoder.read_image(&mut pixels).ok()?;
 
         // Refresh file age at most once per hour to approximate LRU across launches
-        if metadata.modified().ok()?.elapsed().is_ok_and(|age| age >= Duration::from_secs(FILE_TOUCH_INTERVAL_SECS)) {
+        if refresh_age {
             let _ = file.set_modified(SystemTime::now());
         }
 

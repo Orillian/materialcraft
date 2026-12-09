@@ -4,7 +4,7 @@ use materialcraft_nodes::{CookContext, find, output_precision, resolve_params};
 use std::collections::BTreeMap;
 
 #[test]
-#[ignore = "requires a Vulkan compute adapter"]
+#[ignore = "requires an admitted compute adapter"]
 fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback() {
     use materialcraft_core::Value;
     let executor = NativeFilters { force: true, device: Mutex::default() };
@@ -71,7 +71,7 @@ fn an_isolated_warp_stays_on_cpu_and_the_next_demand_finishes_device_selection()
 }
 
 #[test]
-#[ignore = "requires a Vulkan compute adapter"]
+#[ignore = "requires an admitted compute adapter"]
 fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
     use materialcraft_core::Value;
     use materialcraft_nodes::atomic::directional_warp_with;
@@ -146,9 +146,9 @@ fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
 }
 
 // Generated channel patterns are original to this test. The ignored replay requires a
-// real Vulkan compute submission and fails on a missing adapter
+// real GPU compute submission and fails on a missing adapter
 #[test]
-#[ignore = "requires Vulkan compute; run on both physical and software adapters"]
+#[ignore = "requires compute dispatch on a physical or software adapter"]
 fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss() {
     let executor = NativeFilters { force: true, device: Mutex::default() };
     let mut input = Image::generate(64, 32, Kind::Color, |x, y| {
@@ -182,7 +182,7 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
         let expected = output_precision::apply((def.cook)(&ctx).unwrap().remove(0), format);
         let mut dispatches = 0;
         let mut dispatch = |image: &Image, axes: &[BlurAxis], format| {
-            let (result, adapter) = executor.execute(image, axes, format, Some(&cancel)).expect("Vulkan dispatch and readback required");
+            let (result, adapter) = executor.execute(image, axes, format, Some(&cancel)).expect("GPU dispatch and readback required");
             println!("{name} {format:?} on {}", adapter.adapter);
             dispatches += 1;
             Ok(Some(result))
@@ -229,13 +229,13 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
 }
 
 #[test]
-#[ignore = "requires a Vulkan adapter for a resource-limited device"]
+#[ignore = "requires a compute adapter for a resource-limited device"]
 fn oversized_dispatch_declines_before_allocation_and_the_device_accepts_the_next_job() {
-    use craft_gpu_device::{Preference, Request, native_instance, open};
+    use craft_gpu_device::{Preference, Request, open};
 
     let limits = wgpu::Limits { max_storage_buffer_binding_size: 1 << 18, ..Default::default() };
     let request = Request { limits: Some(limits), ..Default::default() };
-    let opened = open(&native_instance().unwrap(), None, &Preference::Auto, &request).unwrap();
+    let opened = open(&super::blur_device::filter_instance().unwrap(), None, &Preference::Auto, &request).unwrap();
     let mut device = BlurDevice::from_opened(opened, true).unwrap();
     let axis = [BlurAxis { reach: 7.25, horizontal: false, tile: false }];
     let image = |side| Image::gray(side, side, |x, y| (x ^ y) as f32 / side as f32).with_integer_sampling(true);
