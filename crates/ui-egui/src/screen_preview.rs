@@ -1,17 +1,9 @@
 //! Screen-sized feedback when a cached picture lacks visible detail or its new extent is unknown.
 use materialcraft_engine::{
-    PreviewCook,
     core::{NodeId, Package},
     eval::{Cache, NodeResult, Options, PreviewSampling},
 };
-use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    time::Duration,
-};
+use std::sync::{Mutex, atomic::Ordering};
 
 pub(crate) struct Request {
     pub node: NodeId,
@@ -57,65 +49,37 @@ impl Request {
             (u64::from(side) * u64::from(side)).saturating_mul(8 * 4 * size_of::<f32>() as u64).min(u64::from(s.cook_resources.cache_mib) << 20) as usize;
         Some(Request { node: id, side, cache_bytes })
     }
-}
 
-pub(crate) fn during_cook(
-    request: Option<Request>,
-    package: &Package,
-    graph: usize,
-    options: &Options<'_>,
-    stopped: &AtomicBool,
-    publish: &(impl Fn((NodeId, NodeResult)) + Sync),
-    full: impl FnOnce() -> PreviewCook,
-) -> PreviewCook {
-    let Some(Request { node, side, cache_bytes }) = request else { return full() };
-    std::thread::scope(|scope| {
-        let (settled, wait) = mpsc::channel::<()>();
-        let worker = std::thread::Builder::new().name("materialcraft-fit-preview".into()).spawn_scoped(scope, move || {
-            // A cache hit or quick exact cook finishes before any preview work starts
-            if !matches!(wait.recv_timeout(Duration::from_millis(150)), Err(mpsc::RecvTimeoutError::Timeout)) || stopped.load(Ordering::Relaxed) {
-                return;
-            }
-
-            let mut preview = options.clone();
-            preview.observer = None;
-            preview.only = Some(vec![node]);
-            preview.max_size = Some(side);
-            preview.cancel = Some(stopped);
-            let empty = PreviewSampling::default();
-            preview.previous_sampling = Some(&empty);
-            // This scratch cook must not evict the full-size working set or compete for its GPU
-            preview.blur_executor = None;
-            let cache = Mutex::new(Cache::new(cache_bytes));
-            let evaluate = || materialcraft_engine::eval::cook(package, graph, &preview, &cache);
-            // Long full-resolution batches can occupy every worker in the shared pixel pool
-            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(2));
-            let mut cooked = match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
-                Ok(pool) => pool.install(evaluate),
-                Err(_) => return,
-            };
-            if !cooked.cancelled
-                && !stopped.load(Ordering::Relaxed)
-                && let Some(result) = cooked.nodes.remove(&node).filter(|r| r.error.is_none())
-            {
-                publish((node, result));
-            }
-        });
-        let result = full();
-        stopped.store(true, Ordering::Relaxed);
-        let _ = settled.send(());
-        if let Ok(worker) = worker {
-            let _ = worker.join();
+    /// Cook the selected branch on the active cook worker before it starts the full-size graph
+    pub fn cook(self, package: &Package, graph: usize, options: &Options<'_>) -> Option<(NodeId, NodeResult)> {
+        let cancelled = || options.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if cancelled() {
+            return None;
         }
-        result
-    })
+
+        let mut preview = options.clone();
+        preview.observer = None;
+        preview.only = Some(vec![self.node]);
+        preview.max_size = Some(self.side);
+        let empty = PreviewSampling::default();
+        preview.previous_sampling = Some(&empty);
+        // The temporary picture must not evict the full-size cache or set up a GPU device
+        preview.blur_executor = None;
+        let cache = Mutex::new(Cache::new(self.cache_bytes));
+        let mut cooked = materialcraft_engine::eval::cook(package, graph, &preview, &cache);
+        if cooked.cancelled || cancelled() {
+            return None;
+        }
+        let picture = cooked.nodes.remove(&self.node).filter(|node| node.error.is_none())?;
+        Some((self.node, picture))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use materialcraft_engine::core::Graph;
-    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn a_manual_view_gets_a_real_draft_only_when_its_resized_source_lacks_detail() {
@@ -139,37 +103,26 @@ mod tests {
     }
 
     #[test]
-    fn fitted_picture_arrives_during_a_full_cook_and_the_authored_output_follows() {
+    fn the_fitted_picture_uses_the_authored_extent_and_respects_cook_cancellation() {
         let mut graph = Graph::new("Preview");
         graph.size = [6; 2];
-        let id = graph.add_node("uniform", [0.0; 2]);
+        let node = graph.add_node("uniform", [0.0; 2]);
         let mut package = Package::new("Preview");
         package.graphs.push(graph);
-        let options = Options::new(&|_| None);
+        let request = || Request { node, side: 16, cache_bytes: 0 };
         let stopped = AtomicBool::new(false);
-        let (send, receive) = mpsc::channel();
-        let cache = Arc::new(Mutex::new(Cache::default()));
+        let mut options = Options::new(&|_| None);
+        options.cancel = Some(&stopped);
 
-        let finished = during_cook(
-            Some(Request { node: id, side: 16, cache_bytes: 0 }),
-            &package,
-            0,
-            &options,
-            &stopped,
-            &|picture| {
-                let _ = send.send(picture);
-            },
-            || {
-                let (source, picture) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(source, id);
-                assert_eq!(picture.base.size, package.graphs[0].size_px());
-                assert!(picture.outputs[0].as_image().unwrap().width() < picture.base.size[0]);
-                assert!(cache.lock().unwrap().is_empty());
-                PreviewCook::run(&package, 0, &Default::default(), &options, &cache)
-            },
-        );
+        let (id, picture) = request().cook(&package, 0, &options).unwrap();
+        assert_eq!(id, node);
+        assert_eq!(picture.base.size, package.graphs[0].size_px());
+        assert!(picture.outputs[0].as_image().unwrap().width() < picture.base.size[0]);
+        let cache = Mutex::new(Cache::default());
+        let full = materialcraft_engine::eval::cook(&package, 0, &options, &cache);
+        assert_eq!(full.image(node, 0).unwrap().width(), picture.base.size[0]);
 
-        assert_eq!(finished.cooked.image(id, 0).unwrap().width(), package.graphs[0].size_px()[0]);
-        assert!(stopped.load(Ordering::Relaxed));
+        stopped.store(true, Ordering::Relaxed);
+        assert!(request().cook(&package, 0, &options).is_none());
     }
 }

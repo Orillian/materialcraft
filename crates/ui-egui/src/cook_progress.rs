@@ -19,7 +19,6 @@ pub(crate) struct CookProgress {
     pub repaint_pending: Arc<AtomicBool>,
     pub pictures: HashMap<NodeId, NodeResult>,
     pub screen: Option<(NodeId, NodeResult)>,
-    pub screen_cancel: Arc<AtomicBool>,
     pub screen_rx: Receiver<(NodeId, NodeResult)>,
     pub incoming: Receiver<(NodeId, NodeResult)>,
 }

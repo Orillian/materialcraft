@@ -32,16 +32,8 @@ impl StagedFile {
     pub fn write(path: &std::path::Path, bytes: &[u8]) -> Result<Self> {
         use std::io::Write;
         let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".materialcraft-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // As with a normal output file, the process umask selects the final permissions.
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
-        }
         let error = |e: std::io::Error| FormatError::Io(format!("{}: {e}", path.display()));
-        let mut file = builder.tempfile_in(parent).map_err(error)?;
+        let mut file = tempfile::Builder::new().prefix(".materialcraft-").tempfile_in(parent).map_err(error)?;
         file.write_all(bytes).and_then(|_| file.as_file().sync_all()).map_err(error)?;
         Ok(Self { destination: path.to_owned(), temporary: file.into_temp_path() })
     }
@@ -54,7 +46,23 @@ impl StagedFile {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::write_atomic;
+    use super::{StagedFile, write_atomic};
+
+    #[test]
+    fn batch_outputs_stay_private_until_and_after_publication() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("output");
+        for replace in [false, true] {
+            let staged = StagedFile::write(&path, b"material").map_err(std::io::Error::other)?;
+            assert_eq!(std::fs::metadata(&staged.temporary)?.permissions().mode() & 0o077, 0);
+            staged.publish(replace).map_err(std::io::Error::other)?;
+            assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o077, 0);
+            assert_eq!(std::fs::read(&path)?, b"material");
+        }
+        Ok(())
+    }
 
     #[test]
     fn write_atomic_does_not_follow_a_planted_temp_symlink() -> std::io::Result<()> {

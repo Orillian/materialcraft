@@ -4,10 +4,11 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from replay import command, has_editing_limit, mcp_tools
+from replay import cli_build, command, has_editing_limit, mcp_tools
 
 
 def memory(pid):
@@ -100,15 +101,15 @@ def replay(cli, project, directory, expect_release, nvidia_memory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("cli", type=cli_build)
     parser.add_argument("project", type=Path)
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--expect-release", action="store_true")
     parser.add_argument("--nvidia-memory", action="store_true", help="read this MCP process's GPU allocation at each settled checkpoint")
-    parser.add_argument("--reference", type=Path, help="compare exported output bytes with a pinned replay")
+    parser.add_argument("--reference-stdin", action="store_true", help="compare exported output bytes with reference JSON on standard input")
     args = parser.parse_args()
-    result = replay(args.cli.resolve(), args.project, args.new_directory.resolve(), args.expect_release, args.nvidia_memory)
-    if args.reference:
-        reference = json.loads(args.reference.read_text())
+    reference = json.load(sys.stdin) if args.reference_stdin else None
+    result = replay(args.cli, args.project, args.new_directory.resolve(), args.expect_release, args.nvidia_memory)
+    if reference is not None:
         assert (result["original"], result["edited"]) == (reference["original"], reference["edited"])
     print(json.dumps(result))

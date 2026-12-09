@@ -4180,7 +4180,6 @@ dependencies = [
  "materialcraft-automation",
  "materialcraft-engine",
  "materialcraft-render",
- "rayon",
  "ron",
  "serde",
  "serde_json",

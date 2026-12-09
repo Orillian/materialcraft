@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from replay import command, mcp_tools
+from replay import cli_build, command, mcp_tools
 
 
 def uniform_graph(name, count):
@@ -141,9 +141,9 @@ def bricks_export(cli, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("cli", type=cli_build)
     cases = {"edits": edit_history, "export": map_export, "bricks": bricks_export}
     parser.add_argument("case", choices=cases)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
-        print(json.dumps(cases[args.case](args.cli.resolve(), Path(temporary)), indent=2))
+        print(json.dumps(cases[args.case](args.cli, Path(temporary)), indent=2))

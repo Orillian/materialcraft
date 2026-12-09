@@ -114,7 +114,7 @@ CPU and GPU Blur share the CPU tap planner, input resize, parameter resolution a
 
 ## Replay
 
-Build both CLIs with the same toolchain and flags. Use a fresh output directory for each command. On the measured Linux host, `taskset -c 0-7 bash` starts a shell with the CPU affinity used for the CLI timings. The script writes atomic and mixed packages, per-stage exported pixels and portable materials to those directories. Its JSONL stream contains raw per-node timings, errors, actual adapters, transfer counters, SHA-256 digests, process time and Linux peak RSS. Compilation of the main branch can use a separate `git archive` directory.
+Build both CLIs with the same toolchain and flags. The replay accepts the build names `release`, `original` and `candidate`, or the corresponding Cargo paths shown below. `release` uses the checkout’s `target/release/materialcraft-cli`. Use a fresh output directory for each command. On the measured Linux host, `taskset -c 0-7 bash` starts a shell with the CPU affinity used for the CLI timings. The script writes atomic and mixed packages, per-stage exported pixels and portable materials to those directories. Its JSONL stream contains raw per-node timings, errors, actual adapters, transfer counters, SHA-256 digests, process time and Linux peak RSS. Compilation of the main branch can use a separate `git archive` directory.
 
 ```sh
 base=66d9cd293a48d1f2e02976df55de6033f8507298

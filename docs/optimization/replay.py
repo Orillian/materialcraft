@@ -13,6 +13,24 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+def cli_build(value):
+    """Select a release build produced by the documented Cargo commands."""
+    root = Path(__file__).resolve().parents[2]
+    binary = "materialcraft-cli.exe" if os.name == "nt" else "materialcraft-cli"
+    reproduction = root / "target/optimization/reproduction"
+    builds = {
+        "release": root / "target/release" / binary,
+        "candidate": reproduction / "candidate-build/release" / binary,
+        "original": reproduction / "base-build/release" / binary,
+    }
+    for name, path in builds.items():
+        if value == name or Path(value).absolute() == path:
+            if path.resolve() != path or not path.is_file():
+                raise argparse.ArgumentTypeError(f"build the {name} CLI in {path.parent} first")
+            return path
+    raise argparse.ArgumentTypeError("choose release, candidate, original, or the corresponding Cargo build path")
+
+
 def command(name, /, **params):
     return {"id": name, "params": params}
 
@@ -168,6 +186,10 @@ def resource_controls(cli, case, require_gpu):
 
 
 def replay(cli, root, sizes, repeats, reference, require_gpu, require_cpu, sweep, mcp, paired_baseline, resources):
+    cli = cli_build(cli)
+    if paired_baseline is not None:
+        paired_baseline = cli_build(paired_baseline)
+
     def run(*args, binary=cli, env=None):
         argv = [binary, *map(str, args)]
         start = time.perf_counter()
@@ -293,11 +315,11 @@ def replay(cli, root, sizes, repeats, reference, require_gpu, require_cpu, sweep
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("cli", help="release, candidate, original, or the documented build path")
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--sizes", type=int, nargs="+", default=[512, 1024, 2048])
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--paired-baseline", type=Path, help="rotate original, candidate CPU, GPU-preferred and automatic CLI processes for cold atomic timings")
+    parser.add_argument("--paired-baseline", help="rotate original, candidate CPU, GPU-preferred and automatic CLI processes for cold atomic timings")
     parser.add_argument("--reference", type=Path, help="compare every staged PNG to a pinned CPU JSONL replay")
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--require-gpu", action="store_true", help="require both filters to have dispatched on each cold mixed cook")
@@ -315,5 +337,8 @@ if __name__ == "__main__":
                 elif row["work"] == "portable" and "members" in row:
                     reference[row["size"], "archives"] = row["members"]
     os.environ.setdefault("RAYON_NUM_THREADS", "8")
-    replay(args.cli.resolve(), args.new_directory.resolve(), args.sizes, args.repeats, reference,
-           args.require_gpu, args.require_cpu, args.sweep, args.mcp, args.paired_baseline, args.resource_controls)
+    try:
+        replay(args.cli, args.new_directory.resolve(), args.sizes, args.repeats, reference,
+               args.require_gpu, args.require_cpu, args.sweep, args.mcp, args.paired_baseline, args.resource_controls)
+    except argparse.ArgumentTypeError as error:
+        parser.error(str(error))

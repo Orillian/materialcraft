@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from replay import cli_build
+
 
 def replay(cli, directory, export, reference, sizes=(1024, 2048)):
     directory.mkdir(parents=True, exist_ok=False)
@@ -55,10 +57,10 @@ def replay(cli, directory, export, reference, sizes=(1024, 2048)):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("cli", type=cli_build)
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--sizes", nargs=2, type=int, default=(1024, 2048), metavar=("FROM", "TO"), help="square parent sizes in pixels")
     parser.add_argument("--export", action="store_true", help="export the nine 16-bit PNGs after each first cook")
     parser.add_argument("--reference", type=Path, help="compare the exported maps to an earlier replay of the same sizes")
     args = parser.parse_args()
-    replay(args.cli.resolve(), args.new_directory.resolve(), args.export or args.reference is not None, args.reference, args.sizes)
+    replay(args.cli, args.new_directory.resolve(), args.export or args.reference is not None, args.reference, args.sizes)

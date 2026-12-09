@@ -97,9 +97,6 @@ impl Cooker {
 
     /// Ask the running cook to stop between nodes
     fn stop(&self) {
-        if let Some(progress) = &self.progress {
-            progress.screen_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(flag) = &self.cancel {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -243,8 +240,6 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let previous_ms = s.cooked.node_times();
     let (total, size) = s.graph().map_or((0, [0; 2]), |graph| (graph.nodes.len(), graph.parent_size_px()));
     let (screen_pictures, screen_rx) = std::sync::mpsc::channel();
-    let screen_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stop_screen = screen_cancel.clone();
     let (pictures, incoming) = std::sync::mpsc::channel();
     let completed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let done = completed.clone();
@@ -264,9 +259,6 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 return;
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if focus == Some(id) {
-                stop_screen.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
             if visible.contains(&id) {
                 let _ = pictures.send((id, result.clone()));
             }
@@ -281,14 +273,12 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         opts.blur_executor = blur_executor.as_deref();
         opts.environment = environment;
         opts.cancel = Some(&thread_flag);
-        let publish_screen = |picture| {
-            let _ = screen_pictures.send(picture);
-            wake.request_repaint();
-        };
         let cooked = guard("cook", || {
-            Ok(crate::screen_preview::during_cook(screen, &pkg, gi, &opts, &stop_screen, &publish_screen, || {
-                PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling)
-            }))
+            if let Some(picture) = screen.and_then(|request| request.cook(&pkg, gi, &opts)) {
+                let _ = screen_pictures.send(picture);
+                wake.request_repaint();
+            }
+            Ok(PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling))
         });
         let _ = tx.send(cooked);
         wake.request_repaint();
@@ -306,7 +296,6 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 incoming,
                 screen: None,
                 screen_rx,
-                screen_cancel,
                 pictures: Default::default(),
             });
             app.cooker.rx = Some(rx);

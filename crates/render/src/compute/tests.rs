@@ -56,20 +56,18 @@ fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback()
 }
 
 #[test]
-fn an_isolated_warp_and_an_unfinished_probe_leave_the_device_available_for_cpu_fallback() {
+fn an_isolated_warp_stays_on_cpu_and_the_next_demand_finishes_device_selection() {
     let mut state = FilterDeviceState::default();
     assert!(state.acquire(false, true).is_none());
     assert!(matches!(state, FilterDeviceState::WarpSeen));
 
-    let (resume, wait) = std::sync::mpsc::channel();
-    let probe = std::thread::spawn(move || {
-        let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
-        None
-    });
-    state = FilterDeviceState::Opening(probe);
-    assert!(state.acquire(false, false).is_none());
-    assert!(matches!(state, FilterDeviceState::Opening(_)));
-    resume.send(()).unwrap();
+    let available = state.acquire(false, true).is_some();
+    assert!(matches!(state, FilterDeviceState::Ready(_) | FilterDeviceState::Unavailable));
+    let reused = state.acquire(false, false);
+    assert_eq!(reused.is_some(), available);
+    if let Some((_, setup_ms)) = reused {
+        assert_eq!(setup_ms, 0.0);
+    }
 }
 
 #[test]

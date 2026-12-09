@@ -156,7 +156,6 @@ fn finished_pictures_show_before_siblings_and_stale_pictures_never_replace_the_p
         size: [16; 2],
         total: app.session.cooked.nodes.len(),
         screen: None,
-        screen_cancel: Arc::default(),
         screen_rx: mpsc::channel().1,
         completed: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
         incoming,

@@ -30,11 +30,11 @@ The release workspace suite passed 1,779 tests and listed 58 optional cases as i
 
 ## Reproduction and upstream handoff
 
-From the repository root, build a release CLI for each revision. Use a separate scratch directory for each build. The wide fixtures produce several hundred MiB of temporary data.
+From the repository root, build the original and candidate CLIs in the [reproduction directories](README.md#replay). The wide fixtures produce several hundred MiB of temporary data.
 
 ```sh
-python3 docs/optimization/graph_structure.py "$previous_cli" "$work/previous" --generate --baseline
-python3 docs/optimization/graph_structure.py "$cli" "$work/revised" --generate
+python3 docs/optimization/graph_structure.py original "$work/previous" --generate --baseline
+python3 docs/optimization/graph_structure.py candidate "$work/revised" --generate
 ```
 
 For **craft-sbs** and **craft-zip**, add a cross-app round trip that compares the last node, the last typed port, and the entire connection topology. Include a resource-admission failure as a separate case. A streaming SBS reader would allow other apps to open larger encoded documents at a bounded parser working set. For **craft-ui** graph tools, measure opening and editing high-port-count instances. Source interfaces can be shared across callers, and a connected-port index preserves sockets after an upstream change. [Shared optimization handoff](lifetime.md#upstream-handoff)

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from replay import command, mcp_tools
+from replay import cli_build, command, mcp_tools
 
 
 def run(cli, directory, route):
@@ -57,8 +57,8 @@ def run(cli, directory, route):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("cli", type=cli_build)
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--expect", choices=["cpu", "gpu"])
     args = parser.parse_args()
-    run(args.cli.resolve(), args.new_directory.resolve(), args.expect)
+    run(args.cli, args.new_directory.resolve(), args.expect)
