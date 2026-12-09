@@ -4,6 +4,9 @@ mod linked_preview;
 #[path = "snapshot/brick_resize.rs"]
 mod brick_resize;
 
+#[path = "snapshot/graph_workload.rs"]
+mod graph_workload;
+
 #[path = "snapshot/parameter_functions.rs"]
 mod parameter_functions;
 
@@ -57,7 +60,8 @@ fn settle(h: &mut Harness<'static, MaterialCraftApp>, frames: usize) {
 }
 
 fn wait_for_3d_frame(h: &mut Harness<'static, MaterialCraftApp>, previous: Option<&[u8]>) -> (u32, u32, Arc<Vec<u8>>) {
-    for _ in 0..120 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         if let Some(frame) = h.state().view3d.shown.as_ref()
             && previous.is_none_or(|pixels| frame.2.as_slice() != pixels)
         {
@@ -67,7 +71,43 @@ fn wait_for_3d_frame(h: &mut Harness<'static, MaterialCraftApp>, previous: Optio
         settle(h, 1);
     }
 
-    panic!("3D view did not render an updated frame");
+    let app = h.state();
+    panic!(
+        "3D view did not render an updated frame: view busy {}, cook busy {}, assigned maps {:?}",
+        app.view3d.busy(),
+        app.cooker.busy(),
+        app.session.material_maps().iter().map(|(channel, _)| channel).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+#[ignore = "compares lighting in the native offscreen 3D panel"]
+fn studio_lighting_reaches_the_displayed_cube() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run(
+        "view.3d",
+        json!({
+            "scene": "rounded_cube", "grid": false, "axis": false,
+            "overrideResolution": true, "viewportResolution": false, "renderResolution": [160,120], "renderScale": 100
+        }),
+    )
+    .unwrap();
+    let mut h = harness(app, 1440.0, 900.0);
+    let studio = wait_for_3d_frame(&mut h, None);
+    assert_eq!((studio.0, studio.1), (160, 120));
+    assert!(h.query(By::new().role(egui::accesskit::Role::Image).label("3D view")).is_some());
+    h.state_mut().run("view.3d", json!({"envRotation":0.0})).unwrap();
+    let front = wait_for_3d_frame(&mut h, Some(&studio.2));
+    let contrast = |(w, h, rgba): &(u32, u32, Arc<Vec<u8>>)| {
+        let light = |x| {
+            let at = ((h / 2 * w + x) * 4) as usize;
+            rgba[at..at + 3].iter().map(|v| u32::from(*v)).sum::<u32>()
+        };
+        light(w / 2 - h / 8).abs_diff(light(w / 2 + h / 5))
+    };
+    println!("displayed studio face contrast {}, front-lit {}", contrast(&studio), contrast(&front));
+    assert!(contrast(&studio) > contrast(&front));
+    let _ = h.render().expect("offscreen 3D panel");
 }
 
 fn save(h: &mut Harness<'static, MaterialCraftApp>, dir: &std::path::Path, name: &str) {
