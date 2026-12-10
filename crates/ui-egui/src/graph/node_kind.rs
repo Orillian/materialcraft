@@ -117,6 +117,11 @@ impl NodeKind<()> for MaterialKind {
 }
 
 impl MaterialKind {
+    /// Card, wire and automation port indices all list inputs before outputs.
+    pub(super) fn ports(&self) -> impl Iterator<Item = (&Port, bool)> {
+        self.ins.iter().map(|port| (port, false)).chain(self.outs.iter().map(|port| (port, true)))
+    }
+
     /// Build the graph face from a node and the evaluated port lists.
     pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Vec<Port>, outs: Vec<Port>) -> Self {
         let result = crate::cook::display_node(app, node.id);

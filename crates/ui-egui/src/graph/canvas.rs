@@ -25,7 +25,6 @@ use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{Pos2, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
 use materialcraft_engine::core::NodeId;
-use materialcraft_engine::nodes::PortKind;
 use std::collections::{HashMap, HashSet};
 
 /// The graph panel: toolbar row and canvas
@@ -84,9 +83,6 @@ fn node_text(zoom: f32) -> NodeTextBounds {
     NodeTextBounds::default().title(7.0_f32.min(card_side), 16.0).footer(5.5_f32.min(card_side), 13.0)
 }
 
-/// One port of a node as the canvas publishes it: id, label, value kind and whether it is an output.
-type PortInfo = (String, String, PortKind, bool);
-
 /// The pass's nodes, in `graph.nodes` order: the framework graph's `NodeId(i)` is entry `i` of every list here, and
 /// none is sorted or filtered apart from the others.
 #[derive(Default)]
@@ -96,8 +92,6 @@ struct NodeList {
     /// Each node's card in graph units, moved by the running move preview.
     positions: Vec<Rect>,
     kinds: Vec<MaterialKind>,
-    /// Each node's ports in its kind's index order: the inputs, then the outputs.
-    ports: Vec<Vec<PortInfo>>,
     failed: Vec<bool>,
     bypassed: Vec<bool>,
     wires: Vec<Wire>,
@@ -117,8 +111,6 @@ fn node_list(app: &MaterialCraftApp, layers: &AnnotationLayers, moving: Option<e
     let mut bounds = Rect::NOTHING;
     for node in &graph.nodes {
         let (ins, outs) = materialcraft_engine::eval::ports_with_connections(&app.session.pkg, node, index.incoming(node.id).iter().copied());
-        let ports = ins.iter().map(|port| (port.id.clone(), port.label.clone(), port.kind, false));
-        let ports: Vec<PortInfo> = ports.chain(outs.iter().map(|port| (port.id.clone(), port.label.clone(), port.kind, true))).collect();
         let kind = MaterialKind::new(app, node, ins, outs);
         let mut pos = node.pos;
         if let Some(by) = moving.filter(|_| selected.contains(&node.id)) {
@@ -133,7 +125,6 @@ fn node_list(app: &MaterialCraftApp, layers: &AnnotationLayers, moving: Option<e
         list.ids.push(node.id);
         list.positions.push(rect);
         list.kinds.push(kind);
-        list.ports.push(ports);
         list.failed.push(crate::cook::display_node(app, node.id).is_some_and(|result| result.error.is_some()));
         list.bypassed.push(node.disabled);
     }
@@ -145,7 +136,7 @@ fn node_list(app: &MaterialCraftApp, layers: &AnnotationLayers, moving: Option<e
 
     for connection in &graph.connections {
         let (Some(&from), Some(&to)) = (list.rows.get(&connection.from), list.rows.get(&connection.to)) else { continue };
-        let port_of = |node: usize, id: &str, output: bool| list.ports.get(node)?.iter().position(|port| port.3 == output && port.0 == id);
+        let port_of = |node: usize, id: &str, output: bool| list.kinds.get(node)?.ports().position(|(port, is_output)| is_output == output && port.id == id);
         let (Some(from_port), Some(to_port)) = (port_of(from, &connection.from_port, true), port_of(to, &connection.to_port, false)) else { continue };
         let wire: WireRef = (connection.to, connection.to_port.clone());
         let ends = (PortRef::new(GraphNodeId::new(from as u32), from_port), PortRef::new(GraphNodeId::new(to as u32), to_port));
@@ -308,10 +299,10 @@ fn publish(app: &mut MaterialCraftApp, list: &NodeList, view: &CanvasView, annot
     let screen_rect = |rect: &Rect| Rect::from_two_pos(to_screen(view, rect.min), to_screen(view, rect.max));
     let rects = list.ids.iter().zip(&list.positions).map(|(id, rect)| (*id, screen_rect(rect))).collect();
     let mut ports = Vec::new();
-    for (((id, rect), kind), node_ports) in list.ids.iter().zip(&list.positions).zip(&list.kinds).zip(&list.ports) {
-        for (index, (port, label, value, output)) in node_ports.iter().enumerate() {
+    for ((id, rect), kind) in list.ids.iter().zip(&list.positions).zip(&list.kinds) {
+        for (index, (port, output)) in kind.ports().enumerate() {
             let pos = to_screen(view, rect.min + kind.port_offset(index, rect.size()));
-            ports.push(PortHit { node: *id, output: *output, port: port.clone(), label: label.clone(), pos, kind: *value });
+            ports.push(PortHit { node: *id, output, port: port.id.clone(), label: port.label.clone(), pos, kind: port.kind });
         }
     }
     let end = |port: PortRef| {
