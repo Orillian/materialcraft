@@ -57,7 +57,11 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
 
 /// Show the available CPU capacity and the route of the selected node's displayed result.
 pub(crate) fn readout(app: &MaterialCraftApp) -> String {
-    let cache = app.session.cache.lock().map(|c| c.bytes()).unwrap_or(0);
+    let cache = match app.session.cache.try_lock() {
+        Ok(cache) => format!("{} MiB", cache.bytes() >> 20),
+        Err(std::sync::TryLockError::WouldBlock) => tr("Updating").to_owned(),
+        Err(std::sync::TryLockError::Poisoned(_)) => tr("Unavailable").to_owned(),
+    };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let route = if let [id] = app.session.selection.as_slice() {
         let result = if crate::cook::preview_ready(app) {
@@ -85,12 +89,11 @@ pub(crate) fn readout(app: &MaterialCraftApp) -> String {
         format!(" · {}", crate::i18n::trf("{count} GPU operations", &[("count", &gpu)]))
     };
     format!(
-        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {} MiB  |  {} {}",
+        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {cache}  |  {} {}",
         tr("Available CPU threads"),
         tr("Last compute"),
         app.session.cooked.ms,
         tr("Cache"),
-        cache >> 20,
         tr("Version"),
         materialcraft_engine::VERSION,
     )
@@ -103,6 +106,26 @@ mod tests {
     use egui_kittest::kittest::{By, NodeT, Queryable};
 
     use crate::{MaterialCraftApp, state::UiState};
+
+    #[test]
+    fn cache_readout_stays_responsive_during_a_cook_cache_write() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let cache = app.session.cache.clone();
+        let (locked, ready) = std::sync::mpsc::channel();
+        let (done, release) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _guard = cache.lock().unwrap();
+                locked.send(()).unwrap();
+                let _ = release.recv_timeout(std::time::Duration::from_secs(3));
+            });
+            ready.recv().unwrap();
+            let message = super::readout(&app);
+            let _ = done.send(());
+            assert!(message.contains(super::tr("Updating")));
+        });
+        assert!(super::readout(&app).contains("MiB"));
+    }
 
     fn harness(block: impl FnOnce(&mut MaterialCraftApp)) -> Harness<'static, MaterialCraftApp> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());

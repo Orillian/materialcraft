@@ -443,59 +443,99 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
     }
 }
 
-/// Matching entries ordered by their displayed names in tiles and list views.
-pub(crate) fn visible<'a>(app: &MaterialCraftApp, entries: &'a [LibraryEntry], target: &LibraryTarget) -> Vec<&'a LibraryEntry> {
-    let search = app.ui.library_search.trim().to_lowercase();
-    let category = app.ui.library_category.as_str();
-    let mut visible: Vec<_> = entries
-        .iter()
-        .filter(|entry| app.ui.library_show_missing || entry.missing.is_none())
-        .filter(|entry| app.ui.library_show_other || entry.canvas == LibraryCanvas::Any || entry.canvas == target.canvas)
-        .filter(|entry| {
-            if !search.is_empty() {
-                return tr(&entry.label).to_lowercase().contains(&search) || entry.id.to_lowercase().contains(&search);
-            }
+/// The last filtered display order. Holding only a weak catalog identity lets replaced packages be released.
+pub(crate) struct LibraryRows {
+    catalog: std::sync::Weak<Vec<LibraryEntry>>,
+    language: craft_i18n::Lang,
+    search: String,
+    category: String,
+    favorites: Vec<String>,
+    canvas: Option<LibraryCanvas>,
+    show_missing: bool,
+    order: Vec<usize>,
+    at: HashMap<String, usize>,
+}
 
+fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target: &LibraryTarget) -> Arc<LibraryRows> {
+    let language = crate::i18n::lang();
+    let search = app.ui.library_search.trim();
+    let category = if search.is_empty() { app.ui.library_category.as_str() } else { "" };
+    let favorites: &[String] = if category == FAVORITES { &app.ui.library_favorites } else { &[] };
+    let canvas = (!app.ui.library_show_other).then_some(target.canvas);
+    let show_missing = app.ui.library_show_missing;
+    if let Some(rows) = &app.library_rows
+        && rows.catalog.as_ptr() == Arc::as_ptr(entries)
+        && rows.language == language
+        && rows.search == search
+        && rows.category == category
+        && rows.favorites == favorites
+        && rows.canvas == canvas
+        && rows.show_missing == show_missing
+    {
+        return Arc::clone(rows);
+    }
+
+    let translations = crate::i18n::host_i18n();
+    let query = search.to_lowercase();
+    let mut order: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            if (!show_missing && entry.missing.is_some()) || canvas.is_some_and(|canvas| entry.canvas != LibraryCanvas::Any && entry.canvas != canvas) {
+                return false;
+            }
+            if !query.is_empty() {
+                return translations.t(language, &entry.label).to_lowercase().contains(&query) || entry.id.to_lowercase().contains(&query);
+            }
             match category {
                 "" => true,
-                FAVORITES => app.ui.library_favorites.contains(&entry.id),
+                FAVORITES => favorites.contains(&entry.id),
                 category => entry.category == category || entry.category.strip_prefix(category).is_some_and(|rest| rest.starts_with('/')),
             }
         })
+        .map(|(index, _)| index)
         .collect();
-    visible.sort_by_cached_key(|entry| (tr(&entry.label).to_lowercase(), entry.id.as_str()));
-    visible
+    order.sort_by_cached_key(|&index| (translations.t(language, &entries[index].label).to_lowercase(), entries[index].id.as_str()));
+    let at = order.iter().enumerate().map(|(row, &index)| (entries[index].id.clone(), row)).collect();
+    let rows = Arc::new(LibraryRows {
+        catalog: Arc::downgrade(entries),
+        language,
+        search: search.into(),
+        category: category.into(),
+        favorites: favorites.to_vec(),
+        canvas,
+        show_missing,
+        order,
+        at,
+    });
+    app.library_rows = Some(Arc::clone(&rows));
+    rows
 }
 
 /// The visible entries as the display order of a collection, keyed by entry id.
 struct EntryRows<'a> {
-    list: &'a [&'a LibraryEntry],
-    at: HashMap<&'a str, usize>,
+    entries: &'a [LibraryEntry],
+    rows: &'a LibraryRows,
 }
 
 impl<'a> EntryRows<'a> {
-    /// Rows over `list`.
-    fn new(list: &'a [&'a LibraryEntry]) -> Self {
-        EntryRows { list, at: list.iter().enumerate().map(|(at, entry)| (entry.id.as_str(), at)).collect() }
-    }
-
     /// The entry with id `id`.
     fn get(&self, id: &str) -> Option<&'a LibraryEntry> {
-        self.at.get(id).map(|at| self.list[*at])
+        self.rows.at.get(id).map(|at| &self.entries[self.rows.order[*at]])
     }
 }
 
 impl DisplayOrder<String> for EntryRows<'_> {
     fn len(&self) -> usize {
-        self.list.len()
+        self.rows.order.len()
     }
 
     fn key(&self, at: usize) -> String {
-        self.list[at].id.clone()
+        self.entries[self.rows.order[at]].id.clone()
     }
 
     fn index_of(&self, key: &String) -> Option<usize> {
-        self.at.get(key.as_str()).copied()
+        self.rows.at.get(key).copied()
     }
 }
 
@@ -607,8 +647,8 @@ fn entry_menu(
 
 /// Draw matching entries and dispatch compatible additions or favorite changes.
 fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry>>, target: &Arc<LibraryTarget>) {
-    let list = visible(app, entries, target);
-    let rows = EntryRows::new(&list);
+    let order = visible(app, entries, target);
+    let rows = EntryRows { entries, rows: &order };
     let empty = match app.ui.library_category.as_str() {
         FAVORITES if app.ui.library_search.trim().is_empty() => tr("Select an entry and click the star to add it to Favorites"),
         category if app.ui.library_search.trim().is_empty() && !category.is_empty() => tr("Nothing in this category yet"),
@@ -621,7 +661,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let request = ThumbRequest::for_cell(tile_grid().cell_picture_side(ui), ctx.pixels_per_point());
     let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
     let selection =
-        app.ui.library_selected.as_ref().filter(|id| rows.at.contains_key(id.as_str())).map_or_else(Selection::default, |id| Selection::single(id.clone()));
+        app.ui.library_selected.as_ref().filter(|id| rows.index_of(id).is_some()).map_or_else(Selection::default, |id| Selection::single(id.clone()));
     let hue = |entry: &LibraryEntry| match &entry.item {
         LibraryItem::Node { def } if entry.missing.is_none() => nodes.header(def),
         _ => categories.of(&entry.category),

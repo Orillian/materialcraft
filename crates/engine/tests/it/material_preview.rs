@@ -222,6 +222,13 @@ fn multiple_graph_channels_and_multi_output_instances_use_the_correct_ports() {
 
     assert_eq!(color(&mut session, "baseColor"), [0.1, 0.1, 0.8, 1.0]);
 
+    // The open parent is untouched. Reordering the child interface changes the named output's port index.
+    let parent = session.pkg.graphs[1].weak_snapshot();
+    session.pkg.graphs[0].nodes.swap(1, 3);
+    assert!(std::ptr::eq(parent.as_ptr(), &*session.pkg.graphs[1]));
+    assert_eq!(color(&mut session, "baseColor"), [0.1, 0.1, 0.8, 1.0]);
+    session.pkg.graphs[0].nodes.swap(1, 3);
+
     let key = session.material_key();
     execute(&mut session, "view.3d.assign", &json!({"node": instance, "port": 0, "channel": "baseColor"})).unwrap();
 

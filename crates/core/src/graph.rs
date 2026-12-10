@@ -109,6 +109,12 @@ pub const MIN_SIZE_LOG2: u32 = 0;
 pub const MAX_SIZE_LOG2: u32 = 13;
 
 impl Graph {
+    /// Identify this copy-on-write snapshot without retaining its nodes, connections or images.
+    /// Any mutable access detaches the graph from existing weak references.
+    pub fn weak_snapshot(&self) -> std::sync::Weak<GraphData> {
+        Arc::downgrade(&self.0)
+    }
+
     /// Round a requested parent dimension up to a supported power of two.
     pub fn parent_size_log2(pixels: u64) -> u32 {
         pixels.clamp(1 << MIN_SIZE_LOG2, 1 << MAX_SIZE_LOG2).next_power_of_two().ilog2()

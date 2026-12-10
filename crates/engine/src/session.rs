@@ -77,6 +77,7 @@ pub struct Session {
     /// Opening a material graph shows its outputs in the 3D view (Preferences ▸ Graph)
     pub view_outputs_on_open: bool,
     pub material_preview: crate::MaterialPreview,
+    pub(crate) material_bindings: Mutex<Option<crate::material_preview::MaterialBindings>>,
     pub(crate) cooked_graph: Option<usize>,
     pub(crate) material_cooked: std::collections::BTreeMap<usize, Cooked>,
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
@@ -180,6 +181,7 @@ impl Session {
             linked_sources: pkg.dependencies.clone(),
             library_sources,
             material_preview: crate::MaterialPreview::for_graph(&pkg, 0),
+            material_bindings: Mutex::default(),
             cooked_graph: None,
             material_cooked: std::collections::BTreeMap::new(),
             pkg,

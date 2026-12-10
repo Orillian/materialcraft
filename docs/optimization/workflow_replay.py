@@ -142,10 +142,43 @@ def bricks_export(cli, directory):
     return {"stages": stages, "filesVerified": len(hashes)}
 
 
+def precision_export(cli, directory):
+    """Export two different 2K maps through the disk command in a fresh process for each pixel format."""
+    source = directory / "channels.sbs"
+    write_package(source, [uniform_graph("Channels", 2)])
+    result = {}
+    for extension, depth in [("png", 16), ("hdr", 32), ("exr", 32)]:
+        destination = directory / extension
+        with mcp_tools(cli, directory, directory, with_pid=True) as (call, pid):
+            def run(name, **params):
+                return call("command_run", command(name, **params))
+
+            call("package_open", {"path": source.name})
+            run("graph.size", width=2048)
+            run("graph.node.param", id=1, param="color_mode", value=True)
+            run("graph.node.param", id=1, param="color", value=[0.18, 0.5, 0.875, 0.625])
+            run("graph.node.param", id=2, param="color_mode", value=False)
+            run("graph.node.param", id=2, param="color", value=[0.375] * 4)
+            for node, name in [(1, "paint"), (2, "data")]:
+                run("graph.node.add", **{"def": "output"}, connectFrom={"node": node}, params={"identifier": name})
+            run("edit.finish")
+            run("graph.cook")
+            before = process_kib(pid)
+            start = time.perf_counter()
+            call("outputs_export", {"dir": extension, "format": extension, "depth": depth, "colorSpaces": {"paint": "srgb", "data": "linear"}})
+            elapsed = elapsed_ms(start)
+            after = process_kib(pid)
+            files = sorted(destination.glob(f"*.{extension}"))
+            if len(files) != 2:
+                raise ValueError(f"Expected two {extension} maps, found {len(files)}")
+            result[extension] = {"exportMs": elapsed, "before": before, "after": after, "sha256": file_digests(destination, files)}
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", choices=BUILD_NAMES)
-    cases = {"edits": edit_history, "export": map_export, "bricks": bricks_export}
+    cases = {"edits": edit_history, "export": map_export, "bricks": bricks_export, "precision-export": precision_export}
     parser.add_argument("case", choices=cases)
     args = parser.parse_args()
     cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")

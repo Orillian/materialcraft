@@ -77,6 +77,7 @@ pub struct MaterialCraftApp {
     pub(crate) overrides: Arc<craft_keymap::Overrides>,
     /// The menu bar the shell draws.
     pub(crate) menu: craft_tracked::Tracked<craft_menu::MenuBar>,
+    pub(crate) menu_inputs: Option<commands::MenuInputs>,
     /// The native menu bar (macOS).
     #[cfg(target_os = "macos")]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
@@ -111,6 +112,7 @@ pub struct MaterialCraftApp {
     pub cooker: cook::Cooker,
     /// Node output thumbnails and library previews
     pub thumbs: thumbs::Thumbs,
+    pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
     pub view3d: view3d::View3dState,
@@ -289,6 +291,7 @@ impl MaterialCraftApp {
             catalog,
             overrides: Default::default(),
             menu: Default::default(),
+            menu_inputs: None,
             #[cfg(target_os = "macos")]
             native_menu: None,
             drop_refused: false,
@@ -307,6 +310,7 @@ impl MaterialCraftApp {
             autosave: Default::default(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
+            library_rows: None,
             graph: graph::GraphView::default(),
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
@@ -336,9 +340,7 @@ impl MaterialCraftApp {
             build_commit: String::new(),
             at_exit: None,
         };
-        let mut menu = std::mem::take(&mut app.menu);
-        commands::menu_bar(&app, crate::shell::modality::Modality::Free, &mut menu);
-        app.menu = menu;
+        commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
 
         // A session that has not touched its 3D view starts from the saved default
@@ -718,9 +720,8 @@ impl MaterialCraftApp {
             }
             self.native_menu = Some(native);
         }
-        let mut menu = std::mem::take(&mut self.menu);
-        commands::menu_bar(self, crate::shell::modality::Modality::capture(self, ctx), &mut menu);
-        self.menu = menu;
+        let modality = crate::shell::modality::Modality::capture(self, ctx);
+        commands::menu_bar(self, modality);
 
         self.reconcile_editors();
         self.publish_clipboard(ctx);

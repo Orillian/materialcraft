@@ -8,9 +8,10 @@ fn app() -> MaterialCraftApp {
 }
 
 /// Collect labels visible under the current library filter.
-fn labels(app: &MaterialCraftApp) -> Vec<String> {
+fn labels(app: &mut MaterialCraftApp) -> Vec<String> {
     let entries = app.session.library_entries();
-    visible(app, &entries, &LibraryTarget::of(app)).into_iter().map(|entry| entry.label.clone()).collect()
+    let target = LibraryTarget::of(app);
+    visible(app, &entries, &target).order.iter().map(|&index| entries[index].label.clone()).collect()
 }
 
 #[test]
@@ -21,6 +22,9 @@ fn catalog_hits_share_entries_and_replaced_packages_release_them() {
     for name in ["First", "Second", "Third"] {
         let catalog = entries(&mut app);
         assert!(Arc::ptr_eq(&catalog, &entries(&mut app)));
+        let target = LibraryTarget::of(&app);
+        let rows = visible(&mut app, &catalog, &target);
+        assert!(Arc::ptr_eq(&rows, &visible(&mut app, &catalog, &target)));
         let previous = Arc::downgrade(&catalog);
         drop(catalog);
 
@@ -48,12 +52,12 @@ fn open_package_graphs_are_explorer_resources_not_library_entries() {
     graph.add_node("output", [0.0; 2]);
     app.session.pkg.graphs.push(graph);
     app.ui.library_search = "Reusable source".into();
-    assert!(labels(&app).is_empty());
+    assert!(labels(&mut app).is_empty());
     app.ui.library_search.clear();
     app.ui.library_category = "@package".into();
-    assert!(labels(&app).is_empty(), "an unknown category lists nothing");
+    assert!(labels(&mut app).is_empty(), "an unknown category lists nothing");
     app.ui.library_category.clear();
-    assert!(labels(&app).iter().any(|label| label == "Uniform color"));
+    assert!(labels(&mut app).iter().any(|label| label == "Uniform color"));
 }
 
 /// Category filtering includes descendants and favorite toggles update membership.
@@ -61,19 +65,19 @@ fn open_package_graphs_are_explorer_resources_not_library_entries() {
 fn categories_include_their_sub_categories_and_favorites_follow_the_star() {
     let mut app = app();
     app.ui.library_category = "Functions".into();
-    let functions = labels(&app);
+    let functions = labels(&mut app);
     app.ui.library_category = "Functions/Constant".into();
-    let constants = labels(&app);
+    let constants = labels(&mut app);
     assert!(!constants.is_empty() && constants.len() < functions.len());
     assert!(constants.iter().all(|label| functions.contains(label)));
 
     app.ui.library_category = FAVORITES.into();
-    assert!(labels(&app).is_empty());
+    assert!(labels(&mut app).is_empty());
     toggle_favorite(&mut app, "node:blur");
     toggle_favorite(&mut app, "sbs://functions.sbs#Functions/Math/Pi");
-    assert_eq!(labels(&app), ["Blur", "Pi"]);
+    assert_eq!(labels(&mut app), ["Blur", "Pi"]);
     toggle_favorite(&mut app, "node:blur");
-    assert_eq!(labels(&app), ["Pi"]);
+    assert_eq!(labels(&mut app), ["Pi"]);
 }
 
 /// Tiles and list rows stay alphabetical across categories, favorites and search.
@@ -83,7 +87,7 @@ fn library_previews_are_alphabetical_in_every_view() {
     for (category, search) in [("", ""), ("Graph items", ""), ("Atomic nodes", ""), ("Functions", ""), ("", "uniform")] {
         app.ui.library_category = category.into();
         app.ui.library_search = search.into();
-        let found = labels(&app);
+        let found = labels(&mut app);
         assert!(found.len() > 1);
         let keys: Vec<_> = found.iter().map(|label| tr(label).to_lowercase()).collect();
         assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]), "{category}/{search}: {found:?}");
@@ -93,7 +97,7 @@ fn library_previews_are_alphabetical_in_every_view() {
     app.ui.library_show_other = false;
     let entries = app.session.library_entries();
     let target = LibraryTarget::of(&app);
-    assert!(visible(&app, &entries, &target).iter().all(|entry| target.takes(entry)));
+    assert!(visible(&mut app, &entries, &target).order.iter().all(|&index| target.takes(&entries[index])));
 }
 
 /// The FX-Map category contains its three processing nodes, without a Dot tile.
@@ -101,7 +105,7 @@ fn library_previews_are_alphabetical_in_every_view() {
 fn fx_map_library_does_not_list_dot() {
     let mut app = app();
     app.ui.library_category = "FxMap nodes".into();
-    let mut found = labels(&app);
+    let mut found = labels(&mut app);
     found.sort();
     assert_eq!(found, ["Iterate", "Quadrant", "Switch"]);
 }
@@ -131,7 +135,7 @@ fn processor_functions_take_operations_their_canvas_allows() {
 fn function_control_library_does_not_list_dot() {
     let mut app = app();
     app.ui.library_category = "Function nodes/Control".into();
-    assert!(!labels(&app).iter().any(|label| label.to_lowercase().contains("dot")));
+    assert!(!labels(&mut app).iter().any(|label| label.to_lowercase().contains("dot")));
 }
 
 /// The shared Graph items remain available when hiding entries for other canvas types.
@@ -153,7 +157,7 @@ fn graph_items_are_available_and_insertable_in_every_editor() {
         }
         app.ui.library_category = "Graph items".into();
         app.ui.library_show_other = false;
-        assert_eq!(labels(&app), ["Comment", "Dot node", "Frame", "Pin"], "{kind}");
+        assert_eq!(labels(&mut app), ["Comment", "Dot node", "Frame", "Pin"], "{kind}");
         let entries = app.session.library_entries();
         let target = LibraryTarget::of(&app);
         for entry in entries.iter().filter(|entry| entry.category == "Graph items") {
