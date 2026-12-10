@@ -252,6 +252,52 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
     assert!(executor.execute(&input, &passes, OutputFormat::U16, None).is_some());
 }
 
+/// Pause at each ownership boundary when an external WDDM recorder is attached.
+#[test]
+#[ignore = "physical compute cancellation and memory replay"]
+fn repeated_post_submission_cancellation_recovers_the_same_pixels() {
+    use std::io::{self, Write};
+    use std::time::Instant;
+    let recording = std::env::var_os("MC_FILTER_MEMORY_CHECKPOINTS").is_some();
+    let checkpoint = |stage: &str| {
+        if recording {
+            println!("gpu-checkpoint {stage}");
+            io::stdout().flush().unwrap();
+            assert!(io::stdin().read_line(&mut String::new()).unwrap() > 0, "memory recorder disconnected at {stage}");
+        }
+    };
+    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let input = Image::gray(1024, 1024, |x, y| f32::from(((x * 73) ^ (y * 251)) as u16) / 65535.0).with_integer_sampling(true);
+    let passes = [BlurAxis { reach: 7.75, horizontal: true, tile: true }];
+    checkpoint("before-open");
+    let (reference, initial) = executor.execute(&input, &passes, OutputFormat::U16, None).expect("GPU completion required");
+    println!("gpu-cancel-adapter {}", initial.adapter);
+    checkpoint("warm");
+    {
+        let mut slot = executor.device.lock().unwrap();
+        let (device, _) = slot.acquire(true, false).unwrap();
+        for attempt in 1..=8 {
+            let start = Instant::now();
+            let job = device.submit(&input, &passes, 65535, || false).unwrap();
+            assert!(job.dispatches > 0);
+            if attempt == 1 {
+                checkpoint("submitted");
+            }
+            assert!(device.finish(job, start, &input, || true).is_none());
+            if attempt == 1 {
+                checkpoint("drained-one");
+            }
+        }
+    }
+    checkpoint("drained-eight");
+    let (retry, completed) = executor.execute(&input, &passes, OutputFormat::U16, None).unwrap();
+    assert_eq!(completed.adapter, initial.adapter);
+    assert!(completed.dispatches > 0 && retry.data() == reference.data());
+    checkpoint("recovered");
+    drop(executor);
+    checkpoint("closed");
+}
+
 #[test]
 #[ignore = "requires a compute adapter for a resource-limited device"]
 fn oversized_dispatch_declines_before_allocation_and_the_device_accepts_the_next_job() {

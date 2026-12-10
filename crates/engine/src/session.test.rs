@@ -71,6 +71,33 @@ fn concurrent_workers_share_one_decoded_plane_for_the_same_resource() {
     assert!(decoded.iter().all(|plane| std::sync::Arc::ptr_eq(plane.shared_data(), decoded[0].shared_data())));
 }
 
+#[test]
+#[ignore = "release measurement of cold and cached session bitmap decoding"]
+fn measure_cold_and_cached_bitmap_decode() {
+    use std::{sync::Arc, time::Instant};
+    let source = Image::gray(2048, 2048, |x, y| f32::from(((x * 31) ^ (y * 719)) as u16) / 65535.0);
+    let png = encode(&source, "png", Depth::U16, false).unwrap();
+    let encoded_bytes = png.len();
+    let mut package = Package::new("Bitmap decode timing");
+    package.resources.push(Resource::new("height", "height.png", materialcraft_core::ResourceBytes::new(png)));
+    let key = resource_key("height", true);
+    for _ in 0..7 {
+        let session = Session::with_library(package.clone(), Arc::default());
+        let decoder = session.resource_decoder();
+        let start = Instant::now();
+        let cold = decoder(&key).unwrap();
+        let cold_us = start.elapsed().as_micros();
+        let start = Instant::now();
+        let warm = decoder(&key).unwrap();
+        let warm_ns = start.elapsed().as_nanos();
+        assert_eq!((cold.width(), cold.height(), cold.kind()), (source.width(), source.height(), source.kind()));
+        let stored = |v: f32| (v * 65535.0).round() as u16;
+        assert!(cold.data().iter().zip(source.data()).all(|(&actual, &expected)| stored(actual) == stored(expected)));
+        assert!(Arc::ptr_eq(cold.shared_data(), warm.shared_data()));
+        println!("bitmap-decode bytes={encoded_bytes} cold-us={cold_us} warm-ns={warm_ns}");
+    }
+}
+
 fn stamp_package() -> (Package, materialcraft_core::NodeId, [materialcraft_core::NodeId; 2]) {
     use materialcraft_core::{Graph, OutputFormat, PatternGraph, PatternNodeKind, ResourceBytes, SizeMode, Value};
 

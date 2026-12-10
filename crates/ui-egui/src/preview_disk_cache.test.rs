@@ -353,18 +353,24 @@ fn running_preview_observes_limits_changed_during_its_render() {
 fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     use materialcraft_engine::{
         NodeLibrary,
-        core::{Graph, Package, Resource, ResourceBytes, Value},
-        formats,
+        core::{Graph, Package, Resource, Value},
+        execute, formats,
         image::Image,
     };
-    use std::{cell::Cell, sync::Arc};
+    use std::cell::Cell;
 
-    fn library(shared: bool, solo: bool, move_node: bool) -> Arc<NodeLibrary> {
+    fn write_bitmap(root: &Path, name: &str, invert: bool) {
+        let image = Image::gray(16, 16, |x, _| if invert { 1.0 - x as f32 / 16.0 } else { x as f32 / 16.0 });
+        fs::write(root.join(format!("{name}.png")), formats::encode(&image, "png", formats::Depth::U8, false).unwrap()).unwrap();
+    }
+
+    fn write_package(root: &Path, move_node: bool) {
         let mut package = Package::new("tiles");
-        for (name, invert) in [("common", shared), ("solo", solo)] {
-            let image = Image::gray(16, 16, |x, _| if invert { 1.0 - x as f32 / 16.0 } else { x as f32 / 16.0 });
-            let bytes = formats::encode(&image, "png", formats::Depth::U8, false).unwrap();
-            package.resources.push(Resource::new(name, format!("{name}.png"), ResourceBytes::new(bytes)));
+        for name in ["common", "solo"] {
+            let file = format!("{name}.png");
+            let mut resource = Resource::new(name, &file, Default::default());
+            resource.source = file;
+            package.resources.push(resource);
         }
         for (name, def, parameter, value) in
             [("Shared", "bitmap", "resource", "common"), ("Linked", "graph_instance", "graph", "Shared"), ("Solo", "bitmap", "resource", "solo")]
@@ -377,44 +383,82 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
             graph.connect(node, "output", output, "input").unwrap();
             package.graphs.push(graph);
         }
-        let mut library = NodeLibrary::default();
-        library.packages.insert("tiles".into(), Arc::new(package));
-        Arc::new(library)
+        fs::write(root.join("tiles.sbs"), formats::sbs::write_sbs(&package).unwrap()).unwrap();
     }
 
-    let root = tempfile::tempdir().unwrap();
-    let cache = cache(root.path());
+    const PHASE: &str = "MC_TEST_TILE_SIDECAR_PHASE";
+    const PACKAGE: &str = "sbs://tiles.sbs";
+    const GRAPHS: [&str; 3] = ["Shared", "Linked", "Solo"];
+    let Some(phase) = std::env::var_os(PHASE) else {
+        let root = tempfile::tempdir().unwrap();
+        write_bitmap(root.path(), "common", false);
+        write_bitmap(root.path(), "solo", false);
+        write_package(root.path(), false);
+        for phase in ["edits", "restart"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "thumbs::preview_disk_cache::tests::library_tiles_recook_only_the_assets_affected_by_an_edit", "--nocapture"])
+                .env("MATERIALCRAFT_SBS_DIR", root.path())
+                .env(PHASE, phase)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{phase}");
+        }
+        return;
+    };
+    let root = formats::sbs::library::root();
+    let cache = PreviewDiskCache::open(root.join("previews"), PreviewCacheSettings::new(Default::default())).unwrap();
+    let mut session = materialcraft_engine::new_session();
+    let restart = phase == "restart";
     let cancel = Cancel::new();
-    let mut previous = Vec::new();
+    let mut previous: Option<([u64; 3], Vec<Vec<u8>>)> = None;
     let mut renders = Vec::new();
-    for stage in 0..5 {
-        let library = library(stage >= 3, stage >= 4, stage >= 2);
+    for stage in if restart { 5..6 } else { 0..5 } {
+        match stage {
+            2 => write_package(&root, true),
+            3 => write_bitmap(&root, "common", true),
+            4 => write_bitmap(&root, "solo", true),
+            _ => {}
+        }
+        execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
+        let library = &session.library;
+        let revisions = GRAPHS.map(|graph| library.preview_revision(PACKAGE, graph));
         let count = Cell::new(0);
         let mut outputs = Vec::new();
-        for graph in ["Shared", "Linked", "Solo"] {
-            let key = library.preview_fingerprint("tiles", graph, cancel.flag()).unwrap();
+        for graph in GRAPHS {
+            let key = library.preview_fingerprint(PACKAGE, graph, cancel.flag()).unwrap();
+            let fresh_pixels = || {
+                let image = NodeLibrary::preview(library, PACKAGE, graph, SIDE).expect("a non-flat library tile");
+                crate::graph_pixels::rgba8(&image.resize(SIDE, SIDE, true), true)
+            };
             let pixels = cache
                 .get_or_render(key, SIDE, &cancel, || {
                     count.set(count.get() + 1);
-                    let image = NodeLibrary::preview(&library, "tiles", graph, SIDE).expect("a non-flat library tile");
-                    Some(crate::graph_pixels::rgba8(&image.resize(SIDE, SIDE, true), true))
+                    Some(fresh_pixels())
                 })
                 .unwrap();
+            if restart {
+                assert_eq!(pixels, fresh_pixels(), "restarted tile for {graph}");
+            }
             outputs.push(pixels);
         }
-        if stage > 0 {
-            let changed: Vec<usize> = (0..3).filter(|&i| outputs[i] != previous[i]).collect();
-            assert_eq!(
-                changed,
-                match stage {
-                    3 => vec![0, 1],
-                    4 => vec![2],
-                    _ => Vec::new(),
-                }
-            );
+        if let Some((old_revisions, old_pixels)) = previous {
+            let changed_pixels: Vec<_> = (0..GRAPHS.len()).filter(|&i| outputs[i] != old_pixels[i]).collect();
+            let changed_textures: Vec<_> = (0..GRAPHS.len()).filter(|&i| revisions[i] != old_revisions[i]).collect();
+            let expected: &[usize] = match stage {
+                3 => &[0, 1],
+                4 => &[2],
+                _ => &[],
+            };
+            assert_eq!(changed_pixels, expected);
+            assert_eq!(changed_textures, expected, "the displayed texture revisions must track the rendered pixels");
         }
-        previous = outputs;
+        previous = Some((revisions, outputs));
         renders.push(count.get());
+    }
+    if restart {
+        assert_eq!(renders, [0], "a new process must reuse all three cached tiles after the sidecar edits");
+        println!("library-tile-restart-renders,{renders:?}");
+        return;
     }
     println!("library-tile-renders,{renders:?}");
     assert_eq!(renders, [3, 0, 0, 2, 1], "cold, unchanged, layout-only, shared bitmap, independent bitmap");
