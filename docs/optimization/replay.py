@@ -1,7 +1,9 @@
 """Replay the built-in atomic sample through the shipping CLI. Uses only the Python standard library."""
 
 import argparse
+import codecs
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -15,6 +17,15 @@ from process_memory import wait_peak_kib
 
 
 BUILD_NAMES = ("release", "original", "candidate")
+
+
+def reference_rows(path):
+    """Read JSONL written by PowerShell 5, PowerShell 7 or a UTF-8 shell."""
+    with path.open("rb") as raw:
+        prefix = raw.peek(2)[:2]
+        encoding = "utf-16" if prefix in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE) else "utf-8-sig"
+        with io.TextIOWrapper(raw, encoding=encoding) as lines:
+            yield from (json.loads(line) for line in lines if line.strip())
 
 
 def release_cli(*, original=False, candidate=False):
@@ -324,12 +335,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     reference = {}
     if args.reference:
-        with args.reference.open() as source:
-            for row in map(json.loads, source):
-                if row["work"] == "mixed":
-                    reference[row["size"], row["stage"]] = row["sha256"]
-                elif row["work"] == "portable" and "members" in row:
-                    reference[row["size"], "archives"] = row["members"]
+        for row in reference_rows(args.reference):
+            if row["work"] == "mixed":
+                reference[row["size"], row["stage"]] = row["sha256"]
+            elif row["work"] == "portable" and "members" in row:
+                reference[row["size"], "archives"] = row["members"]
     os.environ.setdefault("RAYON_NUM_THREADS", "8")
     cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")
     replay(cli, args.new_directory.resolve(), args.sizes, args.repeats, reference,

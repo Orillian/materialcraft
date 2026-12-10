@@ -1,6 +1,5 @@
 """Replay full inspection, linked edits, embedded resources and history pressure through shipping callers."""
 import argparse
-import codecs
 import copy
 import hashlib
 import json
@@ -12,17 +11,11 @@ import zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from replay import BUILD_NAMES, release_cli, archive_members, command, has_editing_limit, mcp_tools
+from replay import BUILD_NAMES, release_cli, archive_members, command, has_editing_limit, mcp_tools, reference_rows
 
 
 def emit(work, **fields):
     print(json.dumps({"work": work, **fields}), flush=True)
-
-
-def reference_rows(path):
-    data = path.read_bytes()
-    encoding = "utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
-    return [json.loads(line) for line in data.decode(encoding).splitlines() if line.strip()]
 
 
 def checksum(path):
