@@ -156,3 +156,81 @@ fn library_tree_shows_every_category_and_adds_what_the_graph_takes() {
 
     save(&mut harness, &directory, "library-search");
 }
+
+/// Wheel through the real tile grid and keep its displayed textures across a reload and document switch.
+#[test]
+#[ignore = "native offscreen library scrolling and texture uploads"]
+fn wheel_scrolling_reuses_displayed_library_textures() {
+    use craft_ui::primitives::Revision;
+    use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase};
+    use materialcraft_ui_egui::thumbs::LibraryThumb;
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.ui.library_category = "Atomic nodes".into();
+    let mut h = harness(app, 1440.0, 900.0);
+    let store = h.state().thumbs.library_thumbs(&h.ctx);
+    let cache = store.cache().clone();
+    let uploads = std::sync::Arc::new(Mutex::new(BTreeMap::new()));
+    let observed = uploads.clone();
+    h.ctx.on_end_pass(
+        "record library uploads",
+        std::sync::Arc::new(move |ui| {
+            let ctx = ui.ctx();
+            observed.lock().unwrap().insert(ctx.cumulative_frame_nr(), cache.statistics(ctx).uploads);
+        }),
+    );
+    let total = || uploads.lock().unwrap().values().sum::<usize>();
+    let blend = By::new().role(egui::accesskit::Role::ListItem).label("Blend");
+    let key = LibraryThumb::Node("blend".into());
+    // Reading the store can see the displayed texture without scheduling a job for it.
+    let picture = |ctx: &egui::Context| store.cache().state(ctx, &key, Revision::new(0)).shown().map(|tile| (tile.id, tile.uv()));
+    let mut original = None;
+    for _ in 0..120 {
+        settle(&mut h, 1);
+        original = picture(&h.ctx);
+        if original.is_some() && h.query(blend.clone()).is_some() {
+            break;
+        }
+    }
+    let original = original.expect("the grid uploaded the displayed Blend picture");
+    let position = h.get(blend.clone()).rect().center();
+    let grid = h.get_by_label("Library entries").rect();
+    assert!(grid.contains(position));
+    let wheel = |h: &mut egui_kittest::Harness<'static, MaterialCraftApp>, amount| {
+        h.event(Event::PointerMoved(position));
+        h.step();
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, amount),
+            phase: TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: MouseWheelSource::Wheel,
+        });
+        settle(h, 30);
+    };
+    for _ in 0..2 {
+        wheel(&mut h, -4_000.0);
+        assert!(h.query_all(blend.clone()).all(|tile| !grid.contains(tile.rect().center())), "wheel must move the Blend tile out of view");
+        wheel(&mut h, 4_000.0);
+        assert!(grid.contains(h.get(blend.clone()).rect().center()), "wheel must bring the tile back");
+        assert_eq!(picture(&h.ctx), Some(original));
+    }
+    let warm = total();
+    assert!(warm > 0, "the observer must have seen real library uploads");
+    wheel(&mut h, -4_000.0);
+    wheel(&mut h, 4_000.0);
+    let scrolled = total();
+    h.state_mut().run("library.reload", serde_json::json!({})).unwrap();
+    settle(&mut h, 12);
+    let reloaded = total();
+    let previous = h.state().session.document_id;
+    h.state_mut().run("file.newPackage", serde_json::json!({})).unwrap();
+    assert_ne!(previous, h.state().session.document_id);
+    settle(&mut h, 12);
+    let switched = total();
+    assert!(grid.contains(h.get(blend).rect().center()));
+    assert_eq!(picture(&h.ctx), Some(original));
+    println!("library-grid uploads warm={warm} repeat={} reload={} switch={}", scrolled - warm, reloaded - scrolled, switched - reloaded);
+    assert_eq!((scrolled, reloaded, switched), (warm, warm, warm));
+}
