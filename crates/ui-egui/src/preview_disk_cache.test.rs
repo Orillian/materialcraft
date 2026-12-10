@@ -461,7 +461,7 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
 
         // The headless frame observes texture uploads without a renderer to consume them
         uploads.set(uploads.get() + frame.textures_delta.set.len());
-        tile_uploads.set(tile_uploads.get() + frame.textures_delta.set.iter().filter(|(id, _)| Some(*id) == texture).count());
+        tile_uploads.set(tile_uploads.get() + frame.textures_delta.set.iter().filter(|(id, _)| Some(*id) == texture.as_ref()).count());
         frame.textures_delta.clear();
         texture.is_some()
     };
