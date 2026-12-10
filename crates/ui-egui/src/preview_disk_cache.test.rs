@@ -351,13 +351,16 @@ fn running_preview_observes_limits_changed_during_its_render() {
 
 #[test]
 fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
+    use super::super::{LibraryThumb, Thumbs};
+    use craft_host::queue::Priority;
+    use craft_ui::primitives::{TextureState, ThumbRequest, ThumbnailOptions, Thumbnails};
     use materialcraft_engine::{
         NodeLibrary,
         core::{Graph, Package, Resource, Value},
         execute, formats,
         image::Image,
     };
-    use std::cell::Cell;
+    use std::{cell::Cell, sync::Arc};
 
     fn write_bitmap(root: &Path, name: &str, invert: bool) {
         let image = Image::gray(16, 16, |x, _| if invert { 1.0 - x as f32 / 16.0 } else { x as f32 / 16.0 });
@@ -390,6 +393,7 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     const PACKAGE: &str = "sbs://tiles.sbs";
     const GRAPHS: [&str; 3] = ["Shared", "Linked", "Solo"];
     let Some(phase) = std::env::var_os(PHASE) else {
+        let _serial = TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = tempfile::tempdir().unwrap();
         write_bitmap(root.path(), "common", false);
         write_bitmap(root.path(), "solo", false);
@@ -398,6 +402,8 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "thumbs::preview_disk_cache::tests::library_tiles_recook_only_the_assets_affected_by_an_edit", "--nocapture"])
                 .env("MATERIALCRAFT_SBS_DIR", root.path())
+                .env("MC_TEST_TILE_SIDECAR_ROOT", root.path())
+                .env("MATERIALCRAFT_CACHE_DIR", root.path().join("native-cache"))
                 .env(PHASE, phase)
                 .status()
                 .unwrap();
@@ -405,13 +411,52 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
         }
         return;
     };
-    let root = formats::sbs::library::root();
-    let cache = PreviewDiskCache::open(root.join("previews"), PreviewCacheSettings::new(Default::default())).unwrap();
+    let root = PathBuf::from(std::env::var_os("MC_TEST_TILE_SIDECAR_ROOT").unwrap());
+    assert_eq!(root, formats::sbs::library::root());
+    let cache = PreviewDiskCache::open(root.join("reference-cache"), PreviewCacheSettings::new(Default::default())).unwrap();
     let mut session = materialcraft_engine::new_session();
+    let ctx = egui::Context::default();
+    let jobs = Arc::new(craft_host::ManualJobs::new());
+    let store = Thumbnails::in_context(&ctx, "sidecar-tiles", ThumbnailOptions::new().lanes(3).jobs(jobs.clone()));
+    let keys = GRAPHS.map(|graph| LibraryThumb::Graph { package: PACKAGE.into(), graph: graph.into() });
+    let mut thumbs = Thumbs::default();
+    thumbs.enable_persistence(Default::default());
+    let show_tiles = |library: &Arc<NodeLibrary>| {
+        let source = thumbs.library_source(library);
+        let mut deltas = Vec::new();
+        let mut queued = 0;
+        for _ in 0..10 {
+            let mut ready = Vec::new();
+            let frame = ctx.run_ui(Default::default(), |ui| {
+                for key in &keys {
+                    if let TextureState::Ready(tile) = store.state(ui.ctx(), &source, key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE) {
+                        ready.push(tile.id);
+                    }
+                }
+            });
+            deltas.extend(frame.textures_delta.set.iter().map(|(id, changes)| (*id, changes.len())));
+            while jobs.run_next() {
+                queued += 1;
+            }
+            if ready.len() == keys.len() {
+                let uploads = deltas.iter().filter(|(id, _)| ready.contains(id)).map(|(_, count)| count).sum::<usize>();
+                return (queued, uploads);
+            }
+        }
+        panic!("visible library tiles never settled");
+    };
+    let native_files = || {
+        let directory = root.join("native-cache/previews");
+        if !directory.exists() {
+            return 0;
+        }
+        fs::read_dir(directory).unwrap().filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|ext| ext == "png")).count()
+    };
     let restart = phase == "restart";
     let cancel = Cancel::new();
     let mut previous: Option<([u64; 3], Vec<Vec<u8>>)> = None;
     let mut renders = Vec::new();
+    let mut visible_work = Vec::new();
     for stage in if restart { 5..6 } else { 0..5 } {
         match stage {
             2 => write_package(&root, true),
@@ -421,6 +466,9 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
         }
         execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
         let library = &session.library;
+        let before = native_files();
+        let (jobs, uploads) = show_tiles(library);
+        visible_work.push((jobs, uploads, native_files() - before));
         let revisions = GRAPHS.map(|graph| library.preview_revision(PACKAGE, graph));
         let count = Cell::new(0);
         let mut outputs = Vec::new();
@@ -457,10 +505,13 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     }
     if restart {
         assert_eq!(renders, [0], "a new process must reuse all three cached tiles after the sidecar edits");
-        println!("library-tile-restart-renders,{renders:?}");
+        assert_eq!(visible_work, [(3, 3, 0)], "a fresh context uploads the three persisted tiles");
+        println!("library-tile-restart-renders,{renders:?}, jobs/uploads/new-files={visible_work:?}");
         return;
     }
     println!("library-tile-renders,{renders:?}");
+    println!("library-tile-jobs/uploads/new-files,{visible_work:?}");
+    assert_eq!(visible_work, [(3, 3, 3), (0, 0, 0), (0, 0, 0), (2, 2, 2), (1, 1, 1)]);
     assert_eq!(renders, [3, 0, 0, 2, 1], "cold, unchanged, layout-only, shared bitmap, independent bitmap");
 }
 
