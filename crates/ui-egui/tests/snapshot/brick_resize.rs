@@ -1,11 +1,38 @@
 //! Time the shipping cook worker and the frames that consume each stage.
 use super::{By, Harness, MaterialCraftApp, NodeT, Queryable, UiState, json, vec2};
 use materialcraft_engine::core::Value;
+use materialcraft_engine::{ExportRequest, Session, eval, formats};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+
+/// Encode the actual images the editor worker delivered, without asking the exporter for another cook.
+fn compare_worker_maps(session: &Session, size: u32, reference: &BTreeMap<String, String>) {
+    let graph = session.graph().unwrap();
+    let request = ExportRequest::new(session.graph);
+    let prefix = format!("{size}/");
+    let expected_count = reference.keys().filter(|name| name.starts_with(&prefix)).count();
+    assert_eq!(expected_count, 9, "reference must contain all nine maps at {size}");
+    let mut actual = BTreeMap::new();
+    for (_, usage, identifier, image) in eval::outputs(graph, &session.cooked) {
+        let image = image.expect("Bricks output missing from the completed editor cook");
+        assert_eq!((image.width(), image.height()), (size, size));
+        let name = formats::output_name(&request.pattern, &graph.name, &identifier, usage);
+        let srgb = request.color_space(&identifier, usage).encodes_srgb();
+        let png = formats::encode(image, "png", formats::Depth::U16, srgb).unwrap();
+        let file = format!("{name}.png");
+        let hash = format!("{:x}", Sha256::digest(png));
+        assert_eq!(reference.get(&format!("{prefix}{file}")), Some(&hash), "editor output {size}/{file}");
+        assert!(actual.insert(file, hash).is_none());
+    }
+    assert_eq!(actual.len(), expected_count);
+    println!("bricks-worker-png16 {size} {}", serde_json::to_string(&actual).unwrap());
+}
 
 #[test]
 #[ignore = "release replay of the full bundled Bricks 001 material"]
 fn editor_resize_delivery() {
+    let reference = std::env::var_os("MC_BRICKS_PNG16_REFERENCE").map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap());
     let (from, to) = match std::env::var("MC_BRICKS_RESIZE").as_deref() {
         Ok("down") => (2048, 1024),
         Ok("4k") => (2, 4096),
@@ -46,6 +73,9 @@ fn editor_resize_delivery() {
         }
         assert!(launch.elapsed() < Duration::from_secs(1800), "initial material did not appear");
         std::thread::sleep(Duration::from_millis(8));
+    }
+    if let Some(reference) = &reference {
+        compare_worker_maps(&h.state().session, from, reference);
     }
     let start = Instant::now();
     h.state_mut().run("graph.size", json!({"width":to})).unwrap();
@@ -99,4 +129,7 @@ fn editor_resize_delivery() {
         "p95FrameMs":frames[(frames.len()*95).div_ceil(100)-1].as_secs_f64()*1000.0})
     );
     assert!(errors.is_empty(), "full graph completed with errors: {errors:?}");
+    if let Some(reference) = &reference {
+        compare_worker_maps(&h.state().session, to, reference);
+    }
 }
