@@ -84,13 +84,10 @@ fn display_toggle_updates_the_session_and_rerenders_the_normal_map() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn normal_convention_snapshot() {
-    let mut harness = Harness::builder().with_size(vec2(1400.0, 860.0)).wgpu().build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app(),
-    );
+    let mut harness = Harness::builder().with_size(vec2(1400.0, 860.0)).wgpu().build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app()
+    });
     settle(&mut harness, 0);
     let rendered = harness.state().view3d.renders;
     open_material_properties(&mut harness);
