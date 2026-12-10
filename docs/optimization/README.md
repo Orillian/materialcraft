@@ -1,5 +1,7 @@
 # MaterialCraft optimization results
 
+The native Windows review compares the original CPU build, the published draft and the revised release. It includes editor delivery, preview-cache validation, physical GPU routing, process memory and all nine Bricks map hashes. [Windows measurements](windows.md)
+
 The [project workflow review](workflows.md) covers library loading, undo and autosave snapshots, foreground scheduling and multi-map export.
 
 On the 12-node, 2048² preview, an unchanged cook went from **1,449 ms and 12 evaluations to 0.10 ms and 12 cache hits**. Editing the second filter took 174 ms on the refactored CPU path and 44 ms under automatic routing, down from 1,459 ms. Only Directional Blur and its output bridge ran. The Normal branch stayed cached. These are engine completion times through the shipping CLI with a retained preview. The native editor and full-size export measurements below include their own delivery costs. [Samples](samples.jsonl) · [Replay](replay.py)
@@ -26,10 +28,10 @@ The pinned CPU profile of the stock atomic sample at 2048² spent 581 ms in Blur
 
 | Operation | Original execution | Integrated execution and coverage |
 | --- | --- | --- |
-| Blur | CPU horizontal and vertical passes, intermediate storage and output conversion | Native Vulkan computes both wide axial passes, including mip reductions, normalized sampling, destination precision and readback. |
-| Directional Blur | CPU axial, oblique or short-line filtering | Native Vulkan computes eligible wide axial passes. Oblique, short and oversized windows use their original CPU implementation. |
-| Directional Warp | CPU displacement and four-tap sampling | Native Vulkan samples normalized grayscale sources with a target-sized intensity map, independent horizontal and vertical tiling, and U8 or U16 destination storage. Color, floating-point sources and other sampling cases use the CPU. [Brick workload](brick-resize.md) |
-| Blend | CPU | A normalized grayscale Switch can skip an inactive image branch on either backend. In an output-only instance, Vulkan evaluates compatible unmasked Switch blends together with same-grid directional warps. Other blend modes, masks, floating-point and color blends use the CPU. |
+| Blur | CPU horizontal and vertical passes, intermediate storage and output conversion | Vulkan and Windows DX12 compute both wide axial passes, including mip reductions, normalized sampling, destination precision and readback. |
+| Directional Blur | CPU axial, oblique or short-line filtering | Vulkan and Windows DX12 compute eligible wide axial passes. Oblique, short and oversized windows use their original CPU implementation. |
+| Directional Warp | CPU displacement and four-tap sampling | Vulkan and Windows DX12 sample normalized grayscale sources with a target-sized intensity map, independent horizontal and vertical tiling, and U8 or U16 destination storage. Color, floating-point sources and other sampling cases use the CPU. [Brick workload](brick-resize.md) |
+| Blend | CPU | A normalized grayscale Switch can skip an inactive image branch. In an output-only instance, Vulkan and Windows DX12 evaluate compatible unmasked Switch blends together with same-grid directional warps. Other blend modes, masks, floating-point and color blends use the CPU. [Windows dispatch and parity](windows.md) |
 | Pixel Processor, FX-Map, grayscale conversion, Normal, other primitives and graph functions | CPU | CPU. The mixed replay exercises these before, between or downstream of completed device filters. Bridges can forward an existing image. |
 | Graph image resizing, evaluation, decoding and export | CPU | CPU resolves parameters, input sizing, scheduling and validation. The evaluator checks its host cache before requesting a device. Codecs consume the completed host planes. The separate 2D display can draw an integer enlargement directly from an existing small texture while its exact graph output cooks. |
 | 3D view, node faces and canvas | CPU BVH, displacement, lighting and tone mapping, with wgpu drawing the UI | The 3D renderer still runs on the CPU. egui presents cooked images and rendered frames. The compute pipeline has its own device and completion fence. |
@@ -37,7 +39,7 @@ The pinned CPU profile of the stock atomic sample at 2048² spent 581 ms in Blur
 
 For Blur and Directional Blur, eligible planes are grayscale or RGBA, have power-of-two dimensions, use normalized integer sampling, and have U8 or U16 destination storage. Inputs supplied outside the renderer must contain finite channels in [0, 1]. Each active axis must have a reach above two texels and fit its window. The 64 MiB base-plane limit and the adapter's actual binding, buffer and dispatch limits apply before submission. Independent wrap/clamp modes use the CPU's window coordinates. The evaluator always receives the final sampler flag and host pixels.
 
-Automatic selection opens hardware Vulkan at 8,388,608 pixel-passes, equivalent to one 2048² two-axis Blur. Once open, 262,144 pixels qualify. Set `MATERIALCRAFT_COMPUTE=cpu` to use the oracle or `MATERIALCRAFT_COMPUTE=gpu` to prefer eligible dispatches at smaller sizes, including software Vulkan. An absent or incompatible device is remembered for the session. Contention or a declined job uses the CPU. Device loss clears device-local resources, allowing a later eligible call to open a fresh device. Epoch checks protect the editor from stale completions. [Selection](../../crates/render/src/compute.rs) · [Command diagnostics](../control-protocol.md)
+Automatic selection opens an eligible hardware device at 8,388,608 pixel-passes, equivalent to one 2048² two-axis Blur. Once open, 262,144 pixels qualify. Windows admits Vulkan and DX12, and an explicit `WGPU_BACKEND` selection also reaches the cook worker. Set `MATERIALCRAFT_COMPUTE=cpu` to use the oracle or `MATERIALCRAFT_COMPUTE=gpu` to prefer eligible dispatches at smaller sizes, including on a compatible software device. An absent or incompatible device is remembered for the session. Contention or a declined job uses the CPU. Device loss clears device-local resources, allowing a later eligible call to open a fresh device. Epoch checks protect the editor from stale completions. [Selection](../../crates/render/src/compute.rs) · [Command diagnostics](../control-protocol.md)
 
 ## Matched measurements
 
