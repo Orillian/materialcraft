@@ -427,7 +427,7 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
         let mut queued = 0;
         for _ in 0..10 {
             let mut ready = Vec::new();
-            let frame = ctx.run_ui(Default::default(), |ui| {
+            let mut frame = ctx.run_ui(Default::default(), |ui| {
                 for key in &keys {
                     if let TextureState::Ready(tile) = store.state(ui.ctx(), &source, key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE) {
                         ready.push(tile.id);
@@ -435,6 +435,8 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
                 }
             });
             deltas.extend(frame.textures_delta.set.iter().map(|(id, changes)| (*id, changes.len())));
+            // This headless frame records each upload in lieu of a renderer consuming it
+            frame.textures_delta.clear();
             while jobs.run_next() {
                 queued += 1;
             }
