@@ -99,6 +99,7 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
 
     assert_eq!(intensity(&app), Value::Float(0.2));
     assert!(!app.session.dirty && !app.cooker.busy());
+    assert_eq!(held_preview_status(&app), Some(crate::i18n::tr("Rendering canceled")));
     assert!(!preview_ready(&app), "the retained value must not be offered for capture");
 
     drive(&mut app, &ctx);

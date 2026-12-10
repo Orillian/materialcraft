@@ -1,5 +1,4 @@
-use crate::{Cache, NodeResult, cache::CachedOutputs, cache_key::graph_tree_hash_with_registry};
-use materialcraft_core::Package;
+use crate::{Cache, NodeResult, cache::CachedOutputs};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
@@ -11,7 +10,6 @@ pub(crate) struct CookReuse {
     parallel: bool,
     state: Mutex<Results>,
     ready: Condvar,
-    graphs: Mutex<HashMap<(usize, usize), u64>>,
 }
 
 #[derive(Default)]
@@ -31,7 +29,7 @@ impl Drop for Pending<'_> {
 
 impl CookReuse {
     pub(crate) fn new(enabled: bool, parallel: bool) -> Self {
-        Self { enabled, parallel, state: Mutex::default(), ready: Condvar::new(), graphs: Mutex::default() }
+        Self { enabled, parallel, state: Mutex::default(), ready: Condvar::new() }
     }
 
     fn state(&self) -> MutexGuard<'_, Results> {
@@ -61,10 +59,5 @@ impl CookReuse {
         if self.enabled && !result.cached && result.error.is_none() {
             self.state().produced.insert(result.key, CachedOutputs { values: result.outputs.clone(), bases: result.output_bases.clone() });
         }
-    }
-
-    pub fn graph_key(&self, registry: &Package, source: &Package, index: usize) -> u64 {
-        let identity = (std::ptr::from_ref(source) as usize, index);
-        *self.graphs.lock().unwrap_or_else(PoisonError::into_inner).entry(identity).or_insert_with(|| graph_tree_hash_with_registry(registry, source, index))
     }
 }

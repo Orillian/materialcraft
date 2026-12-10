@@ -11,6 +11,7 @@ mod cook_reuse;
 mod cooked;
 mod external_image;
 mod graph_digest;
+mod graph_digests;
 pub use graph_digest::write_graph_cook_content;
 mod gpu_work;
 mod graph_calls;

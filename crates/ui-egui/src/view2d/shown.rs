@@ -56,6 +56,10 @@ impl Shown {
         } else if let Some(previous) = app.session.cooked.parent_size.filter(|previous| *previous != parent) {
             let extent = if base.scales_with_parent {
                 std::array::from_fn(|axis| {
+                    if base.clipped_size[axis] {
+                        return pixels[axis];
+                    }
+
                     let shift = (parent[axis].ilog2() as i32 - previous[axis].ilog2() as i32).saturating_add(base.size_underflow[axis]);
                     let maximum = f64::from(1u32 << materialcraft_engine::core::MAX_SIZE_LOG2);
                     (f64::from(pixels[axis]) * 2f64.powi(shift)).round().clamp(1.0, maximum) as u32
@@ -118,6 +122,28 @@ mod tests {
             assert_eq!(shown.size, [exact.width(), exact.height()]);
             assert_eq!(shown.refining_to, Some([16, 32]));
         }
+    }
+
+    #[test]
+    fn a_clipped_relative_axis_keeps_its_extent_while_the_other_axis_scales() {
+        let mut graph = Graph::new("Wide");
+        graph.size = [12, 1];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        graph.node_mut(source).unwrap().base.size = [3, 0];
+        let mut package = Package::new("Wide");
+        package.graphs.push(graph);
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), crate::UiState::default());
+        app.session.view2d.node = Some(source);
+        app.session.cook();
+
+        app.run("graph.size", serde_json::json!({"width": 2048, "height": 4})).unwrap();
+        let preview = Shown::current(&app).unwrap();
+        let oracle = app.session.cook_full(app.session.graph);
+        let exact = oracle.image(source, 0).unwrap();
+
+        assert_eq!(preview.size, [exact.width(), exact.height()]);
+        assert_eq!(preview.size[0], preview.image.width());
+        assert!(preview.size[1] > preview.image.height());
     }
 
     #[test]

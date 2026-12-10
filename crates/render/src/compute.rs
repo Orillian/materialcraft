@@ -89,6 +89,14 @@ impl BlurExecutor for NativeFilters {
     }
 }
 
+// All filter tables, image samples and uniforms are whole 32-bit words
+fn initialized_buffer(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, bytes: &[u8]) -> Option<wgpu::Buffer> {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage, mapped_at_creation: true });
+    buffer.slice(..).get_mapped_range_mut().ok()?.copy_from_slice(bytes);
+    buffer.unmap();
+    Some(buffer)
+}
+
 fn maximum_level(format: OutputFormat) -> Option<u32> {
     match format {
         OutputFormat::U8 => Some(255),
@@ -117,7 +125,7 @@ impl NativeFilters {
         if let Some(fault) = device.opened.health.fault() {
             log::warn!("Material filter compute failed: {fault}");
             // A new device gets fresh pipelines and no images from the lost device
-            *slot = if fault.is_lost() { FilterDeviceState::Cold } else { FilterDeviceState::Unavailable };
+            *slot = if fault.is_lost() || fault.is_out_of_memory() { FilterDeviceState::Cold } else { FilterDeviceState::Unavailable };
             return None;
         }
         if let Some((_, stats)) = &mut result {

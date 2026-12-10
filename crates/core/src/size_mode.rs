@@ -23,12 +23,20 @@ pub enum GraphSizeOffset {
 
 /// Apply per-axis log2 offsets and carry requested exponents below a single texel to descendants.
 pub fn offset_dimensions(parent: [u32; 2], underflow: [i32; 2], offset: [i32; 2]) -> ([u32; 2], [i32; 2]) {
+    let (size, underflow, _) = offset_dimensions_with_clipping(parent, underflow, offset);
+    (size, underflow)
+}
+
+/// Resolve relative dimensions and report which axes requested more than the largest texture.
+pub fn offset_dimensions_with_clipping(parent: [u32; 2], underflow: [i32; 2], offset: [i32; 2]) -> ([u32; 2], [i32; 2], [bool; 2]) {
+    let maximum = f64::from(1u32 << crate::MAX_SIZE_LOG2);
     let shift: [i32; 2] = std::array::from_fn(|axis| underflow[axis].saturating_add(offset[axis].clamp(-12, 13)));
+    let requested: [f64; 2] = std::array::from_fn(|axis| (f64::from(parent[axis]) * 2f64.powi(shift[axis])).round());
 
     // Internal images may be one texel; the editor minimum would break size functions
-    let size = std::array::from_fn(|axis| (f64::from(parent[axis]) * 2f64.powi(shift[axis])).round().clamp(1.0, 8192.0) as u32);
+    let size = requested.map(|side| side.clamp(1.0, maximum) as u32);
     let size_underflow =
         std::array::from_fn(|axis| if parent[axis].is_power_of_two() { shift[axis].saturating_add(parent[axis].ilog2() as i32).min(0) } else { 0 });
 
-    (size, size_underflow)
+    (size, size_underflow, requested.map(|side| side > maximum))
 }

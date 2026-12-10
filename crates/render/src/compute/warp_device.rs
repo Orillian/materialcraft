@@ -5,7 +5,7 @@ use super::{
 use craft_texture::Image;
 use materialcraft_nodes::atomic::{BlurExecution, GrayFilter};
 use std::{collections::HashMap, sync::Arc, time::Instant};
-use wgpu::{BufferUsages as Usage, util::DeviceExt};
+use wgpu::BufferUsages as Usage;
 
 impl BlurDevice {
     pub(super) fn filters(&mut self, inputs: &[&Image], filters: &[GrayFilter], grid: &Image, cancelled: &dyn Fn() -> bool) -> Option<(Image, BlurExecution)> {
@@ -64,11 +64,7 @@ impl BlurDevice {
                     return None;
                 }
                 input_upload_bytes += size_of_val(image.data()) as u64;
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Grayscale filter input"),
-                    usage: Usage::STORAGE | Usage::COPY_SRC,
-                    contents: bytemuck::cast_slice(image.data()),
-                })
+                super::initialized_buffer(device, "Grayscale filter input", Usage::STORAGE | Usage::COPY_SRC, bytemuck::cast_slice(image.data()))?
             };
             buffers.push(Some(input));
         }
@@ -125,11 +121,7 @@ impl BlurDevice {
                 u32::from(tile[0]) | (u32::from(tile[1]) << 1),
                 super::maximum_level(filter.destination())?,
             ];
-            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Grayscale filter settings"),
-                usage: Usage::UNIFORM,
-                contents: bytemuck::cast_slice(&settings),
-            });
+            let uniform = super::initialized_buffer(device, "Grayscale filter settings", Usage::UNIFORM, bytemuck::cast_slice(&settings))?;
             let bound = [&uniform, buffers[a].as_ref()?, buffers[b].as_ref()?, &output, &self.normalized];
             let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(entry),

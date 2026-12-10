@@ -107,7 +107,7 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
         return Err(tr("The full-resolution image is not ready yet"));
     }
     let Some((width, height, pixels)) = &app.view2d.shown else { return Ok(None) };
-    if app.view2d.resize_source.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
+    if app.view2d.provisional_size.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
         return Err(tr("The updated image has not been drawn yet"));
     }
     Ok(Some(materialcraft_engine::DisplaySnapshot::image(*width, *height, pixels.clone(), app.view2d.shown_premultiplied)))

@@ -2574,7 +2574,13 @@ fn deeply_nested_materials_cook_the_leaf_and_reuse_only_current_pixels() {
     let options = Options::new(&no_res);
     let cache = Mutex::new(Cache::default());
     let last = package.graphs.len() - 1;
-    let red = cook(&package, last, &options, &cache);
+    let digests = Arc::default();
+    let red = {
+        let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[last], &[], Arc::clone(&digests));
+        let root = crate::graph_execution::cook_graph(&package, last, &options, &cache, &calls);
+        pollster::block_on(calls.drive(root, &cache))
+    };
+    assert_eq!(digests.lock().unwrap().bodies_hashed, last, "each called graph is fingerprinted once");
     assert!(red.nodes.values().all(|node| node.error.is_none()));
     assert_eq!(red.image(output, 0).unwrap().data()[..4], [1.0, 0.0, 0.0, 1.0]);
     assert!(cook(&package, last, &options, &cache).nodes.values().all(|node| node.cached));

@@ -116,6 +116,16 @@ pub(crate) fn display_node(app: &MaterialCraftApp, id: materialcraft_engine::cor
     progress(app).and_then(|preview| preview.pictures.get(&id)).or_else(|| app.session.cooked.nodes.get(&id))
 }
 
+pub(crate) fn held_preview_status(app: &MaterialCraftApp) -> Option<&'static str> {
+    if app.cooker.suspended {
+        Some(crate::i18n::tr("Rendering suspended"))
+    } else if app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch) {
+        Some(crate::i18n::tr("Rendering canceled"))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn preview_ready(app: &MaterialCraftApp) -> bool {
     !app.session.dirty && !app.cooker.busy() && app.cooker.cancelled_preview_epoch != Some(app.session.cook_epoch)
 }

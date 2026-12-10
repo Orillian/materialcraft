@@ -9,7 +9,7 @@ use std::{
     collections::BTreeSet,
     future::{Future, poll_fn},
     pin::Pin,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     task::Poll,
 };
 
@@ -27,6 +27,7 @@ pub(crate) struct GraphCalls<'a> {
     returned: Cell<Option<Cooked>>,
     pub(crate) slice_ms: Option<f64>,
     deadline: Cell<f64>,
+    pub(crate) digests: Arc<Mutex<crate::graph_digests::GraphDigests>>,
 }
 
 impl<'a> GraphCalls<'a> {
@@ -43,8 +44,8 @@ impl<'a> GraphCalls<'a> {
 }
 
 impl GraphCalls<'_> {
-    pub(crate) fn for_graph(graph: &Graph, stack: &[usize]) -> Self {
-        let calls = Self::default();
+    pub(crate) fn for_graph(graph: &Graph, stack: &[usize], digests: Arc<Mutex<crate::graph_digests::GraphDigests>>) -> Self {
+        let calls = Self { digests, ..Self::default() };
         calls.active.borrow_mut().extend(stack.iter().copied().chain([std::ptr::from_ref(graph) as usize]));
         calls
     }
@@ -83,7 +84,7 @@ impl GraphCalls<'_> {
         self.deadline.set(crate::now_ms() + slice);
     }
 
-    async fn drive<'a, T>(&'a self, root: impl Future<Output = T>, cache: &'a Mutex<Cache>) -> T {
+    pub(crate) async fn drive<'a, T>(&'a self, root: impl Future<Output = T>, cache: &'a Mutex<Cache>) -> T {
         type Frame<'a> = Pin<Box<dyn Future<Output = Cooked> + 'a>>;
         let mut root = std::pin::pin!(root);
         let mut stack: Vec<(usize, Frame<'_>)> = Vec::new();
@@ -115,7 +116,7 @@ pub fn cook(package: &Package, index: usize, options: &Options, cache: &Mutex<Ca
 /// Cook on the caller's executor. A slice yields between nodes and nested instances.
 pub async fn cook_with_slices(package: &Package, index: usize, options: &Options<'_>, cache: &Mutex<Cache>, slice_ms: Option<f64>) -> Cooked {
     let Some(graph) = package.graphs.get(index) else { return Cooked::default() };
-    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack);
+    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack, Default::default());
     calls.slice_ms = slice_ms;
     if let Some(slice) = slice_ms {
         calls.deadline.set(crate::now_ms() + slice);

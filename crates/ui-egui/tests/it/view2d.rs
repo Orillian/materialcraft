@@ -227,7 +227,7 @@ fn fit_tracks_the_view_during_a_parent_resize_when_zoom_is_unlocked() {
     let after = h.state().ui.image_camera;
     assert!(before.fit && after.fit);
     assert_eq!(after.zoom * 2.0, before.zoom);
-    assert_eq!(h.state().view2d.shown.as_ref().unwrap().0, GRAPH_SIZE * 2);
+    assert_eq!(h.state().view2d.screenshot_pixels().unwrap().0, GRAPH_SIZE * 2);
 }
 
 #[test]
@@ -276,23 +276,32 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
         assert_eq!(h.state().ui.image_camera.zoom, zoom);
         assert_eq!(rect.size(), vec2(before.width() * width as f32 / GRAPH_SIZE as f32, before.height() * height as f32 / GRAPH_SIZE as f32));
         assert_eq!(rect.center(), before.center());
-        let (w, hgt, pixels) = h.state().view2d.shown.as_ref().unwrap();
-        assert_eq!([*w, *hgt], [width, height]);
+        let (w, hgt, pixels) = h.state().view2d.screenshot_pixels().unwrap();
+        assert_eq!([w, hgt], [width, height]);
         for (x, y) in [(0, 0), (width / 2 + 1, height / 3), (width - 1, height - 1)] {
             let (sx, sy) = ((2 * x + 1) * GRAPH_SIZE / (2 * width), (2 * y + 1) * GRAPH_SIZE / (2 * height));
             let (i, j) = (4 * (y * width + x) as usize, 4 * (sy * GRAPH_SIZE + sx) as usize);
             assert_eq!(pixels[i..i + 4], source[j..j + 4], "each resize samples the original pixels");
         }
-        let proxy = Arc::clone(pixels);
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
         let label = format!("{width} x {height} (");
         assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
         assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
         assert!(h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
         assert_eq!(copy(h.state_mut())["ok"], false);
         h.step();
-        assert!(Arc::ptr_eq(&proxy, &h.state().view2d.shown.as_ref().unwrap().2));
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
         assert_eq!(picture(&h, [width as usize, height as usize]).0, drawn, "successive draws reuse the resized texture");
     }
+
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering suspended")).is_some());
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
+    assert_eq!(copy(h.state_mut())["ok"], false);
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
 
     // Returning to the already cooked size can resolve immediately, before the resized picture has been replaced
     h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE, "height": GRAPH_SIZE})).unwrap();

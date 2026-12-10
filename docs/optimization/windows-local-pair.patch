@@ -24,24 +24,26 @@ diff --git a/Cargo.lock b/Cargo.lock
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
 @@ -1001 +1008,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1002,0 +1010 @@ dependencies = [
+@@ -1002,0 +1010,2 @@ dependencies = [
 + "cap-std",
-@@ -1003,0 +1012 @@ dependencies = [
++ "renamore",
+@@ -1003,0 +1013,2 @@ dependencies = [
 + "winapi-util",
-@@ -1009 +1017,0 @@ version = "0.1.0"
++ "winx",
+@@ -1009 +1019,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1026 +1034 @@ dependencies = [
+@@ -1026 +1036 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
-@@ -1034 +1041,0 @@ version = "0.1.0"
+@@ -1034 +1043,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1053 +1059,0 @@ version = "0.1.0"
+@@ -1053 +1061,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1067 +1072,0 @@ version = "0.1.0"
+@@ -1067 +1074,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1075 +1079,0 @@ version = "0.1.0"
+@@ -1075 +1081,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1084 +1088,7 @@ version = "0.1.0"
+@@ -1084 +1090,7 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
 +
 +[[package]]
@@ -50,25 +52,25 @@ diff --git a/Cargo.lock b/Cargo.lock
 +dependencies = [
 + "serde",
 +]
-@@ -1089 +1098,0 @@ version = "0.1.0"
+@@ -1089 +1100,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1109 +1117,0 @@ version = "0.1.0"
+@@ -1109 +1119,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1125 +1132,0 @@ version = "0.1.0"
+@@ -1125 +1134,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1135 +1141,0 @@ version = "0.1.0"
+@@ -1135 +1143,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1143 +1148,0 @@ version = "0.1.0"
+@@ -1143 +1150,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1169 +1173,0 @@ version = "0.1.0"
+@@ -1169 +1175,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1177 +1180,0 @@ version = "0.1.0"
+@@ -1177 +1182,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1187 +1189,0 @@ version = "0.1.0"
+@@ -1187 +1191,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1188,0 +1191 @@ dependencies = [
+@@ -1188,0 +1193 @@ dependencies = [
 + "craft-font-os-windows",
-@@ -1198,0 +1202,9 @@ dependencies = [
+@@ -1198,0 +1204,9 @@ dependencies = [
 +[[package]]
 +name = "craft-font-os-windows"
 +version = "0.1.0"
@@ -78,122 +80,122 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "windows-sys 0.61.2",
 +]
 +
-@@ -1202 +1213,0 @@ version = "0.1.0"
+@@ -1202 +1215,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1207 +1217,0 @@ version = "0.1.0"
+@@ -1207 +1219,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1216 +1225,0 @@ version = "0.1.0"
+@@ -1216 +1227,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1225 +1233,0 @@ version = "0.1.0"
+@@ -1225 +1235,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1236 +1243,0 @@ version = "0.1.0"
+@@ -1236 +1245,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1249 +1255,0 @@ version = "0.1.0"
+@@ -1249 +1257,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1279 +1284,0 @@ version = "0.1.0"
+@@ -1279 +1286,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1284 +1288,0 @@ version = "0.1.0"
+@@ -1284 +1290,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1300,0 +1305 @@ dependencies = [
+@@ -1300,0 +1307 @@ dependencies = [
 + "sha2 0.10.9",
-@@ -1311 +1315,0 @@ version = "0.1.0"
+@@ -1311 +1317,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1313,0 +1318 @@ dependencies = [
+@@ -1313,0 +1320 @@ dependencies = [
 + "craft-color",
-@@ -1329 +1333,0 @@ version = "0.1.0"
+@@ -1329 +1335,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1337 +1340,0 @@ version = "0.1.0"
+@@ -1337 +1342,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1352 +1354,0 @@ version = "0.1.0"
+@@ -1352 +1356,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1361 +1362,0 @@ version = "0.1.0"
+@@ -1361 +1364,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1372 +1372,0 @@ version = "0.1.0"
+@@ -1372 +1374,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1390 +1389,0 @@ version = "0.1.0"
+@@ -1390 +1391,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1391,0 +1391 @@ dependencies = [
+@@ -1391,0 +1393 @@ dependencies = [
 + "rayon",
-@@ -1398 +1397,0 @@ version = "0.1.0"
+@@ -1398 +1399,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1410 +1408,0 @@ version = "0.1.0"
+@@ -1410 +1410,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1420 +1417,0 @@ version = "0.1.0"
+@@ -1420 +1419,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1429 +1425,0 @@ version = "0.1.0"
+@@ -1429 +1427,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1440 +1435,0 @@ version = "0.1.0"
+@@ -1440 +1437,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1448 +1442,0 @@ version = "0.1.0"
+@@ -1448 +1444,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1469 +1463,2 @@ dependencies = [
+@@ -1469 +1465,2 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
 + "sysinfo",
-@@ -1483 +1477,0 @@ version = "0.1.0"
+@@ -1483 +1479,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1492 +1485,0 @@ version = "0.1.0"
+@@ -1492 +1487,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1505 +1497,0 @@ version = "0.1.0"
+@@ -1505 +1499,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1510,0 +1503 @@ dependencies = [
+@@ -1510,0 +1505 @@ dependencies = [
 + "quick-xml 0.41.0",
-@@ -1511,0 +1505 @@ dependencies = [
+@@ -1511,0 +1507 @@ dependencies = [
 + "sha2 0.10.9",
-@@ -1518 +1511,0 @@ version = "0.1.0"
+@@ -1518 +1513,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1535 +1527,0 @@ version = "0.1.0"
+@@ -1535 +1529,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1556 +1547,0 @@ version = "0.1.0"
+@@ -1556 +1549,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1567 +1557,0 @@ version = "0.1.0"
+@@ -1567 +1559,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1582 +1571,0 @@ version = "0.1.0"
+@@ -1582 +1573,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1592 +1580,0 @@ version = "0.1.0"
+@@ -1592 +1582,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1597 +1584,0 @@ version = "0.1.0"
+@@ -1597 +1586,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1611 +1597,0 @@ version = "0.1.0"
+@@ -1611 +1599,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1616,0 +1603 @@ dependencies = [
+@@ -1616,0 +1605 @@ dependencies = [
 + "craft-texture",
-@@ -1628 +1614,0 @@ version = "0.1.0"
+@@ -1628 +1616,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1654,0 +1641 @@ dependencies = [
+@@ -1654,0 +1643 @@ dependencies = [
 + "sha2 0.10.9",
-@@ -1659,0 +1647 @@ dependencies = [
+@@ -1659,0 +1649 @@ dependencies = [
 + "wasm-bindgen",
-@@ -1660,0 +1649 @@ dependencies = [
+@@ -1660,0 +1651 @@ dependencies = [
 + "web-sys",
-@@ -1667 +1655,0 @@ version = "0.1.0"
+@@ -1667 +1657,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1678 +1665,0 @@ version = "0.1.0"
+@@ -1678 +1667,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1696 +1682,0 @@ version = "0.1.0"
+@@ -1696 +1684,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1702,0 +1689 @@ dependencies = [
+@@ -1702,0 +1691 @@ dependencies = [
 + "craft-platform",
-@@ -1717 +1703,0 @@ version = "0.1.0"
+@@ -1717 +1705,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1737 +1722,0 @@ version = "0.1.0"
+@@ -1737 +1724,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1757 +1741,0 @@ version = "0.1.0"
+@@ -1757 +1743,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1775 +1759 @@ dependencies = [
+@@ -1775 +1761 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
-@@ -1789 +1772,0 @@ version = "0.1.0"
+@@ -1789 +1774,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1790,0 +1774 @@ dependencies = [
+@@ -1790,0 +1776 @@ dependencies = [
 + "windows-sys 0.61.2",
-@@ -1797 +1780,0 @@ version = "0.1.0"
+@@ -1797 +1782,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1821 +1803,0 @@ version = "0.1.0"
+@@ -1821 +1805,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1831 +1812,0 @@ version = "0.1.0"
+@@ -1831 +1814,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -1896,0 +1878,9 @@ dependencies = [
+@@ -1896,0 +1880,9 @@ dependencies = [
 +[[package]]
 +name = "crypto-common"
 +version = "0.2.2"
@@ -203,30 +205,30 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "hybrid-array",
 +]
 +
-@@ -1905 +1895 @@ name = "curve25519-dalek"
+@@ -1905 +1897 @@ name = "curve25519-dalek"
 -version = "4.1.3"
 +version = "5.1.0"
-@@ -1907 +1897 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1907 +1899 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be"
 +checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
-@@ -1910 +1900 @@ dependencies = [
+@@ -1910 +1902 @@ dependencies = [
 - "cpufeatures 0.2.17",
 + "cpufeatures 0.3.1",
-@@ -1912 +1902 @@ dependencies = [
+@@ -1912 +1904 @@ dependencies = [
 - "digest",
 + "digest 0.11.3",
-@@ -1985 +1975 @@ name = "der"
+@@ -1985 +1977 @@ name = "der"
 -version = "0.7.10"
 +version = "0.8.3"
-@@ -1987 +1977 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1987 +1979 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 +checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
-@@ -2019,2 +2009,2 @@ dependencies = [
+@@ -2019,2 +2011,2 @@ dependencies = [
 - "block-buffer",
 - "crypto-common",
 + "block-buffer 0.10.4",
 + "crypto-common 0.1.7",
-@@ -2023,0 +2014,10 @@ dependencies = [
+@@ -2023,0 +2016,10 @@ dependencies = [
 +[[package]]
 +name = "digest"
 +version = "0.11.3"
@@ -237,71 +239,71 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "crypto-common 0.2.2",
 +]
 +
-@@ -2174 +2174 @@ version = "0.37.0"
+@@ -2174 +2176 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2183 +2183 @@ name = "ed25519"
+@@ -2183 +2185 @@ name = "ed25519"
 -version = "2.2.3"
 +version = "3.0.0"
-@@ -2185 +2185 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2185 +2187 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
 +checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
-@@ -2193 +2193 @@ name = "ed25519-dalek"
+@@ -2193 +2195 @@ name = "ed25519-dalek"
 -version = "2.2.0"
 +version = "3.0.0"
-@@ -2195 +2195 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2195 +2197 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 +checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
-@@ -2200 +2200,2 @@ dependencies = [
+@@ -2200 +2202,2 @@ dependencies = [
 - "sha2",
 + "sha2 0.11.3",
 + "signature",
-@@ -2208 +2209 @@ version = "0.37.0"
+@@ -2208 +2211 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2245 +2246 @@ version = "0.37.0"
+@@ -2245 +2248 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2273 +2274 @@ version = "0.37.0"
+@@ -2273 +2276 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2292 +2293 @@ version = "0.37.0"
+@@ -2292 +2295 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2315 +2316 @@ version = "0.37.0"
+@@ -2315 +2318 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2328 +2329 @@ version = "0.37.0"
+@@ -2328 +2331 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2354 +2355 @@ version = "0.37.0"
+@@ -2354 +2357 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2427 +2428 @@ version = "0.37.0"
+@@ -2427 +2430 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2454 +2455 @@ version = "0.37.0"
+@@ -2454 +2457 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -2557 +2558 @@ name = "fiat-crypto"
+@@ -2557 +2560 @@ name = "fiat-crypto"
 -version = "0.2.9"
 +version = "0.3.0"
-@@ -2559 +2560 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2559 +2562 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 +checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
-@@ -2695 +2696 @@ name = "form_urlencoded"
+@@ -2695 +2698 @@ name = "form_urlencoded"
 -version = "1.2.3"
 +version = "1.2.2"
-@@ -2697 +2698 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2697 +2700 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 +checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
-@@ -2900 +2901 @@ dependencies = [
+@@ -2900 +2903 @@ dependencies = [
 - "rand_core 0.10.1",
 + "rand_core",
-@@ -3178 +3179 @@ dependencies = [
+@@ -3178 +3181 @@ dependencies = [
 - "digest",
 + "digest 0.10.7",
-@@ -3196,0 +3198,9 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+@@ -3196,0 +3200,9 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 +[[package]]
 +name = "hybrid-array"
 +version = "0.4.15"
@@ -311,23 +313,23 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "typenum",
 +]
 +
-@@ -3795 +3804,0 @@ version = "0.13.1"
+@@ -3795 +3806,0 @@ version = "0.13.1"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -3907 +3915,0 @@ version = "0.5.0"
+@@ -3907 +3917,0 @@ version = "0.5.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -4052 +4060 @@ dependencies = [
+@@ -4053 +4063 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
-@@ -4096 +4104 @@ dependencies = [
+@@ -4097 +4107 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
-@@ -4186 +4194 @@ dependencies = [
+@@ -4187 +4197 @@ dependencies = [
 - "sha2",
 + "sha2 0.10.9",
-@@ -4221 +4229 @@ dependencies = [
+@@ -4222 +4232 @@ dependencies = [
 - "digest",
 + "digest 0.10.7",
-@@ -4462,0 +4471,9 @@ dependencies = [
+@@ -4463,0 +4474,9 @@ dependencies = [
 +[[package]]
 +name = "ntapi"
 +version = "0.4.3"
@@ -337,7 +339,7 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "winapi",
 +]
 +
-@@ -4843,0 +4861,10 @@ dependencies = [
+@@ -4844,0 +4864,10 @@ dependencies = [
 +[[package]]
 +name = "objc2-io-kit"
 +version = "0.3.2"
@@ -348,19 +350,19 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "objc2-core-foundation",
 +]
 +
-@@ -5122 +5149 @@ name = "pem-rfc7468"
+@@ -5123 +5152 @@ name = "pem-rfc7468"
 -version = "0.7.0"
 +version = "1.0.0"
-@@ -5124 +5151 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5125 +5154 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412"
 +checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
-@@ -5272 +5299 @@ name = "pkcs8"
+@@ -5273 +5302 @@ name = "pkcs8"
 -version = "0.10.2"
 +version = "0.11.0"
-@@ -5274 +5301 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5275 +5304 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
 +checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
-@@ -5541,10 +5568 @@ dependencies = [
+@@ -5542,10 +5571 @@ dependencies = [
 - "rand_core 0.10.1",
 -]
 -
@@ -372,7 +374,18 @@ diff --git a/Cargo.lock b/Cargo.lock
 -dependencies = [
 - "getrandom 0.2.17",
 + "rand_core",
-@@ -6199 +6217,12 @@ dependencies = [
+@@ -5737,0 +5758,10 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
++[[package]]
++name = "renamore"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0f5bced8a18df26d088a61a8f314d853ad18705b0aee59b43ccc088ca4bc3670"
++dependencies = [
++ "cc",
++ "tempfile",
++]
++
+@@ -6200 +6230,12 @@ dependencies = [
 - "digest",
 + "digest 0.10.7",
 +]
@@ -386,22 +399,22 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "cfg-if",
 + "cpufeatures 0.3.1",
 + "digest 0.11.3",
-@@ -6226 +6255 @@ name = "signature"
+@@ -6227 +6268 @@ name = "signature"
 -version = "2.2.0"
 +version = "3.0.0"
-@@ -6228,4 +6257 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -6229,4 +6270 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
 -dependencies = [
 - "rand_core 0.6.4",
 -]
 +checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
-@@ -6369 +6395 @@ name = "spki"
+@@ -6370 +6408 @@ name = "spki"
 -version = "0.7.3"
 +version = "0.8.1"
-@@ -6371 +6397 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -6372 +6410 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 +checksum = "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9"
-@@ -6477,0 +6504,14 @@ dependencies = [
+@@ -6478,0 +6517,14 @@ dependencies = [
 +[[package]]
 +name = "sysinfo"
 +version = "0.39.6"
@@ -416,13 +429,13 @@ diff --git a/Cargo.lock b/Cargo.lock
 + "windows",
 +]
 +
-@@ -6926 +6966 @@ name = "url"
+@@ -6927 +6979 @@ name = "url"
 -version = "2.5.9"
 +version = "2.5.8"
-@@ -6928 +6968 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -6929 +6981 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 +checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
-@@ -7468,0 +7509,16 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+@@ -7469,0 +7522,16 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 +[[package]]
 +name = "winapi"
 +version = "0.3.9"
@@ -439,42 +452,42 @@ diff --git a/Cargo.lock b/Cargo.lock
 +source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
 +
-@@ -7477,0 +7534,6 @@ dependencies = [
+@@ -7478,0 +7547,6 @@ dependencies = [
 +[[package]]
 +name = "winapi-x86_64-pc-windows-gnu"
 +version = "0.4.0"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 +
-@@ -8367 +8429 @@ version = "0.37.0"
+@@ -8368 +8442 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -8372 +8434 @@ version = "0.37.0"
+@@ -8373 +8447 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -8377 +8439 @@ version = "0.37.0"
+@@ -8378 +8452 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -8382 +8444 @@ version = "0.37.0"
+@@ -8383 +8457 @@ version = "0.37.0"
 -source = "git+https://github.com/storytold/egui.git?rev=079906a4e03f06680c1e971808416a25827c6685#079906a4e03f06680c1e971808416a25827c6685"
 +source = "git+https://github.com/storytold/egui.git?rev=c4550042e06a4bb43b2c453464b21e247e295dff#c4550042e06a4bb43b2c453464b21e247e295dff"
-@@ -8387 +8448,0 @@ version = "0.7.1"
+@@ -8388 +8461,0 @@ version = "0.7.1"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8392 +8452,0 @@ version = "0.1.0"
+@@ -8393 +8465,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8397 +8456,0 @@ version = "0.7.0"
+@@ -8398 +8469,0 @@ version = "0.7.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8402 +8460,0 @@ version = "0.3.0"
+@@ -8403 +8473,0 @@ version = "0.3.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8407 +8464,0 @@ version = "0.1.0"
+@@ -8408 +8477,0 @@ version = "0.1.0"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8412 +8468,0 @@ version = "0.7.2"
+@@ -8413 +8481,0 @@ version = "0.7.2"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8417 +8472,0 @@ version = "0.8.2"
+@@ -8418 +8485,0 @@ version = "0.8.2"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8422 +8476,0 @@ version = "0.0.8"
+@@ -8423 +8489,0 @@ version = "0.0.8"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
-@@ -8427 +8480,0 @@ version = "0.0.8"
+@@ -8428 +8493,0 @@ version = "0.0.8"
 -source = "git+https://github.com/storytold/craft-libs?rev=b8c299587211efa43d6dc7891924670b997d75ed#b8c299587211efa43d6dc7891924670b997d75ed"
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -646,13 +659,42 @@ diff --git a/Cargo.toml b/Cargo.toml
 @@ -193 +193 @@ winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a
 -# port-kit overridden: egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
 +# port-kit overridden: egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -17 +17 @@ egui = { workspace = true }
+-craft-ui = { workspace = true }
++craft-ui = { workspace = true, features = ["testing"] }
+diff --git a/crates/ui-egui/src/graph/canvas.rs b/crates/ui-egui/src/graph/canvas.rs
+--- a/crates/ui-egui/src/graph/canvas.rs
++++ b/crates/ui-egui/src/graph/canvas.rs
+@@ -248,0 +249,2 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
++                        #[cfg(not(target_arch = "wasm32"))]
++                        let frame_timings = app.graph.frame_timings.clone();
+@@ -265,0 +268,4 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
++                        #[cfg(not(target_arch = "wasm32"))]
++                        if let Some(timings) = frame_timings.as_deref() {
++                            graph = graph.frame_timings(timings);
++                        }
+@@ -270,0 +277,2 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
++                            #[cfg(not(target_arch = "wasm32"))]
++                            let node = if let Some(timings) = frame_timings.as_deref() { node.frame_timings(timings) } else { node };
+diff --git a/crates/ui-egui/src/graph/graph_view.rs b/crates/ui-egui/src/graph/graph_view.rs
+--- a/crates/ui-egui/src/graph/graph_view.rs
++++ b/crates/ui-egui/src/graph/graph_view.rs
+@@ -8,0 +9,3 @@ pub struct GraphView {
++    /// Optional observer for the native paired-workspace graph replay.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub frame_timings: Option<std::rc::Rc<std::cell::Cell<craft_ui::graph::timings::FrameWork>>>,
+@@ -127,0 +131,2 @@ impl Default for GraphView {
++            #[cfg(not(target_arch = "wasm32"))]
++            frame_timings: None,
 diff --git a/crates/ui-egui/tests/snapshot/graph_workload.rs b/crates/ui-egui/tests/snapshot/graph_workload.rs
-index 6cd5e081..39f22509 100644
 --- a/crates/ui-egui/tests/snapshot/graph_workload.rs
 +++ b/crates/ui-egui/tests/snapshot/graph_workload.rs
-@@ -37,0 +38,31 @@ type Editor = Harness<'static, MaterialCraftApp>;
+@@ -37,0 +38,32 @@ type Editor = Harness<'static, MaterialCraftApp>;
 +// The paired shared widget exposes these diagnostic spans through its native testing feature.
-+use craft_ui::graph::timings::{self, FrameWork};
++use craft_ui::graph::timings::FrameWork;
 +
 +fn phase_samples() -> Option<Vec<FrameWork>> {
 +    (std::env::var("MC_GRAPH_PHASES").as_deref() == Ok("1")).then(Vec::new)
@@ -660,9 +702,10 @@ index 6cd5e081..39f22509 100644
 +
 +fn measured_step(h: &mut Editor, samples: &mut Option<Vec<FrameWork>>) {
 +    if let Some(samples) = samples {
-+        samples.push(timings::measure(|| {
-+            h.step();
-+        }));
++        let timings = h.state_mut().graph.frame_timings.get_or_insert_with(Default::default).clone();
++        timings.take();
++        h.step();
++        samples.push(timings.take());
 +    } else {
 +        h.step();
 +    }
@@ -682,17 +725,17 @@ index 6cd5e081..39f22509 100644
 +    }
 +}
 +
-@@ -39,0 +71 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
+@@ -39,0 +72 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
 +    let mut phases = phase_samples();
-@@ -43 +75 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
+@@ -43 +76 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
 -        h.step();
 +        measured_step(h, &mut phases);
-@@ -47,0 +80 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
+@@ -47,0 +81 @@ fn report(motion: &str, h: &mut Editor, mut update: impl FnMut(&mut Editor, usiz
 +    report_phases(motion, phases);
-@@ -126,0 +160 @@ fn wide_material_editor() {
+@@ -126,0 +161 @@ fn wide_material_editor() {
 +    let mut phases = phase_samples();
-@@ -130 +164 @@ fn wide_material_editor() {
+@@ -130 +165 @@ fn wide_material_editor() {
 -        h.step();
 +        measured_step(&mut h, &mut phases);
-@@ -142,0 +177 @@ fn wide_material_editor() {
+@@ -142,0 +178 @@ fn wide_material_editor() {
 +    report_phases("delete", phases);

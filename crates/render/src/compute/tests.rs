@@ -247,9 +247,19 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
         assert!(submission.finish(&device.opened, input.width(), input.height(), input.kind(), || false).is_none());
     }
 
-    // The first cook observing loss declines; the next opens a fresh device
+    // The first cook observing loss declines, and the next opens a fresh device
     assert!(executor.execute(&input, &passes, OutputFormat::U16, None).is_none());
-    assert!(executor.execute(&input, &passes, OutputFormat::U16, None).is_some());
+    let (recovered, _) = executor.execute(&input, &passes, OutputFormat::U16, None).unwrap();
+    assert_eq!(recovered.data(), resident.data());
+
+    {
+        let mut slot = executor.device.lock().unwrap();
+        let (device, _) = slot.acquire(true, false).unwrap();
+        device.opened.health.mark(craft_gpu_device::Fault::Error(craft_gpu_device::OUT_OF_MEMORY.into()));
+    }
+    assert!(executor.execute(&input, &passes, OutputFormat::U16, None).is_none());
+    let (retried, _) = executor.execute(&input, &passes, OutputFormat::U16, None).unwrap();
+    assert_eq!(retried.data(), resident.data());
 }
 
 /// Pause at each ownership boundary when an external WDDM recorder is attached.

@@ -32,6 +32,10 @@ dirs = "7"
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# The full path of an open output directory, including its UNC share.
+winx = "0.36.4"
+
 [dev-dependencies]
 tempfile = "3"
 rmcp = { workspace = true, features = ["client"] }

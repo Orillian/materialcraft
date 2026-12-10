@@ -4,7 +4,6 @@ use craft_texture::Image;
 use materialcraft_nodes::atomic::{BlurAxis, BlurExecution};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
-use wgpu::util::DeviceExt;
 
 pub(super) const WORKGROUP_SIDE: u32 = 8;
 
@@ -97,11 +96,7 @@ impl BlurDevice {
 
         // The float returned by division on the CPU is part of the stored-channel contract
         let levels: Vec<f32> = (0..=u16::MAX).map(|level| f32::from(level) / f32::from(u16::MAX)).collect();
-        let normalized = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Normalized channel values"),
-            usage: wgpu::BufferUsages::STORAGE,
-            contents: bytemuck::cast_slice(&levels),
-        });
+        let normalized = super::initialized_buffer(device, "Normalized channel values", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&levels))?;
         let name = format!("{:?} / {}", opened.candidate.backend, opened.candidate.name);
         let layout = pipeline.get_bind_group_layout(0);
         Some(Self {
@@ -214,7 +209,7 @@ impl BlurDevice {
             encoder.copy_buffer_to_buffer(previous, 0, &pyramid, 0, bytes);
         } else {
             input_upload_bytes = bytes;
-            self.opened.queue.write_buffer(&pyramid, 0, bytemuck::cast_slice(image.data()));
+            self.opened.queue.write_buffer_with(&pyramid, 0, wgpu::BufferSize::new(bytes)?)?.copy_from_slice(bytemuck::cast_slice(image.data()));
         }
 
         for (index, axis) in passes.iter().enumerate() {
@@ -240,11 +235,7 @@ impl BlurDevice {
                     maximum,
                     (0.5 / (0.5 + axis.reach)).to_bits(),
                 ];
-                let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Blur pass"),
-                    usage: Usage::UNIFORM,
-                    contents: bytemuck::cast_slice(&settings),
-                });
+                let uniform = super::initialized_buffer(device, "Blur pass", Usage::UNIFORM, bytemuck::cast_slice(&settings))?;
                 let buffers = [&uniform, &pyramid, &output, &windows, &self.normalized];
                 let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Blur pass"),

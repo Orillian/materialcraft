@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::{AutomationError, bad};
 
+#[cfg(windows)]
+mod windows_output;
+
 /// Upper bound for one automation read, so a hostile path cannot force a multi-gigabyte allocation.
 pub const MAX_READ_BYTES: u64 = 2 << 30;
 
@@ -34,11 +37,22 @@ pub(crate) struct StagedWrite<'a> {
     name: String,
 }
 
+fn remove_file(root: &Dir, path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return windows_output::with_parent(root, path, |parent, name| std::fs::remove_file(parent.join(name)));
+    #[cfg(not(windows))]
+    root.remove_file(path)
+}
+
 impl StagedWrite<'_> {
     pub(crate) fn publish(mut self) -> Result<(), AutomationError> {
         self.workspace.check_guard(self.root, &self.target, &self.name)?;
         if let Some(tmp) = &self.temporary {
-            self.root.rename(tmp, self.root, &self.target).map_err(|error| file_error("write", &self.name, error))?;
+            #[cfg(windows)]
+            let result = windows_output::rename(self.root, tmp, &self.target);
+            #[cfg(not(windows))]
+            let result = self.root.rename(tmp, self.root, &self.target);
+            result.map_err(|error| file_error("write", &self.name, error))?;
             self.temporary = None;
         }
         Ok(())
@@ -48,7 +62,7 @@ impl StagedWrite<'_> {
 impl Drop for StagedWrite<'_> {
     fn drop(&mut self) {
         if let Some(tmp) = &self.temporary {
-            let _ = self.root.remove_file(tmp);
+            let _ = remove_file(self.root, tmp);
         }
     }
 }
@@ -199,7 +213,11 @@ impl AuthorizedWorkspace {
         let rel = relative_path(path)?;
         let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
         self.check_guard(root, &rel, path)?;
-        root.create_dir_all(&rel).map_err(|e| file_error("create", path, e))
+        #[cfg(windows)]
+        let result = windows_output::create_dirs(root, &rel);
+        #[cfg(not(windows))]
+        let result = root.create_dir_all(&rel);
+        result.map_err(|e| file_error("create", path, e))
     }
 
     /// Stage an immutable project asset without overwriting another package's resources.
@@ -212,7 +230,7 @@ impl AuthorizedWorkspace {
         match root.open_with(&rel, &options) {
             Ok(mut file) => {
                 if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
-                    let _ = root.remove_file(&rel);
+                    let _ = remove_file(root, &rel);
                     return Err(file_error("write", path, error));
                 }
             }
@@ -419,6 +437,28 @@ mod tests {
         let leftovers = std::fs::read_dir(inside.join("out/deep")).unwrap().count();
         assert_eq!(leftovers, 1, "no temporary files left behind");
         assert!(ws.write("missing/c.txt", b"x").is_err(), "parent must exist");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires MATERIALCRAFT_TEST_UNC_ROOT on a writable network share"]
+    fn network_exports_keep_their_share_for_creation_replacement_and_cleanup() {
+        use std::path::{Component, Prefix};
+
+        let unc = std::env::var_os("MATERIALCRAFT_TEST_UNC_ROOT").map(PathBuf::from).expect("set a writable UNC share");
+        assert!(matches!(unc.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))));
+        let directory = tempfile::tempdir_in(&unc).unwrap();
+        let workspace = AuthorizedWorkspace::new(Some(directory.path()), Some(directory.path())).unwrap();
+        workspace.create_dir_all("maps/detail").unwrap();
+
+        for file in ["surface.png", "maps/detail/normal.png"] {
+            workspace.write(file, b"first").unwrap();
+            workspace.write(file, b"replacement").unwrap();
+            drop(workspace.stage(file, b"abandoned").unwrap());
+            assert_eq!(std::fs::read(directory.path().join(file)).unwrap(), b"replacement");
+        }
+        assert_eq!(directory.path().join("maps/detail").read_dir().unwrap().count(), 1);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 2);
     }
 
     #[test]

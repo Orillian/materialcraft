@@ -11,14 +11,14 @@ use super::histogram::Histogram;
 pub struct View2dState {
     /// Longest side of the last painted 2D viewport, in physical screen pixels
     pub(crate) viewport_side: Option<u32>,
-    /// The last shown image (RGBA8, for `view.screenshot`)
+    /// RGBA8 backing pixels at the native size of the last displayed source
     pub shown: Option<(u32, u32, Arc<Vec<u8>>)>,
     /// Alpha handling used when the retained pixels were last displayed
     pub shown_premultiplied: bool,
     /// Cooked image and display settings used to populate the displayed pixels
     pub(super) shown_revision: Option<Revision>,
-    /// Original RGBA pixels retained only while the displayed buffer is a resized preview
-    pub(super) resize_source: Option<Arc<Vec<u8>>>,
+    /// Logical dimensions of a resized preview, independent of its backing pixels
+    pub(super) provisional_size: Option<[u32; 2]>,
     /// The histogram of the shown image, keyed by the image and the counted channel
     pub(super) histogram: Option<(u64, Histogram)>,
     /// The background image file and the image decoded from it; none when the file could not be shown
@@ -36,6 +36,16 @@ pub struct View2dState {
     pub(super) hand: HandTool,
 }
 
+impl View2dState {
+    /// Materialize the displayed grid only when a caller requests a screenshot.
+    pub fn screenshot_pixels(&self) -> Option<(u32, u32, Arc<Vec<u8>>)> {
+        let (width, height, source) = self.shown.as_ref()?;
+        let Some(size) = self.provisional_size else { return self.shown.clone() };
+        let pixels = super::display::resize_preview(source, [*width, *height], size);
+        Some((size[0], size[1], Arc::new(pixels)))
+    }
+}
+
 impl Default for View2dState {
     fn default() -> Self {
         View2dState {
@@ -43,7 +53,7 @@ impl Default for View2dState {
             shown: None,
             shown_premultiplied: false,
             shown_revision: None,
-            resize_source: None,
+            provisional_size: None,
             histogram: None,
             background: None,
             image_size: None,

@@ -1,6 +1,5 @@
 use super::window_buffer::WindowBuffer;
 use materialcraft_nodes::atomic::BlurAxis;
-use wgpu::util::DeviceExt;
 
 /// Keep the most recent sampling table for each axis, independent of image content.
 #[derive(Default)]
@@ -32,8 +31,7 @@ impl BlurWindows {
         if bytes.len() as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
             return None;
         }
-        let buffer =
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Blur windows"), usage: wgpu::BufferUsages::STORAGE, contents: bytes });
+        let buffer = super::initialized_buffer(device, "Blur windows", wgpu::BufferUsages::STORAGE, bytes)?;
         *slot = Some(WindowBuffer { length, reach: axis.reach, tile: axis.tile, buffer: buffer.clone() });
         Some((buffer, true))
     }

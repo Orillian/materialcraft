@@ -59,12 +59,13 @@ pub(crate) async fn cook_graph<'a>(
         #[cfg(not(target_arch = "wasm32"))]
         {
             let input_cache = Mutex::new(BTreeMap::new());
+            let digests = &calls.digests;
             let execute = |id, parents: &Cooked| {
                 let node = prepared.index.node(id)?;
                 let input = input_image(graph, node, options, &mut input_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).cloned();
                 let mut partial_sampling = crate::PreviewSampling::default();
                 partial_sampling.caller_format = options.parent_base.map(|base| base.format);
-                let calls = crate::graph_calls::GraphCalls::for_graph(graph, &options.graph_stack);
+                let calls = crate::graph_calls::GraphCalls::for_graph(graph, &options.graph_stack, digests.clone());
                 let result = calls.finish(
                     cook_node(
                         package,

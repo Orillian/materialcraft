@@ -59,7 +59,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         .is_some_and(|((doc, graph, previous), (current_doc, current_graph, current))| doc == current_doc && graph == current_graph && previous != current);
     let mut camera = zoom_lock(app, size, parent_changed);
     let revision = revision(shown, &settings);
-    let pixels = fill_screenshot(app, shown, revision);
+    let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
     let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
     let original_size = [shown.image.width(), shown.image.height()];
@@ -67,13 +67,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let compact = app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
         && (!all_channels || settings.checkerboard || settings.background.is_none());
-    let (raster_size, raster_pixels) = match &app.view2d.resize_source {
-        Some(original) if compact => (original_size, Arc::clone(original)),
-        _ => (size, pixels),
-    };
+    let raster_size = if compact { original_size } else { size };
     let background = if all_channels && !settings.checkerboard { background(app) } else { None };
     let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black(background.as_deref()) } else { Backdrop::Clear };
-    let source = ImageSource::new(raster_size, &raster_pixels, premultiplied, backdrop, revision);
+    let source = ImageSource::new(original_size, &pixels, premultiplied, backdrop, revision).resized(raster_size);
     let edges = settings.uv.then(|| super::uv_overlay::edges(app));
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
@@ -153,7 +150,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     if let Some(fraction) = sampler.hover {
         app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
-    size_line(ui, output.response.rect, shown);
+    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app));
 }
 
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image
@@ -179,7 +176,7 @@ fn release(app: &mut MaterialCraftApp) {
     state.shown = None;
     state.shown_premultiplied = false;
     state.shown_revision = None;
-    state.resize_source = None;
+    state.provisional_size = None;
     state.histogram = None;
     state.image_size = None;
     state.parent_size = None;
@@ -213,30 +210,19 @@ pub(super) fn revision(shown: &Shown, view: &View2d) -> Revision {
     Revision::new(hasher.finish())
 }
 
-/// The display pixels of the shown image, the screenshot buffer `view.screenshot` and the copy read: computed once per
-/// picture revision, the whole image, shared with the picture.
-fn fill_screenshot(app: &mut MaterialCraftApp, shown: &Shown, revision: Revision) -> Arc<Vec<u8>> {
+/// Keep the cooked RGBA source at its native dimensions through provisional resizes
+fn display_source(app: &mut MaterialCraftApp, shown: &Shown, revision: Revision) -> Arc<Vec<u8>> {
     let state = &mut app.view2d;
-    let same_source = state.shown_revision == Some(revision);
-    if same_source
-        && let Some((w, h, pixels)) = &state.shown
-        && [*w, *h] == shown.size
+    let source_size = [shown.image.width(), shown.image.height()];
+    state.provisional_size = (source_size != shown.size).then_some(shown.size);
+    if state.shown_revision == Some(revision)
+        && let Some((_, _, pixels)) = &state.shown
     {
         return Arc::clone(pixels);
     }
-    // Rapid size changes always sample the original, and switching a channel refreshes its source
-    let previous = state.shown.take();
-    let original = state.resize_source.take().or_else(|| previous.map(|(_, _, pixels)| pixels));
-    let original = original.filter(|_| same_source).unwrap_or_else(|| Arc::new(super::display::display_pixels(&shown.image, &app.session.view2d)));
-    let source_size = [shown.image.width(), shown.image.height()];
-    let pixels = if shown.size == source_size {
-        original
-    } else {
-        let resized = super::display::resize_preview(&original, source_size, shown.size);
-        state.resize_source = Some(original);
-        Arc::new(resized)
-    };
-    state.shown = Some((shown.size[0], shown.size[1], Arc::clone(&pixels)));
+
+    let pixels = Arc::new(super::display::display_pixels(&shown.image, &app.session.view2d));
+    state.shown = Some((source_size[0], source_size[1], Arc::clone(&pixels)));
     state.shown_premultiplied = app.session.view2d.premultiplied;
     state.shown_revision = Some(revision);
     pixels
@@ -356,14 +342,16 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 
 /// The size, kind and bit depth of the image at the bottom-left corner of `rect`, on a dark backing so it reads over
 /// any image. It senses nothing, so every press stays the canvas's.
-fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown) {
+fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
     let [width, height] = shown.size;
     let mut line = format!("{width} x {height} ({kind}, {}bpc)", shown.bits);
     if let Some([width, height]) = shown.refining_to {
         line.push_str(" · ");
         let (image_width, image_height) = (shown.image.width(), shown.image.height());
-        if shown.draft {
+        if let Some(status) = held {
+            line.push_str(status);
+        } else if shown.draft {
             line.push_str(&crate::i18n::trf("Rendering · {width} × {height} draft", &[("width", &image_width), ("height", &image_height)]));
         } else if shown.size == [image_width, image_height] {
             line.push_str(&crate::i18n::trf("Rendering Parent Size {width} × {height}", &[("width", &width), ("height", &height)]));
@@ -453,6 +441,21 @@ mod tests {
     }
 
     #[test]
+    fn enlarging_a_two_pixel_preview_to_8k_keeps_only_its_source_allocation() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let image = Image::filled(2, 2, materialcraft_engine::image::Kind::Color, [0.5; 4]);
+        let mut shown = Shown { node: NodeId(0), image, size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
+        let revision = revision(&shown, &app.session.view2d);
+        let original = display_source(&mut app, &shown, revision);
+
+        shown.size = [8192; 2];
+        let enlarged = display_source(&mut app, &shown, revision);
+        assert!(Arc::ptr_eq(&original, &enlarged));
+        assert_eq!(app.view2d.provisional_size, Some(shown.size));
+        assert_eq!(enlarged.len(), 2 * 2 * 4);
+    }
+
+    #[test]
     fn an_empty_view_releases_the_previous_image_and_screenshot() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         let bytes = 2048 * 64 * 4;
@@ -461,7 +464,7 @@ mod tests {
             let image = Image::filled(2048, 64, materialcraft_engine::image::Kind::Color, [index as f32 / 8.0; 4]);
             let shown = Shown { node: NodeId(0), image, size: [2048, 64], key: index + 1, levels: None, bits: "32", refining_to: None, draft: false };
             let revision = revision(&shown, &app.session.view2d);
-            fill_screenshot(&mut app, &shown, revision);
+            display_source(&mut app, &shown, revision);
             let retained = app.view2d.shown.as_ref().map_or(0, |(_, _, pixels)| pixels.capacity());
             assert!(retained <= bytes, "the screenshot buffer holds no more than the image: {retained} bytes");
             app.view2d.histogram =

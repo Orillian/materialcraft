@@ -81,7 +81,7 @@ pub use pin::Pin;
 pub use preset::Preset;
 pub use resource::{PngRasterInfo, Resource, png_raster_info, png_sample_format};
 pub use resource_bytes::ResourceBytes;
-pub use size_mode::{GraphSizeOffset, SizeMode, offset_dimensions};
+pub use size_mode::{GraphSizeOffset, SizeMode, offset_dimensions, offset_dimensions_with_clipping};
 pub use value::Value;
 pub use value_type::ValueType;
 

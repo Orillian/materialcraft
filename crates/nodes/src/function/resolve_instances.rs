@@ -29,7 +29,8 @@ impl<'a> InstanceResolver<'a> {
     }
 }
 
-fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>, active: &mut BTreeSet<Key>, bodies: &mut Bodies) {
+fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>, active: &mut BTreeSet<Key>, bodies: &mut Bodies) -> bool {
+    let mut has_cycle = false;
     for node in &mut function.nodes {
         let Some(instance) = &mut node.instance else {
             node.source = None;
@@ -44,6 +45,7 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
             let body = graph.function.as_ref().ok_or("Only Function Graphs can be used in a function")?;
             let key = (std::ptr::from_ref(source) as usize, index);
             if active.contains(&key) {
+                has_cycle = true;
                 return Err("Function Graph dependency cycle".into());
             }
 
@@ -90,13 +92,17 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
             } else {
                 let mut body = body.clone();
                 active.insert(key);
-                super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies));
+                let nested_cycle = super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies));
+                has_cycle |= nested_cycle;
                 active.remove(&key);
                 let output = super::output_node(&body).ok_or_else(|| format!("{}: no output node defined", instance.graph))?;
                 let types = super::node_types(&body)?;
                 let type_code = types.get(&output.id).copied().unwrap_or(256);
                 let resolved = (Arc::new(body), type_code);
-                bodies.insert(key, resolved.clone());
+                // A partial body depends on which caller is currently on the stack
+                if !nested_cycle {
+                    bodies.insert(key, resolved.clone());
+                }
                 resolved
             };
             instance.outputs = vec![GraphPort { identifier: "output".into(), type_code }];
@@ -109,4 +115,5 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
         })();
         node.source = Some(resolved);
     }
+    has_cycle
 }

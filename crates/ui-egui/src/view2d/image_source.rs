@@ -19,6 +19,7 @@ pub(super) enum Backdrop<'a> {
 
 /// The shown image's display pixels (8-bit RGBA, as the view's settings show them) of a `width` by `height` image.
 pub(super) struct ImageSource<'a> {
+    source: [u32; 2],
     width: u32,
     height: u32,
     pixels: &'a [u8],
@@ -33,12 +34,26 @@ pub(super) struct ImageSource<'a> {
 impl<'a> ImageSource<'a> {
     /// The source of `pixels` with `backdrop` under them, at `revision`.
     pub(super) fn new(size: [u32; 2], pixels: &'a [u8], premultiplied: bool, backdrop: Backdrop<'a>, revision: Revision) -> Self {
-        ImageSource { width: size[0], height: size[1], pixels, premultiplied, backdrop, revision, background: OnceCell::new() }
+        ImageSource { source: size, width: size[0], height: size[1], pixels, premultiplied, backdrop, revision, background: OnceCell::new() }
+    }
+
+    /// A different sampling grid changes the contents of detail tiles at the same coordinates
+    pub(super) fn resized(mut self, size: [u32; 2]) -> Self {
+        if self.source != size {
+            [self.width, self.height] = size;
+            self.revision = Revision::of(&(self.revision, size));
+        }
+        self
     }
 
     /// The premultiplied colour of the image pixel `(x, y)` over the backdrop.
     fn texel(&self, x: u32, y: u32) -> [u32; 4] {
-        let at = (y as usize * self.width as usize + x as usize) * 4;
+        let [sx, sy] = if self.source == [self.width, self.height] {
+            [x, y]
+        } else {
+            [super::display::source_pixel(x, self.source[0], self.width), super::display::source_pixel(y, self.source[1], self.height)]
+        };
+        let at = (sy as usize * self.source[0] as usize + sx as usize) * 4;
         let Some(&[r, g, b, a]) = self.pixels.get(at..at + 4) else { return [0; 4] };
         if a == u8::MAX {
             return [r, g, b, a].map(u32::from);
@@ -117,13 +132,13 @@ impl RasterSource for ImageSource<'_> {
                 let x0 = region.x0 + column as i32 * factor;
                 let y0 = region.y0 + row as i32 * factor;
                 let (xs, ys) = (x0.max(0)..(x0 + factor).min(region.x1).min(width), y0.max(0)..(y0 + factor).min(region.y1).min(height));
-                let mut sum = [0u32; 4];
-                let mut count = 0u32;
+                let mut sum = [0u64; 4];
+                let mut count = 0u64;
                 for y in ys {
                     for x in xs.clone() {
                         let texel = self.texel(x as u32, y as u32);
                         for (total, value) in sum.iter_mut().zip(texel) {
-                            *total += value;
+                            *total += u64::from(value);
                         }
                         count += 1;
                     }
@@ -145,6 +160,17 @@ impl RasterSource for ImageSource<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detail_tile_revision_follows_the_grid_it_samples() {
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 255];
+        let source = || ImageSource::new([2, 1], &pixels, false, Backdrop::Clear, Revision::new(17));
+        let narrow = source().resized([4, 1]);
+        let wide = source().resized([8, 1]);
+        assert_ne!(narrow.texel(2, 0), wide.texel(2, 0));
+        assert_ne!(narrow.revision(), wide.revision());
+        assert_eq!(source().revision(), source().resized([2, 1]).revision());
+    }
 
     #[test]
     fn full_resolution_uploads_match_the_clipped_read_on_the_same_source_pixels() {

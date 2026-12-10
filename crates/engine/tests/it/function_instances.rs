@@ -631,3 +631,42 @@ fn deep_function_calls_share_resolved_bodies_and_return_the_leaf_value() {
     assert!(std::sync::Arc::ptr_eq(body(0), body(1)));
     assert_eq!(evaluate(&caller), Value::Float(0.375));
 }
+
+#[test]
+fn a_dead_back_edge_cannot_poison_another_function_canvas() {
+    fn reference(body: &mut FunctionGraph, name: &str) -> u32 {
+        let id = body.add("instance", &[], None);
+        body.nodes.iter_mut().find(|node| node.id == id).unwrap().instance = Some(GraphInstance {
+            graph: name.into(),
+            label: String::new(),
+            package: String::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            defaults: BTreeMap::new(),
+        });
+        id
+    }
+    let expected = Value::Float(0.375);
+    let mut a = FunctionGraph::default();
+    a.output = Some(reference(&mut a, "B"));
+    let mut b = FunctionGraph::constant(expected.clone());
+    reference(&mut b, "A");
+
+    for reverse in [false, true] {
+        let mut graphs = [("A", a.clone()), ("B", b.clone())];
+        if reverse {
+            graphs.reverse();
+        }
+        let mut package = Package::new("Functions");
+        for (name, body) in graphs {
+            let mut graph = Graph::new(name);
+            graph.function = Some(body);
+            package.graphs.push(graph);
+        }
+
+        let session = Session::new(package);
+        for graph in &session.pkg.graphs {
+            assert_eq!(evaluate(graph.function.as_ref().unwrap()), expected, "canvas {}", graph.name);
+        }
+    }
+}

@@ -1,7 +1,9 @@
 use crate::{Cache, identifier};
 use craft_texture::Image;
-use materialcraft_core::{Node, Package, Value};
-use std::collections::{BTreeMap, HashSet};
+#[cfg(test)]
+use materialcraft_core::Package;
+use materialcraft_core::{Node, Value};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
@@ -47,62 +49,11 @@ pub(crate) fn hash_of(value: &impl Hash) -> u64 {
 
 #[cfg(test)]
 pub(crate) fn graph_tree_hash(package: &Package, graph_index: usize) -> u64 {
-    graph_tree_hash_with_registry(package, package, graph_index)
+    crate::graph_digests::GraphDigests::default().get(package, package, graph_index)
 }
 
 pub(crate) fn resource_parameter(node: &Node) -> &'static str {
     if node.def == "text" { "fontdata" } else { "resource" }
-}
-
-pub(crate) fn graph_tree_hash_with_registry(registry: &Package, package: &Package, graph_index: usize) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    let mut pending = vec![(package, graph_index)];
-    let mut seen = HashSet::new();
-    while let Some((package, index)) = pending.pop() {
-        if !seen.insert((std::ptr::from_ref(package) as usize, index)) {
-            continue;
-        }
-
-        let Some(graph) = package.graphs.get(index) else { continue };
-
-        index.hash(&mut hasher);
-        crate::graph_digest::hash(graph, &mut hasher);
-        for (id, resource_name) in &graph.input_images {
-            package.resource(resource_name).map(|resource| resource.bytes.content_hash()).hash(&mut hasher);
-            id.hash(&mut hasher);
-            graph.input_images_linear.contains(id).hash(&mut hasher);
-        }
-
-        for instance in graph.functions().flat_map(|function| &function.nodes).filter_map(|node| node.instance.as_ref()) {
-            serde_json::to_string(&instance.defaults).unwrap_or_default().hash(&mut hasher);
-            let source = if instance.package.is_empty() { Some(package) } else { registry.dependencies.get(&instance.package).map(AsRef::as_ref) };
-            if let Some(source) = source
-                && let Some((index, _)) = source.graph_by_name(&instance.graph)
-            {
-                pending.push((source, index));
-            }
-        }
-
-        for node in &graph.nodes {
-            let parameter = resource_parameter(node);
-            if node.bindings.contains_key(parameter) || node.functions.contains_key(parameter) {
-                // The caller may select another package resource when this instance runs.
-                for resource in &package.resources {
-                    resource.name.hash(&mut hasher);
-                    resource.bytes.content_hash().hash(&mut hasher);
-                }
-            } else if let Some(Value::Text(name)) = node.params.get(parameter) {
-                package.resource(name).map(|resource| resource.bytes.content_hash()).hash(&mut hasher);
-            }
-            if node.def == "graph_instance"
-                && let Some((source, index, _)) = crate::graph_instance::resolve(registry, package, node)
-            {
-                pending.push((source, index));
-            }
-        }
-    }
-
-    hasher.finish()
 }
 
 pub(crate) fn variable_key(node: &Node, parameters: &BTreeMap<String, Value>, variables: &dyn materialcraft_nodes::GraphVariables) -> u64 {
