@@ -448,36 +448,45 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     let renders = Cell::new(0);
     let uploads = Cell::new(0);
     let tile_uploads = Cell::new(0);
-    let ask = |session: &materialcraft_engine::Session| {
+    let tile_id = Cell::new(None);
+    let frame_for_tile = |session: &materialcraft_engine::Session, visible: bool| {
         let source = Counted(thumbs.library_source(&session.library), &renders);
-        let mut texture = None;
+        let mut ready = false;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
+            if !visible {
+                return;
+            }
             for _ in 0..3 {
                 if let TextureState::Ready(tile) = store.state(ui.ctx(), &source, &key, &ThumbRequest::exact(64.0, 1.0), Priority::VISIBLE) {
-                    texture = Some(tile.id);
+                    tile_id.set(Some(tile.id));
+                    ready = true;
                 }
             }
         });
 
         // The headless frame observes texture uploads without a renderer to consume them
-        uploads.set(uploads.get() + frame.textures_delta.set.len());
-        tile_uploads.set(tile_uploads.get() + frame.textures_delta.set.iter().filter(|(id, _)| Some(*id) == texture.as_ref()).count());
+        for (id, changes) in &frame.textures_delta.set {
+            uploads.set(uploads.get() + changes.len());
+            if Some(*id) == tile_id.get() {
+                tile_uploads.set(tile_uploads.get() + changes.len());
+            }
+        }
         frame.textures_delta.clear();
-        texture.is_some()
+        ready
     };
 
-    assert!(!ask(&session));
-    assert!(!ask(&session));
+    assert!(!frame_for_tile(&session, true));
+    assert!(!frame_for_tile(&session, true));
     assert!(jobs.run_next());
-    assert!(ask(&session));
+    assert!(frame_for_tile(&session, true));
     let settled_uploads = uploads.get();
     // The tile leaves the visible rows, then returns in the same document.
-    let _ = ctx.run_ui(Default::default(), |_| {});
-    assert!(ask(&session));
+    assert!(!frame_for_tile(&session, false));
+    assert!(frame_for_tile(&session, true));
     materialcraft_engine::execute(&mut session, "file.newPackage", &serde_json::json!({})).unwrap();
-    let after_switch = ask(&session);
+    let after_switch = frame_for_tile(&session, true);
     materialcraft_engine::execute(&mut session, "library.reload", &serde_json::json!({})).unwrap();
-    let after_reload = ask(&session);
+    let after_reload = frame_for_tile(&session, true);
     println!("library-memory-renders,{},tile-uploads={},switch-ready={after_switch},reload-ready={after_reload}", renders.get(), tile_uploads.get());
     assert!(after_switch && after_reload);
     assert_eq!(renders.get(), 1);
