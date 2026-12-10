@@ -95,7 +95,7 @@ fn studio_lighting_reaches_the_displayed_cube() {
     let mut h = harness(app, 1440.0, 900.0);
     let studio = wait_for_3d_frame(&mut h, None);
     assert_eq!((studio.0, studio.1), (160, 120));
-    assert!(h.query(By::new().role(egui::accesskit::Role::Image).label("3D view")).is_some());
+    assert!(h.query(By::new().role(egui::accesskit::Role::Canvas).label("3D view")).is_some());
     h.state_mut().run("view.3d", json!({"envRotation":0.0})).unwrap();
     let front = wait_for_3d_frame(&mut h, Some(&studio.2));
     let contrast = |(w, h, rgba): &(u32, u32, Arc<Vec<u8>>)| {
@@ -1707,7 +1707,7 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
     let camera = harness.state().session.view3d.clone();
     let package = harness.state().session.pkg.clone();
     let start = harness.get(By::new().role(egui::accesskit::Role::TreeItem).label("Atomic_sample")).rect().center();
-    let end = harness.get(By::new().role(egui::accesskit::Role::Image).label("3D view")).rect().center();
+    let end = harness.get(By::new().role(egui::accesskit::Role::Canvas).label("3D view")).rect().center();
     harness.event(egui::Event::PointerMoved(start));
     harness.step();
     harness.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
