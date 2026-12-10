@@ -6,7 +6,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
 
+from audit_replay import original_png
 from replay import BUILD_NAMES, command, mcp_tools, release_cli
 
 
@@ -77,13 +80,85 @@ def run(cli, root, suffix):
             "retriedSha256": hashlib.sha256(after).hexdigest(), "reopenedNodes": len(nodes)}
 
 
+def save_with_sidecars(cli, root, caller):
+    """Hold the SBS entry open while a save adds a second content-addressed bitmap."""
+    root.mkdir(parents=True, exist_ok=False)
+    entry = root / "material.sbs"
+    for index, name in enumerate(("first.png", "second.png")):
+        original_png(root / name, index * 97)
+
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def referenced_assets():
+        names = [element.attrib["v"] for element in ET.parse(entry).findall(".//resource/source/externalcopy/filename")]
+        return {digest((root / name).read_bytes()) for name in names}
+
+    def stored_assets():
+        return {path.name: digest(path.read_bytes()) for path in (root / "resources").glob("*.png")}
+
+    first, second = (digest((root / name).read_bytes()) for name in ("first.png", "second.png"))
+    with mcp_tools(cli, root, root) as tool:
+        tool("command_run", command("file.new", template="empty", name="Save sharing", newPackage=True))
+        tool("bitmap_import", {"path": "first.png", "name": "First"})
+        tool("package_save", {"path": entry.name})
+        old_entry = entry.read_bytes()
+        old_files = stored_assets()
+        assert referenced_assets() == set(old_files.values()) == {first}
+        if caller == "rooted":
+            tool("bitmap_import", {"path": "second.png", "name": "Second"})
+        else:
+            recipe = root / "add-bitmap.json"
+            steps = [command("file.importBitmap", path=str(root / "second.png"), name="Second"), command("file.save")]
+            recipe.write_text(json.dumps({"open": str(entry), "steps": steps}), encoding="utf8")
+
+        def save():
+            if caller == "editor":
+                reply = subprocess.run([cli, "batch", recipe], stdout=subprocess.PIPE, check=False)
+                failed = json.loads(reply.stdout)["failed"]
+                if failed and failed["id"] != "file.save":
+                    raise RuntimeError(failed)
+                return failed["error"] if failed else None
+            try:
+                tool("package_save", {"path": entry.name})
+            except AssertionError as error:
+                return str(error)
+            return None
+
+        with entry.open("rb") as held:
+            failure = save()
+            error = re.search(r"\(os error (5|32)\)", failure or "")
+            if not error or held.read() != old_entry or entry.read_bytes() != old_entry or referenced_assets() != {first}:
+                raise RuntimeError("The failed save did not preserve the previous SBS and its bitmap")
+        after_failure = stored_assets()
+        assert all(after_failure[name] == value for name, value in old_files.items())
+        assert set(after_failure.values()) <= {first, second}
+        retry_error = save()
+        if retry_error or referenced_assets() != {first, second}:
+            raise RuntimeError(f"The SBS retry did not publish both bitmaps: {retry_error}")
+    with mcp_tools(cli, root, root) as reader:
+        reader("package_open", {"path": entry.name})
+        reader("package_save", {"path": "reopened.mcraft"})
+    with zipfile.ZipFile(root / "reopened.mcraft") as archive:
+        archived = {digest(archive.read(name)) for name in archive.namelist() if name.lower().endswith(".png")}
+    assert archived == {first, second} and len(stored_assets()) == 2
+    return {"caller": caller, "windowsError": int(error[1]), "oldManifestAndAssetPreserved": True,
+            "reusableNewSidecarsAfterFailure": len(after_failure) - len(old_files),
+            "exactReopenedBitmaps": len(archived), "reopenedPngSha256": sorted(archived)}
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("build", choices=BUILD_NAMES)
     p.add_argument("output", type=Path)
+    p.add_argument("--sidecars", action="store_true", help="exercise a locked SBS manifest while adding a bitmap")
     args = p.parse_args()
     if os.name != "nt":
         p.error("Windows file sharing is required")
     binary = release_cli(original=args.build == "original", candidate=args.build == "candidate")
-    for suffix in ("sbs", "mcraft"):
-        print(json.dumps(run(binary, args.output.resolve() / suffix, suffix)))
+    if args.sidecars:
+        for caller in ("editor", "rooted"):
+            print(json.dumps(save_with_sidecars(binary, args.output.resolve() / caller, caller)))
+    else:
+        for suffix in ("sbs", "mcraft"):
+            print(json.dumps(run(binary, args.output.resolve() / suffix, suffix)))
