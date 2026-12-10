@@ -17,13 +17,14 @@ def windows_gpu_kib(pid):
     # WDDM accounts dedicated and shared allocations separately on every adapter.
     query = (f"$rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory "
              f"-Filter \"Name LIKE 'pid_{int(pid)}[_]%'\" -ErrorAction Stop; "
-             "$dedicated = 0L; $shared = 0L; foreach ($r in $rows) {"
-             "$dedicated += $r.DedicatedUsage; $shared += $r.SharedUsage }; "
-             "@{dedicated=$dedicated; shared=$shared} | ConvertTo-Json -Compress")
+             "ConvertTo-Json -InputObject @($rows | Select-Object DedicatedUsage,SharedUsage) -Compress")
     try:
         result = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
                                          text=True, timeout=15)
-        return {k: v // 1024 for k, v in json.loads(result).items()}
+        rows = json.loads(result)
+        # WDDM may remove the entire process row when a context closes.
+        return {name: sum(row[field] for row in rows) // 1024 if rows and all(row.get(field) is not None for row in rows) else None
+                for name, field in (("dedicated", "DedicatedUsage"), ("shared", "SharedUsage"))}
     except (subprocess.SubprocessError, ValueError, OSError):
         return {"dedicated": None, "shared": None}
 
