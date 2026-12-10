@@ -3805,5 +3805,1111 @@
         "studio_lighting_reaches_the_displayed_cube"
       ]
     }
+  },
+  "followupWindows": {
+    "observerCode": "a784765659ac733f0315440e0a233f139c744973",
+    "cpuBuilds": {
+      "original": {
+        "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+        "cliSha256": "bade65f7a390bea406b32ca827436791e594e556216ed362cab5acfbaac07001",
+        "peakWorkingSetKiB": 7063660,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 78438.921875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 237519.46875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 236911.421875,
+            "cacheHits": 2,
+            "nodes": 144
+          }
+        ]
+      },
+      "release": {
+        "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "cliSha256": "14a7a2e577a0d754df750979ac1a707ab22570c015ca5c28e1450efda42c53e3",
+        "peakWorkingSetKiB": 4996664,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 18909.8671875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 54902.1484375,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 16.581899642944336,
+            "cacheHits": 144,
+            "nodes": 144
+          }
+        ]
+      },
+      "candidate": {
+        "commit": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+        "cliSha256": "2d6b479842a4413be6e0123d29a3868aaeccb777f14e6d8c4e77715e5761240d",
+        "peakWorkingSetKiB": 5007372,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 16162.6015625,
+            "cacheHits": 2,
+            "nodes": 144,
+            "gpuDispatches": 0
+          },
+          {
+            "ms": 49116.2265625,
+            "cacheHits": 2,
+            "nodes": 144,
+            "gpuDispatches": 0
+          },
+          {
+            "ms": 15.746199607849121,
+            "cacheHits": 144,
+            "nodes": 144,
+            "gpuDispatches": 0
+          }
+        ]
+      }
+    },
+    "editor": {
+      "published-up": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 44629.7072,
+        "firstFrameMs": 3947.9613000000004,
+        "frames": 308,
+        "from": 1024,
+        "fullMs": 53478.3528,
+        "medianFrameMs": 172.2219,
+        "newDetailMs": 44629.7072,
+        "p95FrameMs": 253.4927,
+        "resizedMs": 406.4584,
+        "to": 2048
+      },
+      "published-down": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 18335.9286,
+        "firstFrameMs": 2889.7196000000004,
+        "frames": 121,
+        "from": 2048,
+        "fullMs": 20259.2742,
+        "medianFrameMs": 163.0577,
+        "newDetailMs": 18335.9286,
+        "p95FrameMs": 237.4451,
+        "resizedMs": 410.5007,
+        "to": 1024
+      },
+      "published-4k": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 203423.9829,
+        "firstFrameMs": 2936.9937999999997,
+        "frames": 1504,
+        "from": 2,
+        "fullMs": 244444.35340000002,
+        "medianFrameMs": 157.791,
+        "newDetailMs": 9152.01,
+        "p95FrameMs": 248.1463,
+        "resizedMs": 458.364,
+        "to": 4096
+      },
+      "revised-up": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 157,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 317718528,
+          "readbackBytes": 284164096,
+          "reusedInputBytes": 50331648,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 47382.9323,
+        "firstFrameMs": 2957.7214,
+        "frames": 320,
+        "from": 1024,
+        "fullMs": 55620.3043,
+        "medianFrameMs": 179.41570000000002,
+        "newDetailMs": 47382.9323,
+        "p95FrameMs": 225.8794,
+        "resizedMs": 436.9538,
+        "to": 2048
+      },
+      "revised-down": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 117,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 74448896,
+          "readbackBytes": 66060288,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 19270.4649,
+        "firstFrameMs": 2939.7789,
+        "frames": 121,
+        "from": 2048,
+        "fullMs": 21229.196000000004,
+        "medianFrameMs": 176.862,
+        "newDetailMs": 19270.4649,
+        "p95FrameMs": 233.0866,
+        "resizedMs": 369.8939,
+        "to": 1024
+      },
+      "revised-4k": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 187,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 10,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 1405091840,
+          "readbackBytes": 1270874112,
+          "reusedInputBytes": 201326592,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 208416.6837,
+        "firstFrameMs": 3089.1000000000004,
+        "frames": 1536,
+        "from": 2,
+        "fullMs": 252565.5385,
+        "medianFrameMs": 157.7241,
+        "newDetailMs": 8959.6935,
+        "p95FrameMs": 271.835,
+        "resizedMs": 441.4663,
+        "to": 4096
+      }
+    },
+    "editorReverse": {
+      "published-down": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 19620.6668,
+        "firstFrameMs": 3211.6650999999997,
+        "frames": 98,
+        "from": 2048,
+        "fullMs": 21743.8724,
+        "medianFrameMs": 204.7239,
+        "newDetailMs": 19620.6668,
+        "p95FrameMs": 273.5948,
+        "resizedMs": 351.29290000000003,
+        "to": 1024
+      },
+      "revised-down": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 117,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 74448896,
+          "readbackBytes": 66060288,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 18401.034,
+        "firstFrameMs": 3080.3367000000003,
+        "frames": 140,
+        "from": 2048,
+        "fullMs": 20173.1719,
+        "medianFrameMs": 130.52079999999998,
+        "newDetailMs": 18401.034,
+        "p95FrameMs": 253.07190000000003,
+        "resizedMs": 372.92199999999997,
+        "to": 1024
+      }
+    },
+    "sidecars": {
+      "debug": {
+        "stages": [
+          "cold",
+          "unchanged",
+          "layout",
+          "sharedPng",
+          "independentPng",
+          "restart"
+        ],
+        "renders": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "queuedThumbnailJobs": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "eguiImageDeltas": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "newPersistentFiles": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "restartComparedWithFresh": 3,
+        "simulatedVisibilityThenDocumentSwitchAndReload": {
+          "renders": 1,
+          "tileUploads": 1,
+          "readyOnSwitch": true,
+          "readyOnReload": true
+        }
+      },
+      "release": {
+        "stages": [
+          "cold",
+          "unchanged",
+          "layout",
+          "sharedPng",
+          "independentPng",
+          "restart"
+        ],
+        "renders": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "queuedThumbnailJobs": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "eguiImageDeltas": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "newPersistentFiles": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "restartComparedWithFresh": 3,
+        "simulatedVisibilityThenDocumentSwitchAndReload": {
+          "renders": 1,
+          "tileUploads": 1,
+          "readyOnSwitch": true,
+          "readyOnReload": true
+        }
+      }
+    },
+    "bitmapDecoder": {
+      "debug": {
+        "width": 2048,
+        "height": 2048,
+        "channels": 1,
+        "depth": 16,
+        "samples": [
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59967,
+            "warmNs": 31600
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59943,
+            "warmNs": 36800
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 61358,
+            "warmNs": 2600
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 58740,
+            "warmNs": 24400
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59376,
+            "warmNs": 16100
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 49854,
+            "warmNs": 14000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 58555,
+            "warmNs": 24500
+          }
+        ],
+        "allU16SamplesMatched": true,
+        "warmReusedAllocation": true
+      },
+      "release": {
+        "width": 2048,
+        "height": 2048,
+        "channels": 1,
+        "depth": 16,
+        "samples": [
+          {
+            "encodedBytes": 931153,
+            "coldUs": 89591,
+            "warmNs": 8700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 89841,
+            "warmNs": 8500
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50646,
+            "warmNs": 1000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 51177,
+            "warmNs": 3700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50766,
+            "warmNs": 5700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 88259,
+            "warmNs": 1000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50828,
+            "warmNs": 10300
+          }
+        ],
+        "allU16SamplesMatched": true,
+        "warmReusedAllocation": true
+      }
+    },
+    "cancelledFilters": {
+      "dx12": {
+        "backend": "dx12",
+        "adapter": "Dx12 / NVIDIA GeForce GTX 1080",
+        "cancelledSubmissions": 8,
+        "retryMatched": true,
+        "stages": {
+          "before-open": {
+            "processKiB": {
+              "workingSet": 12516,
+              "peakWorkingSet": 12516,
+              "private": 6444
+            },
+            "gpuKiB": {
+              "dedicated": null,
+              "shared": null
+            }
+          },
+          "warm": {
+            "processKiB": {
+              "workingSet": 225864,
+              "peakWorkingSet": 225864,
+              "private": 416736
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "submitted": {
+            "processKiB": {
+              "workingSet": 226176,
+              "peakWorkingSet": 226176,
+              "private": 417168
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "drained-one": {
+            "processKiB": {
+              "workingSet": 226176,
+              "peakWorkingSet": 226176,
+              "private": 417168
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "drained-eight": {
+            "processKiB": {
+              "workingSet": 226420,
+              "peakWorkingSet": 226420,
+              "private": 415952
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "recovered": {
+            "processKiB": {
+              "workingSet": 230520,
+              "peakWorkingSet": 230520,
+              "private": 420060
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "closed": {
+            "processKiB": {
+              "workingSet": 200792,
+              "peakWorkingSet": 230540,
+              "private": 370360
+            },
+            "gpuKiB": {
+              "dedicated": 0,
+              "shared": 0
+            }
+          }
+        }
+      },
+      "vulkan": {
+        "backend": "vulkan",
+        "adapter": "Vulkan / NVIDIA GeForce GTX 1080",
+        "cancelledSubmissions": 8,
+        "retryMatched": true,
+        "stages": {
+          "before-open": {
+            "processKiB": {
+              "workingSet": 12512,
+              "peakWorkingSet": 12512,
+              "private": 6448
+            },
+            "gpuKiB": {
+              "dedicated": null,
+              "shared": null
+            }
+          },
+          "warm": {
+            "processKiB": {
+              "workingSet": 132404,
+              "peakWorkingSet": 132404,
+              "private": 345372
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "submitted": {
+            "processKiB": {
+              "workingSet": 132656,
+              "peakWorkingSet": 132656,
+              "private": 345708
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "drained-one": {
+            "processKiB": {
+              "workingSet": 132668,
+              "peakWorkingSet": 132668,
+              "private": 345720
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "drained-eight": {
+            "processKiB": {
+              "workingSet": 132692,
+              "peakWorkingSet": 132692,
+              "private": 345728
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "recovered": {
+            "processKiB": {
+              "workingSet": 136800,
+              "peakWorkingSet": 136800,
+              "private": 349848
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "closed": {
+            "processKiB": {
+              "workingSet": 131944,
+              "peakWorkingSet": 136864,
+              "private": 345444
+            },
+            "gpuKiB": {
+              "dedicated": 1092,
+              "shared": 7184
+            }
+          }
+        }
+      }
+    },
+    "testExecutables": {
+      "debug": {
+        "materialcraft_engine": "3f20d44d2983c7935315f7a45fce7205e6f3413a50a4d06947fac083a6ce6c3e",
+        "materialcraft_render": "a90e51dff4e56a4c882a0be530a5740ce4fc0a31bad36aa9188fc8c4496f91df",
+        "materialcraft_ui_egui": "5587d2ed23fb8b7e30eff4113ff118153ebfc940acfb58a8fd3f03c97dd0eff5"
+      },
+      "release": {
+        "materialcraft_engine": "a6b4d4d28292695c8573028cf93ef930e0ea24649dc319e16689a38f0fa77c5c",
+        "materialcraft_render": "d8a45a285636e051f79a052d3cc9fe319c4637f0f2fede1be234d1f28946226d",
+        "materialcraft_ui_egui": "828c91421b6c8bd918a4d92b415c86cfd74090f297de090c0752356930aeadaa"
+      }
+    },
+    "physicalComputeChecks": {
+      "debug-dx12": {
+        "passed": 7,
+        "failed": 0
+      },
+      "debug-vulkan": {
+        "passed": 7,
+        "failed": 0
+      },
+      "release-dx12": {
+        "passed": 7,
+        "failed": 0
+      },
+      "release-vulkan": {
+        "passed": 7,
+        "failed": 0
+      }
+    },
+    "nativeLibraryWheel": {
+      "debug": {
+        "observerSource": "a784765659ac733f0315440e0a233f139c744973",
+        "snapshotExeSha256": "51f428d56a41554152d417bf18c56b4540475948785674125fb88e4ec5b73af6",
+        "initialAndWarmupUploads": 4,
+        "warmWheelUploads": 0,
+        "unchangedReloadUploads": 0,
+        "documentSwitchUploads": 0,
+        "originalTextureAndAtlasRectRetained": true
+      },
+      "release": {
+        "observerSource": "a784765659ac733f0315440e0a233f139c744973",
+        "snapshotExeSha256": "7b9b8eb107bdc48a5cf2bb8fbe7add9855062a6ac79330734d35cde0f68e7f4e",
+        "initialAndWarmupUploads": 4,
+        "warmWheelUploads": 0,
+        "unchangedReloadUploads": 0,
+        "documentSwitchUploads": 0,
+        "originalTextureAndAtlasRectRetained": true
+      }
+    },
+    "conditions": {
+      "adapter": "NVIDIA GeForce GTX 1080",
+      "rayonWorkers": 8,
+      "powerPlan": "Balanced",
+      "editorRouting": "automatic Vulkan",
+      "editorOrder": [
+        "published-up",
+        "revised-up",
+        "revised-4k",
+        "published-4k",
+        "published-down",
+        "revised-down"
+      ],
+      "cpuBuildOrder": [
+        "original",
+        "release",
+        "candidate"
+      ],
+      "otherNativeBuildsDuringBricks": false,
+      "osFileCache": "uncontrolled",
+      "editorLibraryThumbnailPersistence": false,
+      "sidecarSource": "temporary SBS with a real shared PNG sidecar, an independent PNG and a local graph instance",
+      "editorReverseOrder": [
+        "revised-down",
+        "published-down"
+      ],
+      "editorReverseScope": "Both downsize samples completed before the operator redirected work to the application-wide review."
+    },
+    "lockedManifestWithSidecars": {
+      "original": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ],
+      "release": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ],
+      "candidate": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ]
+    }
+  },
+  "crossApplicationWorkflows": {
+    "samplesPerWarmEditorOrAccessPhase": 31,
+    "warmupBatches": 4,
+    "appSizePoints": [
+      1280,
+      800
+    ],
+    "catalogEntries": 869,
+    "stockSampleNodes": 8,
+    "recentFiles": 12,
+    "materialPreviewNodes": 336,
+    "materialChannels": 8,
+    "editorAndExportDuringNativeCompilation": false,
+    "sharedInspectionDuringNativeCompilation": true,
+    "host": [
+      "start 2026-12-10T13:39:23.6188443-05:00 cores 8 logical 16 freeKiB 27547800",
+      "end 2026-12-10T13:39:41.8186717-05:00"
+    ],
+    "editor": {
+      "before": {
+        "source": "be408589b0b8f8b3d19ca5306135d751c6ac63a3",
+        "executableSha256": "442c81d1c8553aa9d07e03d36f2e74de5a89f428211b054c5297a207875e0737",
+        "phases": {
+          "editor-step-12-recent": {
+            "medianUs": 162.2,
+            "p95Us": 173.688
+          },
+          "library-all-panel": {
+            "medianUs": 21587.5,
+            "p95Us": 35296.9
+          },
+          "library-search-panel": {
+            "medianUs": 5915.0,
+            "p95Us": 9366.3
+          },
+          "atomic-2d-panel": {
+            "medianUs": 7230.8,
+            "p95Us": 12244.0
+          },
+          "atomic-editor-frame": {
+            "medianUs": 66413.5,
+            "p95Us": 88859.0
+          },
+          "material-preview-key": {
+            "medianUs": 50.288,
+            "p95Us": 66.231
+          },
+          "material-preview-maps": {
+            "medianUs": 51.078,
+            "p95Us": 90.253
+          }
+        }
+      },
+      "after": {
+        "source": "929a9816777730783b07a48feded3f3b84bc5051",
+        "executableSha256": "84cb7e29e17146d4f563f8bd7ebd2d7f5260a77445e5629ee3d93321a5b276a2",
+        "phases": {
+          "editor-step-12-recent": {
+            "medianUs": 2.863,
+            "p95Us": 5.562
+          },
+          "library-all-panel": {
+            "medianUs": 18362.1,
+            "p95Us": 24957.1
+          },
+          "library-search-panel": {
+            "medianUs": 3934.1,
+            "p95Us": 4714.2
+          },
+          "atomic-2d-panel": {
+            "medianUs": 6967.7,
+            "p95Us": 8691.2
+          },
+          "atomic-editor-frame": {
+            "medianUs": 48676.8,
+            "p95Us": 64413.6
+          },
+          "material-preview-key": {
+            "medianUs": 1.041,
+            "p95Us": 1.588
+          },
+          "material-preview-maps": {
+            "medianUs": 0.434,
+            "p95Us": 0.881
+          }
+        }
+      }
+    },
+    "accessibility": {
+      "before": {
+        "source": "2fd088783c2ff7cceef80b9e5ae15361edfeac5b",
+        "executableSha256": "eb517b374eaeb0978a6043786bb32e551fd44c6970c6f098a0a7e519741cdbda",
+        "phases": {
+          "snapshot": {
+            "medianUs": 18669.4,
+            "p95Us": 27802.4,
+            "nodes": 20807,
+            "inspectedNames": 64
+          },
+          "names": {
+            "medianUs": 2331.9,
+            "p95Us": 4271.1,
+            "nodes": 20807,
+            "inspectedNames": 64
+          }
+        }
+      },
+      "after": {
+        "source": "35a832ca23f0b954ebf14c5ec97bef1b26c118b0",
+        "executableSha256": "297c98d5688ca8eff6b285110886cf2f8bde0e146004f203d16bd9b8ebade318",
+        "phases": {
+          "snapshot": {
+            "medianUs": 0.2,
+            "p95Us": 0.3,
+            "nodes": 20807,
+            "inspectedNames": 64
+          },
+          "names": {
+            "medianUs": 3.7,
+            "p95Us": 15.2,
+            "nodes": 20807,
+            "inspectedNames": 64
+          }
+        }
+      }
+    },
+    "precisionExports": {
+      "before": {
+        "png": {
+          "exportMs": 576.185,
+          "before": {
+            "workingSet": 279696,
+            "peakWorkingSet": 279696,
+            "private": 276424
+          },
+          "after": {
+            "workingSet": 279164,
+            "peakWorkingSet": 362180,
+            "private": 281276
+          },
+          "sha256": {
+            "Channels_data.png": "cb59be207bc53576f9b3cf52f2570cf85a44777be20423a656b09c6eaf371e37",
+            "Channels_paint.png": "b7c584adb0032e285cafb35dadcc2ae54bf0ce49890379664e7cadd4a204aae1"
+          }
+        },
+        "hdr": {
+          "exportMs": 1168.345,
+          "before": {
+            "workingSet": 278364,
+            "peakWorkingSet": 278364,
+            "private": 275592
+          },
+          "after": {
+            "workingSet": 279360,
+            "peakWorkingSet": 377636,
+            "private": 276248
+          },
+          "sha256": {
+            "Channels_data.hdr": "4f41ba57d1dc8d748bdfaec10a2fa12c659aed25ba62e0a4c26e1e4d426eb97c",
+            "Channels_paint.hdr": "e9bdce138fbfeaa0ab66e75d6afce9974ae674f7bc9aead8732f23f686e02b40"
+          }
+        },
+        "exr": {
+          "exportMs": 755.754,
+          "before": {
+            "workingSet": 279008,
+            "peakWorkingSet": 279008,
+            "private": 275820
+          },
+          "after": {
+            "workingSet": 283096,
+            "peakWorkingSet": 395696,
+            "private": 283612
+          },
+          "sha256": {
+            "Channels_data.exr": "3f95e2dc86a6caaaa2b4b06add067ba917cb59426961878bd429fbf8a7c22124",
+            "Channels_paint.exr": "a81d45b8d4974ac520e0881a83840d34d7b2f68345bab3d5a74cbede88ef5ef3"
+          }
+        }
+      },
+      "after": {
+        "png": {
+          "exportMs": 552.41,
+          "before": {
+            "workingSet": 292736,
+            "peakWorkingSet": 292736,
+            "private": 276244
+          },
+          "after": {
+            "workingSet": 300616,
+            "peakWorkingSet": 374264,
+            "private": 284536
+          },
+          "sha256": {
+            "Channels_data.png": "cb59be207bc53576f9b3cf52f2570cf85a44777be20423a656b09c6eaf371e37",
+            "Channels_paint.png": "b7c584adb0032e285cafb35dadcc2ae54bf0ce49890379664e7cadd4a204aae1"
+          }
+        },
+        "hdr": {
+          "exportMs": 1120.848,
+          "before": {
+            "workingSet": 278716,
+            "peakWorkingSet": 278716,
+            "private": 275540
+          },
+          "after": {
+            "workingSet": 279656,
+            "peakWorkingSet": 328776,
+            "private": 276156
+          },
+          "sha256": {
+            "Channels_data.hdr": "4f41ba57d1dc8d748bdfaec10a2fa12c659aed25ba62e0a4c26e1e4d426eb97c",
+            "Channels_paint.hdr": "e9bdce138fbfeaa0ab66e75d6afce9974ae674f7bc9aead8732f23f686e02b40"
+          }
+        },
+        "exr": {
+          "exportMs": 570.886,
+          "before": {
+            "workingSet": 278684,
+            "peakWorkingSet": 278684,
+            "private": 275396
+          },
+          "after": {
+            "workingSet": 280004,
+            "peakWorkingSet": 393848,
+            "private": 276556
+          },
+          "sha256": {
+            "Channels_data.exr": "3f95e2dc86a6caaaa2b4b06add067ba917cb59426961878bd429fbf8a7c22124",
+            "Channels_paint.exr": "a81d45b8d4974ac520e0881a83840d34d7b2f68345bab3d5a74cbede88ef5ef3"
+          }
+        }
+      }
+    },
+    "exportPrograms": {
+      "before": "2d6b479842a4413be6e0123d29a3868aaeccb777f14e6d8c4e77715e5761240d",
+      "after": "a329e33f058a2af62c75957a73275ef4a13ba93df8649d38fe13c29f09bb3617"
+    },
+    "beforeExportSource": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+    "afterExportSource": "929a9816777730783b07a48feded3f3b84bc5051",
+    "independentMergedLibrary": "b8c299587211efa43d6dc7891924670b997d75ed",
+    "sharedTestsSource": "95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+    "tests": {
+      "debug-checks": [
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 13,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 7,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 3,
+          "failed": 0
+        }
+      ],
+      "release-checks": [
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 13,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 7,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 3,
+          "failed": 0
+        }
+      ],
+      "debug-engine": [
+        {
+          "outcome": "ok",
+          "passed": 15,
+          "failed": 0
+        }
+      ],
+      "release-engine": [
+        {
+          "outcome": "ok",
+          "passed": 15,
+          "failed": 0
+        }
+      ]
+    },
+    "pair": [
+      "app 929a9816777730783b07a48feded3f3b84bc5051 shared 95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+      "studio_lighting_reaches_the_displayed_cube exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 9.33s",
+      "material_assignment_previews_outputs_and_survives_function_editing exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 22.70s"
+    ],
+    "sharedChecks": [
+      "source 95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+      "debug tests exit=0 test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 981 filtered out; finished in 33.23s",
+      "release tests exit=0 test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 981 filtered out; finished in 1.70s",
+      "clippy exit=0",
+      "fmt exit=0"
+    ],
+    "appChecks": [
+      "source 929a9816777730783b07a48feded3f3b84bc5051",
+      "fmt 0",
+      "layers 0",
+      "clippy 0",
+      "wasm 0"
+    ],
+    "afterExportVersion": "materialcraft-cli 0.5.0 (929a981 2026-12-10)"
   }
 }
