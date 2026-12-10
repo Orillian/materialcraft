@@ -536,7 +536,7 @@ foreach ($variant in 'before', 'after', 'after', 'before') {
 
 ### Pair the two drafts locally
 
-Start with the application checkout on draft #400. The patch redirects its shared crates to a sibling checkout of craft-libs #7139 at `f410c5d301ca84c2e1abeef65c45a079a3c3fc95`. The native observer passes a frame timer to the graph and its nodes. The paired build uses egui `c4550042e06a4bb43b2c453464b21e247e295dff`. Its lockfile has SHA-256 `2850a31c961804d3a684f03300b65cba7a57e7fa3e59e3004ca925d9fc381430` with LF line endings. Use the historical recipe to reproduce the Windows figures above. [Local pairing patch](windows-local-pair.patch) · [Recipe for the published Windows measurements](https://github.com/storytold/materialcraft/blob/86c5345f847cc01de3e268d815d75b3ac07ba51c/docs/optimization/windows.md#pair-the-two-drafts-locally)
+Start with the application checkout on draft #400. The patch redirects its shared crates to a sibling checkout of craft-libs #7139 at `f63253b74bbbdcaf8c6f6d92762929689a6ea31d`. The native observer passes a frame timer to the graph and its nodes. The paired build uses egui `c4550042e06a4bb43b2c453464b21e247e295dff`. Its lockfile has SHA-256 `2850a31c961804d3a684f03300b65cba7a57e7fa3e59e3004ca925d9fc381430` with LF line endings. Use the historical recipe to reproduce the Windows figures above. [Local pairing patch](windows-local-pair.patch) · [Recipe for the published Windows measurements](https://github.com/storytold/materialcraft/blob/86c5345f847cc01de3e268d815d75b3ac07ba51c/docs/optimization/windows.md#pair-the-two-drafts-locally)
 
 ```powershell
 $comparison = Join-Path $evidence 'paired-source'
@@ -544,7 +544,7 @@ New-Item -ItemType Directory -Force $comparison | Out-Null
 $appPair = Join-Path $comparison 'MaterialCraft'
 git -C $root worktree add --detach $appPair HEAD
 git -C $libsRepository fetch https://github.com/storytold/craft-libs.git refs/pull/7139/head
-git -C $libsRepository worktree add --detach (Join-Path $comparison 'craft-libs') f410c5d301ca84c2e1abeef65c45a079a3c3fc95
+git -C $libsRepository worktree add --detach (Join-Path $comparison 'craft-libs') f63253b74bbbdcaf8c6f6d92762929689a6ea31d
 git -C $appPair apply --check --unidiff-zero "$root/docs/optimization/windows-local-pair.patch"
 git -C $appPair apply --unidiff-zero "$root/docs/optimization/windows-local-pair.patch"
 Push-Location $appPair
@@ -571,7 +571,7 @@ The TextureCraft review covered the merged work around #1000 through #1059, incl
 | Failure | Change and verification |
 | --- | --- |
 | Failure to allocate an upload buffer | MaterialCraft Blur and Warp and the shared filter worker now return control to the CPU caller when a mapped upload fails. The shared filter tests exercise a refused upload and a succeeding retry. MaterialCraft tests compare stored channels after device loss. [TextureCraft #1040](https://github.com/storytold/texturecraft/pull/1040) |
-| Concurrent headless GL work | A shared EGL context could abort the process when two workers made it current. Each shared-library GL worker now opens an independent instance. The process keeps EGL initialized across workers, which also prevents a reproduced NVIDIA driver crash during concurrent Vulkan adapter discovery. All 75 GPU crate tests passed concurrently on Mesa GLES and on NVIDIA Vulkan. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
+| Concurrent headless GL work | A shared EGL context could abort the process when two workers made it current. Each shared-library GL worker now opens an independent instance. The process keeps EGL initialized and serializes adapter discovery to avoid a reproduced NVIDIA driver crash when EGL setup overlaps Vulkan enumeration. All 75 tests passed on Mesa GLES and Lavapipe, and on three consecutive runs each with NVIDIA Vulkan and the mixed Vulkan/GL configuration. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
 | Export to a Windows network path | The automation workspace and shared staged publisher preserve the full UNC path of the open parent. The Windows executables exercised create, replace, collision and cleanup under Wine. The application test below also accepts a real writable share. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
 
 MaterialCraft's 3D preview shades its mesh on the CPU. Its compute pipelines use the default Vulkan heap policy and have no persistent pipeline cache. The large bake-mesh upload, custom Linux heap threshold and shared on-disk pipeline cache fixes in TextureCraft have no corresponding code path here. [Linux Vulkan startup](https://github.com/storytold/texturecraft/pull/1035) · [Bake-mesh staging](https://github.com/storytold/texturecraft/pull/1037) · [Pipeline cache](https://github.com/storytold/texturecraft/pull/1038)
