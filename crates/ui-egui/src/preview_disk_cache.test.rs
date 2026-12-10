@@ -1,4 +1,7 @@
+use super::super::{LibrarySource, LibraryThumb};
 use super::*;
+use craft_ui::primitives::{Revision, ThumbRender, ThumbRequest, ThumbSource};
+use std::cell::Cell;
 
 const SIDE: u32 = 8;
 
@@ -11,6 +14,19 @@ fn cache(root: &Path) -> PreviewDiskCache {
 
 fn pixels() -> Vec<u8> {
     (0..SIDE * SIDE * 4).map(|i| i as u8).collect()
+}
+
+struct CountedSource<'a>(LibrarySource, &'a Cell<usize>);
+
+impl ThumbSource<LibraryThumb> for CountedSource<'_> {
+    fn revision(&self, key: &LibraryThumb, request: &ThumbRequest) -> Revision {
+        self.0.revision(key, request)
+    }
+
+    fn render(&self, key: &LibraryThumb, request: &ThumbRequest) -> ThumbRender {
+        self.1.set(self.1.get() + 1);
+        self.0.render(key, request)
+    }
 }
 
 #[test]
@@ -351,16 +367,16 @@ fn running_preview_observes_limits_changed_during_its_render() {
 
 #[test]
 fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
-    use super::super::{LibraryThumb, Thumbs};
+    use super::super::Thumbs;
     use craft_host::queue::Priority;
-    use craft_ui::primitives::{TextureState, ThumbRequest, ThumbnailOptions, Thumbnails};
+    use craft_ui::primitives::{TextureState, ThumbnailOptions, Thumbnails};
     use materialcraft_engine::{
         NodeLibrary,
         core::{Graph, Package, Resource, Value},
         execute, formats,
         image::Image,
     };
-    use std::{cell::Cell, sync::Arc};
+    use std::sync::Arc;
 
     fn write_bitmap(root: &Path, name: &str, invert: bool) {
         let image = Image::gray(16, 16, |x, _| if invert { 1.0 - x as f32 / 16.0 } else { x as f32 / 16.0 });
@@ -417,14 +433,14 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     let mut session = materialcraft_engine::new_session();
     let ctx = egui::Context::default();
     let jobs = Arc::new(craft_host::ManualJobs::new());
-    let store = Thumbnails::in_context(&ctx, "sidecar-tiles", ThumbnailOptions::new().lanes(3).jobs(jobs.clone()));
+    let store = Thumbnails::in_context(&ctx, "sidecar-tiles", ThumbnailOptions::new().lanes(1).jobs(jobs.clone()));
     let keys = GRAPHS.map(|graph| LibraryThumb::Graph { package: PACKAGE.into(), graph: graph.into() });
     let mut thumbs = Thumbs::default();
     thumbs.enable_persistence(Default::default());
     let show_tiles = |library: &Arc<NodeLibrary>| {
-        let source = thumbs.library_source(library);
+        let requested = Cell::new(0);
+        let source = CountedSource(thumbs.library_source(library), &requested);
         let mut deltas = Vec::new();
-        let mut queued = 0;
         for _ in 0..10 {
             let mut ready = Vec::new();
             let mut frame = ctx.run_ui(Default::default(), |ui| {
@@ -437,12 +453,10 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
             deltas.extend(frame.textures_delta.set.iter().map(|(id, changes)| (*id, changes.len())));
             // This headless frame records each upload in lieu of a renderer consuming it
             frame.textures_delta.clear();
-            while jobs.run_next() {
-                queued += 1;
-            }
+            jobs.run_all();
             if ready.len() == keys.len() {
                 let uploads = deltas.iter().filter(|(id, _)| ready.contains(id)).map(|(_, count)| count).sum::<usize>();
-                return (queued, uploads);
+                return (requested.get(), uploads);
             }
         }
         panic!("visible library tiles never settled");
@@ -519,22 +533,10 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
 
 #[test]
 fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
-    use super::super::{LibrarySource, LibraryThumb, Thumbs};
+    use super::super::Thumbs;
     use craft_host::queue::Priority;
-    use craft_ui::primitives::{Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
-    use std::cell::Cell;
+    use craft_ui::primitives::{TextureState, ThumbnailOptions, Thumbnails};
     use std::sync::Arc;
-
-    struct Counted<'a>(LibrarySource, &'a Cell<usize>);
-    impl ThumbSource<LibraryThumb> for Counted<'_> {
-        fn revision(&self, key: &LibraryThumb, request: &ThumbRequest) -> Revision {
-            self.0.revision(key, request)
-        }
-        fn render(&self, key: &LibraryThumb, request: &ThumbRequest) -> ThumbRender {
-            self.1.set(self.1.get() + 1);
-            self.0.render(key, request)
-        }
-    }
 
     let mut session = materialcraft_engine::new_session();
     let thumbs = Thumbs::default();
@@ -547,7 +549,7 @@ fn library_scroll_document_switch_and_reload_share_one_texture_without_disk() {
     let tile_uploads = Cell::new(0);
     let tile_id = Cell::new(None);
     let frame_for_tile = |session: &materialcraft_engine::Session, visible: bool| {
-        let source = Counted(thumbs.library_source(&session.library), &renders);
+        let source = CountedSource(thumbs.library_source(&session.library), &renders);
         let mut ready = false;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
             if !visible {
