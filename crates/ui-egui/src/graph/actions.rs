@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 /// Reports whether a graph command is available for the active editor and its parameters.
 pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> Option<bool> {
     let target = super::editor_target::EditorTarget::resolve(app);
-    let refs = match target {
+    let refs = || match target {
         super::editor_target::EditorTarget::Material => app.graph.selected_wire_refs(),
         super::editor_target::EditorTarget::Function => app.function_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
         super::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
@@ -19,7 +19,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         super::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref().map(|editor| materialcraft_engine::SelectionTarget::Pattern(editor.node)),
         super::editor_target::EditorTarget::Material => None,
     };
-    if let Some(enabled) = super::wire_actions::enabled(app, command, &refs, selection_target.as_ref()) {
+    if let Some(enabled) = super::wire_actions::enabled(app, command, refs, selection_target.as_ref()) {
         return Some(enabled);
     }
     let selected = match target {

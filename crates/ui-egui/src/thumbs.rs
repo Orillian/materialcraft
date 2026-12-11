@@ -50,8 +50,6 @@ pub struct NodeThumb {
 pub struct NodeFace<'a> {
     /// The cooked output.
     pub image: &'a Image,
-    /// A preview cook may occupy the shared pixel workers.
-    pub cook_running: bool,
 }
 
 impl NodeFace<'_> {
@@ -68,18 +66,13 @@ impl ThumbSource<NodeThumb> for NodeFace<'_> {
 
     fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
         let side = request.side.clamp(1, NODE_FACE_SIDE);
-        let fits = self.image.width().max(self.image.height()) <= side;
-        if fits && !self.cook_running {
+        if self.image.width().max(self.image.height()) <= side {
             return ThumbRender::Ready(node_thumbnail::native_size(self.image));
         }
 
         let image = self.image.clone();
         ThumbRender::Later(Box::new(move |cancel| {
-            let picture = if fits {
-                (!cancel.is_cancelled()).then(|| node_thumbnail::native_size(&image))
-            } else {
-                node_thumbnail::render(&image, side, &|| cancel.is_cancelled())
-            };
+            let picture = node_thumbnail::render(&image, side, &|| cancel.is_cancelled());
             Ok(picture.map_or(LoadedPicture::Blank, LoadedPicture::Image))
         }))
     }
@@ -365,7 +358,7 @@ mod tests {
         let request = |image: &Image, cook| {
             let mut state = TextureState::Missing;
             let _ = ctx.run_ui(Default::default(), |ui| {
-                state = NodeFace { image, cook_running: false }.state(ui.ctx(), &store, &NodeThumb { cook, port: 0 });
+                state = NodeFace { image }.state(ui.ctx(), &store, &NodeThumb { cook, port: 0 });
             });
             state
         };
@@ -400,21 +393,22 @@ mod tests {
         let request = ThumbRequest::for_cell(96.0, 1.0);
         for phase in [0, 10] {
             let image = Image::gray(2048, 2048, |x, _| f32::from(u8::from(x % 64 == phase)));
-            let run = |cook_running| {
-                let ThumbRender::Later(job) = (NodeFace { image: &image, cook_running }).render(&key, &request) else {
+            let queued = || {
+                let ThumbRender::Later(job) = (NodeFace { image: &image }).render(&key, &request) else {
                     panic!("the graph frame must only enqueue the full reduction");
                 };
-                let LoadedPicture::Image(picture) = job(&Cancel::new()).unwrap() else { panic!("missing face") };
-                picture
+                job
             };
-            let picture = run(false);
-            assert_eq!(picture, run(true));
+            let cancelled = Cancel::new();
+            cancelled.cancel();
+            assert!(matches!(queued()(&cancelled).unwrap(), LoadedPicture::Blank));
+            let LoadedPicture::Image(picture) = queued()(&Cancel::new()).unwrap() else { panic!("missing face") };
             let mean = picture.pixels.iter().map(|p| f64::from(p.r())).sum::<f64>() / picture.pixels.len() as f64;
             assert!((mean - 255.0 / 64.0).abs() < 0.5, "stripe phase {phase} averaged {mean}");
         }
 
         let strip = Image::gray(4096, 2, |_, y| y as f32);
-        let face = NodeFace { image: &strip, cook_running: false };
+        let face = NodeFace { image: &strip };
         let ThumbRender::Later(job) = face.render(&key, &ThumbRequest::for_cell(4096.0, 1.0)) else { panic!("missing reduction") };
         let LoadedPicture::Image(picture) = job(&Cancel::new()).unwrap() else { panic!("missing strip") };
         assert_eq!(picture.size, [NODE_FACE_SIDE as usize, 2]);

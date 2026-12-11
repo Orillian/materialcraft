@@ -128,7 +128,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &PatternEditor, com
         return Some(true);
     }
     let target = materialcraft_engine::SelectionTarget::Pattern(editor.node);
-    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, &editor.selected_wire_refs(app), Some(&target)) {
+    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), Some(&target)) {
         return Some(enabled && editor.current(app).is_some());
     }
     materialcraft_engine::selection_commands::enabled_for(

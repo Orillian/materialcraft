@@ -49,12 +49,17 @@ fn can_swap(app: &MaterialCraftApp, wires: &[WireRef], target: Option<&materialc
 }
 
 /// Reports whether a wire command can run for the current selection.
-pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, refs: &[WireRef], target: Option<&materialcraft_engine::SelectionTarget>) -> Option<bool> {
+pub(crate) fn enabled(
+    app: &MaterialCraftApp,
+    command: &str,
+    refs: impl FnOnce() -> Vec<WireRef>,
+    target: Option<&materialcraft_engine::SelectionTarget>,
+) -> Option<bool> {
     match command {
-        "graph.wire.swap" => Some(can_swap(app, refs, target)),
-        "graph.wire.delete" => Some(!refs.is_empty()),
-        "edit.delete" if !refs.is_empty() => Some(true),
-        "edit.deleteRelink" if !refs.is_empty() && !matches!(target, Some(materialcraft_engine::SelectionTarget::Pattern(_))) => Some(true),
+        "graph.wire.swap" => Some(can_swap(app, &refs(), target)),
+        "graph.wire.delete" => Some(!refs().is_empty()),
+        "edit.deleteRelink" if matches!(target, Some(materialcraft_engine::SelectionTarget::Pattern(_))) => None,
+        "edit.delete" | "edit.deleteRelink" => (!refs().is_empty()).then_some(true),
         _ => None,
     }
 }

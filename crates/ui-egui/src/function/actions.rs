@@ -12,7 +12,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
         );
     }
     let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
-    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, &editor.selected_wire_refs(app), target.as_ref()) {
+    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), target.as_ref()) {
         return Some(enabled && editor.current(app).is_some());
     }
 

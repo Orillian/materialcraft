@@ -181,6 +181,9 @@ impl GraphView {
 
     /// The wires selected, as references, in the order they were picked; ids not on screen last frame drop out.
     pub(crate) fn selected_wire_refs(&self) -> Vec<WireRef> {
+        if self.selected_wires.items.is_empty() {
+            return Vec::new();
+        }
         // One pass over the wires, so a large selection does not search them once per id
         let live: std::collections::HashMap<u64, &WireRef> = self.wires.iter().map(|(wire, _)| (wire_id(wire), wire)).collect();
         self.selected_wires.items.iter().filter_map(|id| live.get(id).map(|wire| (*wire).clone())).collect()

@@ -75,6 +75,9 @@ impl PatternEditor {
     /// The selected wires, as references, in the order they were picked (the refs need the graph, which the editor
     /// does not hold); an id no live wire has drops out.
     pub(crate) fn selected_wire_refs(&self, app: &MaterialCraftApp) -> Vec<WireRef> {
+        if self.selected_wires.items.is_empty() {
+            return Vec::new();
+        }
         let Some(graph) = self.current(app) else { return Vec::new() };
         let live = wires(graph);
         self.selected_wires.items.iter().filter_map(|id| live.iter().find(|wire| wire_id(&wire.wire) == *id)).map(|wire| wire.wire.clone()).collect()
