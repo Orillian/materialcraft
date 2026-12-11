@@ -2,6 +2,7 @@ use craft_texture::Image;
 use materialcraft_core::{BaseParameter, Graph, OutputFormat, SizeMode, Value};
 use materialcraft_eval::Cooked;
 use materialcraft_nodes::BitmapColorSpace;
+use materialcraft_nodes::image_storage::ImageStorage;
 use serde_json::Value as J;
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -69,7 +70,7 @@ impl MaterialOptions {
                 {
                     options.input_formats.insert(id.clone(), format);
                 }
-                remaining = remaining.checked_sub(std::mem::size_of_val(image.data())).ok_or_else(|| invalid("decoded image inputs exceed 1 GiB".into()))?;
+                remaining = remaining.checked_sub(image.float_plane_bytes()).ok_or_else(|| invalid("decoded image inputs exceed 1 GiB".into()))?;
                 options.inputs.insert(id.clone(), image);
             }
         }

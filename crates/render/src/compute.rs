@@ -11,6 +11,7 @@ use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::atomic::{BlurAxis, BlurExecution, BlurExecutor, GrayFilter, WarpSampling};
+use materialcraft_nodes::image_storage::ImageStorage;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -55,7 +56,7 @@ impl BlurExecutor for NativeFilters {
             || !w.is_power_of_two()
             || !h.is_power_of_two()
             || w.max(h) > craft_texture::MAX_SIDE
-            || size_of_val(image.data()) > MAX_PLANE_BYTES
+            || image.float_plane_bytes() > MAX_PLANE_BYTES
             || passes.is_empty()
             || !passes.iter().all(|axis| axis.supports_normalized_window(if axis.horizontal { w } else { h }))
         {
@@ -74,7 +75,7 @@ impl BlurExecutor for NativeFilters {
                     && image.width().is_power_of_two()
                     && image.height().is_power_of_two()
                     && image.width().max(image.height()) <= craft_texture::MAX_SIDE
-                    && size_of_val(image.data()) <= MAX_PLANE_BYTES
+                    && image.float_plane_bytes() <= MAX_PLANE_BYTES
             })
             || !sampling.step.iter().all(|v| v.is_finite())
         {
@@ -93,7 +94,7 @@ impl BlurExecutor for NativeFilters {
             || !grid.width().is_power_of_two()
             || !grid.height().is_power_of_two()
             || grid.width().max(grid.height()) > craft_texture::MAX_SIDE
-            || size_of_val(grid.data()) > MAX_PLANE_BYTES
+            || grid.float_plane_bytes() > MAX_PLANE_BYTES
             || !inputs.iter().all(|image| image.is_gray() && image.integer_sampling() && (image.width(), image.height()) == (grid.width(), grid.height()))
         {
             return None;

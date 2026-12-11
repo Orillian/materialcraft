@@ -1,6 +1,7 @@
 //! Image operations shared by many nodes: Gaussian blur, Euclidean distance transform, slopes,
 //! color space helpers and blend modes.
 
+use crate::image_storage::ImageStorage;
 use craft_texture::{Image, Kind, Limits};
 use rayon::prelude::*;
 
@@ -48,7 +49,7 @@ fn limits_for(src: &Image) -> Limits {
     let mut limits = Limits::default();
     limits.max_side = limits.max_side.max(src.width()).max(src.height());
     limits.max_pixels = limits.max_pixels.max(u64::from(src.width()) * u64::from(src.height()));
-    limits.max_bytes = limits.max_bytes.max(size_of_val(src.data()) as u64);
+    limits.max_bytes = limits.max_bytes.max(src.float_plane_bytes() as u64);
     limits
 }
 

@@ -4,7 +4,8 @@ use super::{
 };
 use craft_texture::Image;
 use materialcraft_nodes::atomic::{BlurExecution, GrayFilter};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use materialcraft_nodes::image_storage::{ImageStorage, pixel_allocation};
+use std::{collections::HashMap, time::Instant};
 use wgpu::BufferUsages as Usage;
 
 impl BlurDevice {
@@ -13,8 +14,8 @@ impl BlurDevice {
         self.release_expired_inputs();
         let device = &self.opened.device;
         let limits = device.limits();
-        let plane_bytes = size_of_val(grid.data()) as u64;
-        let largest = inputs.iter().fold(plane_bytes, |largest, image| largest.max(size_of_val(image.data()) as u64));
+        let plane_bytes = grid.float_plane_bytes() as u64;
+        let largest = inputs.iter().fold(plane_bytes, |largest, image| largest.max(image.float_plane_bytes() as u64));
         if filters.is_empty()
             || largest > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size)
             || grid.width().max(grid.height()).div_ceil(WORKGROUP_SIDE) > limits.max_compute_workgroups_per_dimension
@@ -43,9 +44,10 @@ impl BlurDevice {
         let mut distinct = HashMap::new();
         let mut bytes = 0;
         for (index, image) in inputs.iter().enumerate().filter(|(i, _)| uses[*i] != 0) {
-            if let std::collections::hash_map::Entry::Vacant(entry) = distinct.entry(Arc::as_ptr(image.shared_data())) {
+            let backing = pixel_allocation(image).0;
+            if let std::collections::hash_map::Entry::Vacant(entry) = distinct.entry(backing.as_ptr().cast::<()>()) {
                 entry.insert(index);
-                bytes += u64::from(image.width()) * u64::from(image.height()) * size_of::<f32>() as u64;
+                bytes += image.float_plane_bytes() as u64;
                 if bytes > budget {
                     return None;
                 }
@@ -67,6 +69,18 @@ impl BlurDevice {
             }
         }
 
+        // Packed codes are normalized. Check every new float input before uploading any plane
+        for &index in distinct.values() {
+            let image = inputs[index];
+            if cancelled()
+                || (!pixel_allocation(image).2
+                    && self.resident(image).is_none()
+                    && !image.data().iter().all(|v| v.to_bits() <= 1.0_f32.to_bits() && !v.is_subnormal()))
+            {
+                return None;
+            }
+        }
+
         let mut input_upload_bytes = 0;
         let mut reused_input_bytes = 0;
         let mut buffers: Vec<Option<wgpu::Buffer>> = Vec::with_capacity(uses.len());
@@ -75,7 +89,7 @@ impl BlurDevice {
                 buffers.push(None);
                 continue;
             }
-            let prior = *distinct.get(&Arc::as_ptr(image.shared_data()))?;
+            let prior = *distinct.get(&pixel_allocation(image).0.as_ptr().cast::<()>())?;
             if prior != index {
                 let alias: &Option<wgpu::Buffer> = buffers.get(prior)?;
                 buffers.push(alias.clone());
@@ -85,11 +99,10 @@ impl BlurDevice {
                 reused_input_bytes += existing.size();
                 existing.clone()
             } else {
-                // Some adapters flush subnormal samples before applying displacement or opacity
-                if !image.data().iter().all(|v| v.to_bits() <= 1.0_f32.to_bits() && !v.is_subnormal()) || cancelled() {
+                if cancelled() {
                     return None;
                 }
-                input_upload_bytes += size_of_val(image.data()) as u64;
+                input_upload_bytes += image.float_plane_bytes() as u64;
                 super::initialized_buffer(device, "Grayscale filter input", Usage::STORAGE | Usage::COPY_SRC, bytemuck::cast_slice(image.data()))?
             };
             buffers.push(Some(input));

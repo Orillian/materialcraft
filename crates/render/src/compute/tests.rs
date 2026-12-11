@@ -4,6 +4,40 @@ use materialcraft_nodes::{CookContext, find, output_precision, resolve_params};
 use std::collections::BTreeMap;
 
 #[test]
+fn declined_filters_leave_input_storage_unchanged() {
+    use craft_texture::{ImageError, Limits};
+    use materialcraft_nodes::image_storage::pixel_allocation;
+
+    // Packed-capable craft-texture provides the inherent constructor. The released pin uses the float reference
+    trait FloatFixture {
+        fn from_unorm8(w: u32, h: u32, kind: Kind, bytes: Vec<u8>, limits: &Limits) -> Result<Image, ImageError>;
+    }
+    impl FloatFixture for Image {
+        fn from_unorm8(w: u32, h: u32, kind: Kind, bytes: Vec<u8>, limits: &Limits) -> Result<Image, ImageError> {
+            let values: Vec<_> = bytes.into_iter().map(|v| f32::from(v) / 255.0).collect();
+            Ok(Image::from_data(w, h, kind, values, limits)?.with_integer_sampling(true))
+        }
+    }
+
+    let limits = Limits::default();
+    let codes = vec![29; 32 * 16];
+    let images: [Image; 3] = std::array::from_fn(|_| Image::from_unorm8(32, 16, Kind::Gray, codes.clone(), &limits).unwrap());
+    let expected = <Image as FloatFixture>::from_unorm8(32, 16, Kind::Gray, codes, &limits).unwrap();
+    let before = images.each_ref().map(|image| pixel_allocation(image).1);
+    let executor = NativeFilters::default();
+    let sampling = WarpSampling { step: [0.25, 0.0], tiling: [false, true], destination: OutputFormat::U16 };
+    let axis = BlurAxis { reach: 7.25, horizontal: true, tile: true };
+    let switch = GrayFilter::Switch { foreground: 0, background: 0, opacity: 0.5, destination: OutputFormat::U16 };
+
+    assert!(executor.execute(&images[0], &[axis], OutputFormat::U16, None).is_none());
+    assert!(executor.directional_warp(&images[1], &images[1], sampling, None).is_none());
+    assert!(executor.gray_filters(&[&images[2]], &[switch, switch], None).is_none());
+
+    assert_eq!(images.each_ref().map(|image| pixel_allocation(image).1), before);
+    assert_eq!(images[0], expected);
+}
+
+#[test]
 #[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
     let executor = NativeFilters { force: true, ..Default::default() };

@@ -133,8 +133,11 @@ codecs and driver allocations. Closing the last package releases cook history. T
 starts with the session's configured limit and GPU preference.
 
 The editor saves these controls under **Edit → Preferences → General → Cooker**. In the CLI and
-confined MCP server the command sets the current session. Native callers use automatic selection
-when GPU filters are allowed. Switching them off releases the session's device when outstanding
+confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
+default. CLI batches, the editor and native servers automatically select eligible GPU filters and
+can reuse the device across cooks. Set `MATERIALCRAFT_COMPUTE=auto` to enable that selection for
+one command, `gpu` to prefer eligible filters even on smaller jobs, or `cpu` to force CPU cooking.
+An unavailable device falls back to the CPU. Disabling GPU filters releases the session's device when outstanding
 work finishes. Already computed, compatible outputs stay reusable. The browser uses CPU filters.
 
 ### Synthetic input

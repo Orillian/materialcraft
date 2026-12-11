@@ -232,18 +232,20 @@ def replay(cli, root, sizes, repeats, reference, require_gpu, require_cpu, sweep
             return run("batch", script)
 
         batch(atomic, nodes, mixed)
-        routes = ["base", "cpu", "gpu", "auto"] if paired_baseline else [None]
+        routes = ["base", "default", "cpu", "gpu", "auto"] if paired_baseline else [None]
         for n in range(repeats):
             for offset in range(len(routes)):
                 route = routes[(n + offset) % len(routes)]
                 env = os.environ.copy()
                 if route:
                     env.pop("MATERIALCRAFT_COMPUTE", None)
-                    if route in ("gpu", "cpu"):
+                    if route in ("gpu", "cpu", "auto"):
                         env["MATERIALCRAFT_COMPUTE"] = route
                 binary = baseline_cli if route == "base" else cli
                 result, elapsed, rss = run("cook", atomic, "--full", binary=binary, env=env)
                 assert all(node["error"] is None for node in result["nodes"])
+                if route in ("default", "cpu"):
+                    assert all(node["backend"] != "gpu" for node in result["nodes"])
                 print(json.dumps({"size": size, "work": "atomic", "run": n, "route": route,
                                   "wall_ms": elapsed, "peak_kib": rss, **result}), flush=True)
 
@@ -324,7 +326,7 @@ if __name__ == "__main__":
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--sizes", type=int, nargs="+", default=[512, 1024, 2048])
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--paired-baseline", action="store_true", help="rotate original, candidate CPU, GPU-preferred and automatic CLI processes for cold atomic timings")
+    parser.add_argument("--paired-baseline", action="store_true", help="rotate original and candidate default, CPU, GPU-preferred and automatic CLI processes for cold atomic timings")
     parser.add_argument("--reference", type=Path, help="compare every staged PNG to a pinned CPU JSONL replay")
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--require-gpu", action="store_true", help="require both filters to have dispatched on each cold mixed cook")

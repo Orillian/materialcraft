@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use craft_texture::Image;
 use materialcraft_nodes::BitmapColorSpace;
+use materialcraft_nodes::image_storage::{ImageStorage, pixel_allocation};
 
 const DEFAULT_LIMIT_BYTES: usize = 128 << 20;
 const MAX_ENTRIES: usize = 128;
@@ -11,7 +12,8 @@ type ImageKey = (u64, BitmapColorSpace);
 
 /// Decoded bitmaps are expendable: resources and active cooks own their source and output data.
 pub(crate) struct DecodedImages {
-    images: HashMap<ImageKey, (Image, u64)>,
+    // Each entry records its last use and its reservation so eviction returns exactly what admission charged
+    images: HashMap<ImageKey, (Image, u64, usize)>,
     resources: HashSet<u64>,
     pending: HashMap<ImageKey, Arc<OnceLock<Option<Image>>>>,
     bytes: usize,
@@ -54,41 +56,43 @@ impl DecodedImages {
 
     fn get(&mut self, key: &ImageKey) -> Option<Image> {
         self.tick = self.tick.saturating_add(1);
-        self.images.get_mut(key).map(|(image, used)| {
+        self.images.get_mut(key).map(|(image, used, _)| {
             *used = self.tick;
             image.clone()
         })
     }
 
     fn insert(&mut self, key: ImageKey, image: Image) {
-        if let Some((old, _)) = self.images.remove(&key) {
-            self.bytes = self.bytes.saturating_sub(bytes(&old));
+        if let Some((_, _, reserved)) = self.images.remove(&key) {
+            self.bytes -= reserved;
         }
 
-        let size = bytes(&image);
+        // A caller can ask for floats after a cache hit. Reserve room for that view without creating it
+        let (_, resident, can_expand) = pixel_allocation(&image);
+        let reservation = if can_expand { resident.saturating_add(image.float_plane_bytes()) } else { resident };
 
         // A large decode can serve its current cook without occupying the persistent cache
-        if size == 0 || size > self.limit {
+        if reservation == 0 || reservation > self.limit {
             return;
         }
 
-        while self.bytes > self.limit - size || self.images.len() >= MAX_ENTRIES {
-            let Some(key) = self.images.iter().min_by_key(|(_, (_, used))| *used).map(|(key, _)| *key) else { break };
-            if let Some((old, _)) = self.images.remove(&key) {
-                self.bytes = self.bytes.saturating_sub(bytes(&old));
+        while self.bytes > self.limit - reservation || self.images.len() >= MAX_ENTRIES {
+            let Some(key) = self.images.iter().min_by_key(|(_, (_, used, _))| *used).map(|(key, _)| *key) else { break };
+            if let Some((_, _, reserved)) = self.images.remove(&key) {
+                self.bytes -= reserved;
             }
         }
 
         self.tick = self.tick.saturating_add(1);
-        self.images.insert(key, (image, self.tick));
-        self.bytes += size;
+        self.images.insert(key, (image, self.tick, reservation));
+        self.bytes += reservation;
     }
 
     pub fn retain_resources(&mut self, hashes: HashSet<u64>) {
         self.images.retain(|(hash, _), _| hashes.contains(hash));
         self.pending.retain(|(hash, _), _| hashes.contains(hash));
         self.resources = hashes;
-        self.bytes = self.images.values().map(|(image, _)| bytes(image)).sum();
+        self.bytes = self.images.values().map(|(_, _, reserved)| reserved).sum();
     }
 
     pub fn clear(&mut self) {
@@ -99,15 +103,25 @@ impl DecodedImages {
     }
 }
 
-fn bytes(image: &Image) -> usize {
-    image.data().len().saturating_mul(size_of::<f32>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use craft_texture::Kind;
     use std::sync::Arc;
+
+    #[test]
+    fn spare_pixel_capacity_counts_against_the_decoded_image_budget() {
+        let key = (9, BitmapColorSpace::Linear);
+        let mut pixels = Vec::with_capacity(1024);
+        pixels.resize(16, 0.5);
+        let image = Image::from_data(4, 4, Kind::Gray, pixels, &craft_texture::Limits::default()).unwrap();
+        let cache = Mutex::new(DecodedImages::new(128));
+        cache.lock().unwrap().retain_resources(HashSet::from([key.0]));
+
+        let decoded = DecodedImages::decode(&cache, key, || Some(image)).unwrap();
+        assert_eq!(decoded.get_gray(0, 0, false), 0.5);
+        assert!(DecodedImages::decode(&cache, key, || None).is_none());
+    }
 
     #[test]
     fn a_failed_decode_can_retry_and_retired_in_flight_results_stay_with_the_worker() {

@@ -2,7 +2,8 @@ use super::{blur_submission::BlurSubmission, blur_windows::BlurWindows};
 use craft_gpu_device::{Opened, Preference, Request};
 use craft_texture::Image;
 use materialcraft_nodes::atomic::{BlurAxis, BlurExecution};
-use std::sync::{Arc, Weak};
+use materialcraft_nodes::image_storage::{ImageStorage, pixel_allocation};
+use std::sync::Weak;
 use std::time::Instant;
 
 pub(super) const WORKGROUP_SIDE: u32 = 8;
@@ -45,8 +46,8 @@ pub(super) struct BlurDevice {
     pub(super) normalized: wgpu::Buffer,
     pub(super) warp_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) switch_pipeline: Option<wgpu::ComputePipeline>,
-    last: Option<(Weak<Vec<f32>>, wgpu::Buffer)>,
-    warp_inputs: Vec<(Weak<Vec<f32>>, wgpu::Buffer)>,
+    last: Option<(Weak<dyn Send + Sync>, wgpu::Buffer)>,
+    warp_inputs: Vec<(Weak<dyn Send + Sync>, wgpu::Buffer)>,
 }
 
 impl BlurDevice {
@@ -140,7 +141,7 @@ impl BlurDevice {
     }
 
     pub(super) fn resident(&self, image: &Image) -> Option<&wgpu::Buffer> {
-        let backing = Arc::downgrade(image.shared_data());
+        let backing = pixel_allocation(image).0;
         self.last.iter().chain(&self.warp_inputs).find(|(owner, _)| owner.ptr_eq(&backing)).map(|(_, buffer)| buffer)
     }
 
@@ -148,7 +149,7 @@ impl BlurDevice {
         // The executor already bounds each input plane. Keep the last distinct pair for the next warp at any eligible size
         self.warp_inputs.clear();
         for (image, buffer) in [source, map] {
-            let backing = Arc::downgrade(image.shared_data());
+            let backing = pixel_allocation(image).0;
             if self.warp_inputs.iter().all(|(owner, _)| !owner.ptr_eq(&backing)) {
                 self.warp_inputs.push((backing, buffer));
             }
@@ -177,7 +178,7 @@ impl BlurDevice {
         };
         let submitted = job.submitted;
         let (stored, buffer, device_pass_ms) = job.finish(&self.opened, grid.width(), grid.height(), grid.kind(), cancelled)?;
-        self.last = Some((Arc::downgrade(stored.shared_data()), buffer));
+        self.last = Some((pixel_allocation(&stored).0, buffer));
         stats.device_pass_ms = device_pass_ms;
         stats.submit_to_host_ms = submitted.elapsed().as_secs_f64() * 1000.0;
         Some((stored, stats))
@@ -189,7 +190,7 @@ impl BlurDevice {
         }
 
         let (width, height) = (image.width(), image.height());
-        let bytes = size_of_val(image.data()) as u64;
+        let bytes = image.float_plane_bytes() as u64;
         let limits = self.opened.device.limits();
         let max_level = |axis: &BlurAxis| {
             let length = if axis.horizontal { width } else { height };
@@ -206,11 +207,11 @@ impl BlurDevice {
 
         self.release_expired_inputs();
         let resident = self.resident(image);
-        // Caller-supplied planes can carry the integer sampler flag with non-normalized data.
-        // Decline before allocating scratch or disturbing the last completed device result.
-        if resident.is_none() && !image.data().iter().all(|value| (0.0..=1.0).contains(value)) {
+        // Caller-supplied float planes can carry the integer sampler flag with non-normalized data
+        if cancelled() || (resident.is_none() && !pixel_allocation(image).2 && !image.data().iter().all(|value| (0.0..=1.0).contains(value))) {
             return None;
         }
+
         let device = &self.opened.device;
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as Usage;

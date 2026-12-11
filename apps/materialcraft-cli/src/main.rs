@@ -59,6 +59,10 @@ USAGE:
 
 <input> is an .sbs, .mcraft, .mcmat or `sample` (the built-in atomic sample). Packages save as native SBS. --set gives a graph input a value
 (JSON, e.g. `--set roughness=0.4 --set tint=\"#aa7744\"`) before cooking. See docs/control-protocol.md.
+
+Single commands cook on the CPU by default. Batches and servers select eligible GPU filters automatically.
+Set MATERIALCRAFT_COMPUTE=auto to enable automatic selection for one command, gpu to prefer eligible GPU
+filters even on smaller jobs, or cpu to force CPU cooking.
 ";
 
 /// (name, flags taking a value, bare flags)
@@ -152,15 +156,6 @@ fn version() -> String {
     } else {
         format!("materialcraft-cli {} ({short} {date})", materialcraft_engine::VERSION)
     }
-}
-
-/// A headless session on `input` (an .sbs package, or `sample`), with local file access
-fn open(input: &str) -> Result<Headless, String> {
-    let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
-    if input != "sample" {
-        h.load(input).map_err(|e| e.to_string())?;
-    }
-    Ok(h)
 }
 
 fn print(v: &Value) {
@@ -257,6 +252,22 @@ fn main() {
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
+    let open = |input: &str| -> Result<Headless, String> {
+        let mut session = Headless::default_session();
+
+        // A batch can reuse its device. A single command pays for opening and dropping it
+        if cmd != "batch" {
+            session.cook_resources.gpu_filters = matches!(std::env::var("MATERIALCRAFT_COMPUTE").as_deref(), Ok("gpu" | "auto"));
+        }
+
+        let mut h = Headless::new(session, Filesystem::TrustedLocal);
+        if input != "sample" {
+            h.load(input).map_err(|e| e.to_string())?;
+        }
+
+        Ok(h)
+    };
+
     match cmd {
         "info" => {
             let input = a.pos(0, "<input>")?;
@@ -310,7 +321,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "new" => {
             let tpl = a.pos(0, "<template>")?;
             let out = a.pos(1, "<out.sbs>")?;
-            let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
+            let mut h = open("sample")?;
             h.command_run("file.newPackage", json!({"name": a.get("--name").unwrap_or("Untitled package")})).map_err(|e| e.to_string())?;
             h.command_run("file.new", json!({"template": tpl, "size": a.num::<u64>("--size")?.unwrap_or(1024), "name": a.get("--name")}))
                 .map_err(|e| e.to_string())?;
