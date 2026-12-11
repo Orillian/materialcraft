@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Runs adapter-required correctness tests in coverage CI, which installs Mesa Vulkan.
+compute-adapter-tests = []
+
 [dependencies]
 materialcraft-core = { workspace = true }
 materialcraft-geom = { workspace = true }

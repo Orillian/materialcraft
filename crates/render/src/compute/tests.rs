@@ -4,7 +4,7 @@ use materialcraft_nodes::{CookContext, find, output_precision, resolve_params};
 use std::collections::BTreeMap;
 
 #[test]
-#[ignore = "requires an admitted compute adapter"]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
     let executor = NativeFilters { force: true, ..Default::default() };
     let plane = |stride: u16| Image::gray(256, 256, |x, y| f32::from(((y * 256 + x) as u16).wrapping_mul(stride)) / 65535.0).with_integer_sampling(true);
@@ -28,7 +28,7 @@ fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
 }
 
 #[test]
-#[ignore = "requires an admitted compute adapter"]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback() {
     use materialcraft_core::Value;
     let executor = NativeFilters { force: true, ..Default::default() };
@@ -103,7 +103,7 @@ fn an_isolated_warp_stays_on_cpu_and_the_next_demand_finishes_device_selection()
 }
 
 #[test]
-#[ignore = "requires an admitted compute adapter"]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
     use materialcraft_core::Value;
     use materialcraft_nodes::atomic::directional_warp_with;
@@ -180,7 +180,7 @@ fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
 // Generated channel patterns are original to this test. The ignored replay requires a
 // real GPU compute submission and fails on a missing adapter
 #[test]
-#[ignore = "requires compute dispatch on a physical or software adapter"]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires compute dispatch on a physical or software adapter")]
 fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss() {
     let executor = NativeFilters { force: true, ..Default::default() };
     let mut input = Image::generate(64, 32, Kind::Color, |x, y| {

@@ -17,6 +17,7 @@ jobs:
   sonarcloud:
     uses: storytold/craft-common-actions/.github/workflows/sonarcloud.yml@main
     with:
+      cargo-features: materialcraft-render/compute-adapter-tests
       python-coverage-source: docs/optimization
       python-coverage-script: docs/optimization/test_replay_tools.py
     secrets: inherit
