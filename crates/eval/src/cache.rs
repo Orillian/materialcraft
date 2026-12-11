@@ -1,3 +1,4 @@
+use crate::expandable_plane::{ExpandablePlane, allocation};
 use crate::{NodeOutput, ResolvedBaseParameters};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ pub struct Cache {
     recency: VecDeque<(u64, u64)>,
     // Each reference is owned by an entry, so a live plane address cannot be recycled
     plane_refs: HashMap<usize, usize>,
+    expandable: HashMap<usize, ExpandablePlane>,
     // A large export must not displace a displayed plane merely because two keys share low bits.
     live: HashMap<u64, crate::weak_outputs::WeakOutputs>,
     live_order: VecDeque<u64>,
@@ -46,6 +48,7 @@ impl Cache {
             entries: HashMap::new(),
             recency: VecDeque::new(),
             plane_refs: HashMap::new(),
+            expandable: HashMap::new(),
             live: HashMap::new(),
             live_order: VecDeque::new(),
             bytes: 0,
@@ -57,7 +60,7 @@ impl Cache {
     }
 
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.bytes + self.expandable.values().map(|plane| plane.growth().0).sum::<usize>()
     }
 
     /// Apply a new history budget without discarding newer results that still fit.
@@ -66,6 +69,7 @@ impl Cache {
         if bytes == 0 {
             self.clear();
         } else {
+            self.refresh_storage();
             self.trim(MAX_ENTRIES);
         }
     }
@@ -87,6 +91,7 @@ impl Cache {
         self.entries.clear();
         self.recency.clear();
         self.plane_refs.clear();
+        self.expandable.clear();
         self.live.clear();
         self.live_order.clear();
         self.input_hashes.clear();
@@ -114,11 +119,11 @@ impl Cache {
         let mut standalone = local;
         let mut planes = Vec::new();
         for plane in outputs.iter().flat_map(NodeOutput::planes) {
-            let id = Arc::as_ptr(plane.shared_data()) as usize;
-            if !planes.iter().any(|&(other, _)| id == other) {
-                let bytes = plane.shared_data().capacity().saturating_mul(size_of::<f32>());
+            let (owner, bytes, can_grow) = allocation(plane);
+            let id = owner.as_ptr().cast::<()>() as usize;
+            if !planes.iter().any(|&(other, _, _)| id == other) {
                 standalone = standalone.saturating_add(bytes);
-                planes.push((id, bytes));
+                planes.push((id, bytes, can_grow.then(|| plane.clone())));
             }
         }
         self.remove(key);
@@ -133,10 +138,13 @@ impl Cache {
 
         // Claim the new entry's references before evicting a bridge that shares its plane
         self.bytes += local;
-        for (id, bytes) in planes {
+        for (id, bytes, growing) in planes {
             let refs = self.plane_refs.entry(id).or_default();
             if *refs == 0 {
                 self.bytes += bytes;
+                if let Some(image) = growing {
+                    self.expandable.insert(id, ExpandablePlane { image, charged: bytes });
+                }
             }
             *refs += 1;
         }
@@ -144,6 +152,19 @@ impl Cache {
         self.tick = self.tick.saturating_add(1);
         self.entries.insert(key, (entry, local, self.tick));
         self.touch(key);
+    }
+
+    /// Charge any float views opened by other owners since the last cook or budget change.
+    pub(crate) fn refresh_storage(&mut self) {
+        self.expandable.retain(|_, plane| {
+            let (extra, can_grow) = plane.growth();
+            self.bytes += extra;
+            plane.charged += extra;
+            can_grow
+        });
+        if self.bytes > self.cap {
+            self.trim(MAX_ENTRIES);
+        }
     }
 
     fn touch(&mut self, key: u64) {
@@ -189,7 +210,8 @@ impl Cache {
         self.bytes -= local;
         let mut seen = Vec::new();
         for plane in entry.values.iter().flat_map(NodeOutput::planes) {
-            let id = Arc::as_ptr(plane.shared_data()) as usize;
+            let (owner, bytes, _) = allocation(plane);
+            let id = owner.as_ptr().cast::<()>() as usize;
             if seen.contains(&id) {
                 continue;
             }
@@ -198,7 +220,7 @@ impl Cache {
                 *refs -= 1;
                 if *refs == 0 {
                     self.plane_refs.remove(&id);
-                    self.bytes -= plane.shared_data().capacity() * size_of::<f32>();
+                    self.bytes -= self.expandable.remove(&id).map_or(bytes, |plane| plane.charged);
                 }
             }
         }

@@ -6,6 +6,24 @@ fn output(side: u32) -> Arc<Vec<NodeOutput>> {
 }
 
 #[test]
+fn separately_wrapped_float_images_share_the_capacity_charge_and_fingerprint() {
+    let mut samples = Vec::with_capacity(64);
+    samples.extend([0.5; 16]);
+    let samples = Arc::new(samples);
+    let charge = samples.capacity() * size_of::<f32>();
+    let image = || Image::from_data(4, 4, Kind::Gray, samples.clone(), &craft_texture::Limits::default()).unwrap();
+    let history = std::sync::Mutex::new(Cache::new(charge));
+    let left = image();
+    let right = image();
+    assert_eq!(crate::cache_key::image_key(&left, &history), crate::cache_key::image_key(&right, &history));
+    let mut cache = history.into_inner().unwrap();
+    cache.put(1, Arc::new(vec![NodeOutput::Image(left)]), None);
+    cache.put(2, Arc::new(vec![NodeOutput::Image(right)]), None);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.bytes(), charge);
+}
+
+#[test]
 fn oversized_results_are_not_retained_or_allowed_to_flush_useful_entries() {
     let mut cache = Cache::new(64);
     cache.put(1, output(4), None);

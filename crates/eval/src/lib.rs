@@ -9,6 +9,7 @@ pub use cook_observer::CookObserver;
 mod branch_schedule;
 mod cook_reuse;
 mod cooked;
+mod expandable_plane;
 mod external_image;
 mod graph_digest;
 mod graph_digests;
@@ -43,6 +44,7 @@ mod value_input_label;
 
 pub use cache::Cache;
 pub use cooked::Cooked;
+pub use expandable_plane::resident_floats;
 pub use graph_calls::{cook, cook_with_slices};
 pub use graph_execution::graph_output_size;
 pub use graph_output::{output_usage, outputs};

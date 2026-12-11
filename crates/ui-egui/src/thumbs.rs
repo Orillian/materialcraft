@@ -4,9 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use craft_behavior::PixelSize;
 use craft_host::queue::Cancel;
-use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails, thumb_image};
+use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
 use materialcraft_engine::NodeLibrary;
@@ -22,20 +21,9 @@ pub struct Thumbs {
     clear_epoch: u64,
 }
 
-/// A cooked graph image as an egui thumbnail, in its stored display space.
-pub fn color_image(img: &Image, side: u32) -> ColorImage {
-    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
-    if img.width().is_multiple_of(side) && img.height().is_multiple_of(side) {
-        // Integer reductions use the texture's area average, including fine details between texel centres
-        let small = img.resize(side, side, true);
-        return ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true));
-    }
-    // A node face's small bilinear pass can sample directly on the UI thread while the graph's pixel workers are busy
-    let scale = 1.0 / side as f32;
-    thumb_image(PixelSize::new(side, side), side, |x, y| {
-        img.sample((x as f32 + 0.5) * scale, (y as f32 + 0.5) * scale, true).map(crate::graph_pixels::stored_byte)
-    })
-}
+#[path = "node_thumbnail.rs"]
+mod node_thumbnail;
+pub use node_thumbnail::color_image;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "preview_cache_settings.rs"]
@@ -43,27 +31,6 @@ mod preview_cache_settings;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "preview_disk_cache.rs"]
 mod preview_disk_cache;
-
-/// Use the parallel resizer when the graph has no live cook. During a cook, use
-/// direct sampling for non-integral reductions so node faces need not wait for the pixel workers.
-/// Integral reductions still use area averaging in either case.
-fn node_face_image(img: &Image, side: u32, cook_running: bool) -> ColorImage {
-    if cook_running {
-        return color_image(img, side);
-    }
-    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
-    let small = img.resize(side, side, true);
-    ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true))
-}
-
-#[cfg(test)]
-#[test]
-fn node_face_has_the_same_pixels_during_and_after_a_cook() {
-    let image = Image::gray(2048, 2048, |x, y| ((x + y) % 256) as f32 / 255.0);
-    for side in [64, 96] {
-        assert_eq!(node_face_image(&image, side, false), node_face_image(&image, side, true));
-    }
-}
 
 /// The key of a node output's picture: the cook hash and the output port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +41,7 @@ pub struct NodeThumb {
     pub port: usize,
 }
 
-/// A node output's image as a thumbnail source: it renders `ThumbRender::Ready` on the UI thread.
+/// A cooked node output. Large reductions use the thumbnail store’s existing job queue.
 pub struct NodeFace<'a> {
     /// The cooked output.
     pub image: &'a Image,
@@ -89,7 +56,17 @@ impl ThumbSource<NodeThumb> for NodeFace<'_> {
     }
 
     fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
-        ThumbRender::Ready(node_face_image(self.image, request.side, self.cook_running))
+        let side = request.side;
+        let source_pixels = u64::from(self.image.width()) * u64::from(self.image.height());
+        let face_pixels = u64::from(side) * u64::from(side);
+        if source_pixels <= face_pixels && !self.cook_running {
+            return ThumbRender::Ready(color_image(self.image, side));
+        }
+
+        let image = self.image.clone();
+        ThumbRender::Later(Box::new(move |cancel| {
+            Ok(node_thumbnail::render(&image, side, &|| cancel.is_cancelled()).map_or(LoadedPicture::Blank, LoadedPicture::Image))
+        }))
     }
 }
 
@@ -227,7 +204,10 @@ fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture
 impl Thumbs {
     /// The store of node output pictures, kept in the context.
     pub fn nodes(&self, ctx: &egui::Context) -> Thumbnails<NodeThumb> {
-        Thumbnails::in_context(ctx, "materialcraft-node-thumbs", ThumbnailOptions::new().max_side(96))
+        let options = ThumbnailOptions::new().max_side(96).lanes(usize::from(!cfg!(target_arch = "wasm32")));
+        #[cfg(not(target_arch = "wasm32"))]
+        let options = options.jobs(craft_host::default_jobs());
+        Thumbnails::in_context(ctx, "materialcraft-node-thumbs", options)
     }
 
     /// The store of the library's pictures, kept in the context: one render at a time, so the foreground cook keeps
@@ -361,6 +341,26 @@ fn render_native(id: &str, side: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_large_faces_use_the_queue_and_keep_fine_detail_at_the_normal_cap() {
+        let key = NodeThumb { cook: 1, port: 0 };
+        let request = ThumbRequest::for_cell(96.0, 1.0);
+        for phase in [0, 10] {
+            let image = Image::gray(2048, 2048, |x, _| f32::from(u8::from(x % 64 == phase)));
+            let run = |cook_running| {
+                let ThumbRender::Later(job) = (NodeFace { image: &image, cook_running }).render(&key, &request) else {
+                    panic!("the graph frame must only enqueue the full reduction");
+                };
+                let LoadedPicture::Image(picture) = job(&Cancel::new()).unwrap() else { panic!("missing face") };
+                picture
+            };
+            let picture = run(false);
+            assert_eq!(picture, run(true));
+            let mean = picture.pixels.iter().map(|p| f64::from(p.r())).sum::<f64>() / picture.pixels.len() as f64;
+            assert!((mean - 255.0 / 64.0).abs() < 0.5, "stripe phase {phase} averaged {mean}");
+        }
+    }
 
     #[test]
     fn large_node_faces_keep_fine_alternating_detail_and_alpha() {

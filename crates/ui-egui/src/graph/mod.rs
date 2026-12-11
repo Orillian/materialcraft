@@ -4,6 +4,7 @@ pub(crate) mod add_node_menu;
 pub(crate) mod annotations;
 pub(crate) mod canvas;
 mod canvas_events;
+mod canvas_topology;
 mod context_menu;
 #[cfg(test)]
 mod frames;

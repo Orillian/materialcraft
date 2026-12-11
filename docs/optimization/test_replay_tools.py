@@ -279,7 +279,8 @@ class ReplayToolsTests(unittest.TestCase):
                 self.assertEqual(identifiers, ["view.previewSize"] + expected * 2
                                  + ([] if maps_only else ["graph.cook"]))
                 results = []
-                for idx, step in enumerate(steps):
+                cook_number = 0
+                for step in steps:
                     if step["id"] == "file.export":
                         self.assertEqual(step["params"]["depth"], 16)
                         out = Path(step["params"]["dir"])
@@ -289,9 +290,13 @@ class ReplayToolsTests(unittest.TestCase):
                             value = i + int(defect == "different" and size == 2 and i == 0)
                             depth = 8 if defect == "depth" and size == 2 and i == 0 else 16
                             (out / f"map{i}.png").write_bytes(png(size, value, depth))
-                    results.append({"nodes": [{"error": "fixture cook" if defect == "node" else None,
-                                               "cached": idx == len(steps) - 1, "backend": "gpu"}],
-                                    "ms": 2.0, "gpuOperations": 1, "gpuDispatches": 2})
+                    if step["id"] == "graph.cook":
+                        cook_number += 1
+                        results.append({"nodes": [{"error": "fixture cook" if defect == "node" and cook_number == 1 else None,
+                                                   "cached": cook_number == 3, "backend": "gpu"}],
+                                        "ms": float(cook_number), "gpuOperations": cook_number, "gpuDispatches": 2 * cook_number})
+                    else:
+                        results.append({"completed": step["id"]})
                 if defect != "empty-process":
                     stdout.write(json.dumps({"failed": "fixture step" if defect == "step" else None,
                                              "results": results}).encode())
@@ -306,7 +311,11 @@ class ReplayToolsTests(unittest.TestCase):
 
         self.assertNotIn("GPU dispatches", run("original", maps_only=True))
         receipt = run("repeat", reference=original)
-        self.assertIn("3 repeat: 2.0 ms, 1/1 cached", receipt)
+        self.assertEqual(receipt.splitlines()[1:], [
+            f"{label}: {index}.0 ms, {int(index == 3)}/1 cached, 1 top-level GPU nodes, "
+            f"completed GPU operations including instances: {index}, {2 * index} GPU dispatches"
+            for index, label in enumerate(("2", "3", "3 repeat"), start=1)
+        ])
         self.assertEqual(len(json.loads((original / "hashes.json").read_text())), 18)
         for defect, error in [("different", "2/map0.png"), ("depth", "16-bit PNG"),
                               ("missing", "nine material outputs"), ("node", "fixture cook"),
@@ -336,14 +345,15 @@ class ReplayToolsTests(unittest.TestCase):
                 self.assertEqual(argv[0], "fixture-only")
                 if argv[1] == "publish":
                     project, portable = map(Path, argv[2:4])
-                    write_package(portable, None if defect == "missing-resource" else read_package(project))
+                    self.assertEqual(project, case / "bound.mcraft")
+                    write_package(portable, None if defect == "missing-material-resource" else (case / "a.png").read_bytes())
                     return b"{}"
                 self.assertEqual(argv[1], "batch")
                 recipe = json.loads(Path(argv[2]).read_text())
                 source = Path(recipe["open"])
                 if recipe["save"]:
                     self.assertEqual(source.name, "mixed.mcraft")
-                    write_package(Path(recipe["save"]), (case / "a.png").read_bytes())
+                    write_package(Path(recipe["save"]), None if defect == "missing-project-resource" else (case / "a.png").read_bytes())
                 else:
                     last = recipe["steps"][-1]["params"]
                     stage = Path(last["dir"]).name
@@ -383,7 +393,7 @@ class ReplayToolsTests(unittest.TestCase):
             self.assertEqual(json.loads(receipt.getvalue())["work"], "embedded-bitmap")
 
         exercise()
-        for defect in ("missing-resource", "undo-drift"):
+        for defect in ("missing-project-resource", "missing-material-resource", "undo-drift"):
             with self.subTest(defect=defect), self.assertRaises(AssertionError):
                 exercise(defect)
 
@@ -428,6 +438,12 @@ class ReplayToolsTests(unittest.TestCase):
             self.assertEqual(calls[:3], [("view.previewSize", {"size": 64}),
                                          ("package_open", "mixed.mcraft"),
                                          ("view.previewSize", {"size": 2048})])
+            self.assertEqual(calls[3:], [
+                ("graph.select", {"ids": [9]}), ("graph.cook", {}), ("graph.cook", {}),
+                ("graph.node.move", {"ids": [9], "by": [20, 40]}), ("graph.cook", {}),
+                ("graph.node.param", {"id": 9, "param": "intensity", "value": 5.375}), ("graph.cook", {}),
+                ("edit.undo", {}), ("graph.cook", {}),
+            ])
             self.assertEqual(reads, 25)
             self.assertEqual(means["cold"], means["moved"])
             self.assertNotEqual(means["cold"][7], means["edited"][7])

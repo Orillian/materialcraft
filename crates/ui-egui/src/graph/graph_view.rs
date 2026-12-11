@@ -6,6 +6,9 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
+    pub(super) material_view: Option<craft_behavior::CanvasView>,
+    pub(super) material_positions: Vec<Rect>,
     /// Bumped while nothing has the keyboard and the pointer rests over the canvas (with Tab opening the search): the
     /// change of the canvas's shown key makes it take the keyboard, as main's canvas did.
     pub(crate) hover_focus: u64,
@@ -198,6 +201,7 @@ impl GraphView {
         wires: Vec<(WireRef, [Pos2; 4])>,
         (frames, comments, pins): AnnotationRects,
     ) {
+        self.material_view = None;
         self.view = view;
         self.rects = rects;
         self.ports = ports;
@@ -230,6 +234,9 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            material_topology: None,
+            material_view: None,
+            material_positions: Vec::new(),
             hover_focus: 0,
             inspected_node: None,
             search: None,

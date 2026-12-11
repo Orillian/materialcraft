@@ -35,8 +35,11 @@ pub(crate) async fn cook_graph<'a>(
     let Some(graph) = package.graphs.get(graph_index) else { return cooked };
 
     let (generation, cache_enabled) = {
-        let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let generation = *calls.history_generation.get_or_init(|| history.generation);
+        let mut history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = *calls.history_generation.get_or_init(|| {
+            history.refresh_storage();
+            history.generation
+        });
         (generation, history.enabled() && generation == history.generation)
     };
     let variables = graph_variables(graph, options);

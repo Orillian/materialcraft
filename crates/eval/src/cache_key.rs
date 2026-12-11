@@ -5,28 +5,37 @@ use materialcraft_core::Package;
 use materialcraft_core::{Node, Value};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 const MAX_INPUT_FINGERPRINTS: usize = 128;
 
 pub(crate) fn image_key(image: &Image, cache: &Mutex<Cache>) -> u64 {
-    let buffer_id = Arc::as_ptr(image.shared_data()) as usize;
+    let (buffer, _, can_expand) = crate::expandable_plane::allocation(image);
+    let buffer_id = buffer.as_ptr().cast::<()>() as usize;
     let shape = (image.width(), image.height(), image.channels());
     let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let generation = history.generation;
-    if let Some(key) = history
-        .input_hashes
-        .get(&buffer_id)
-        .and_then(|saved| saved.buffer.upgrade().filter(|data| Arc::ptr_eq(data, image.shared_data()) && saved.shape == shape).map(|_| saved.key))
-    {
+    if let Some(key) = history.input_hashes.get(&buffer_id).and_then(|saved| (saved.shape == shape && saved.buffer.ptr_eq(&buffer)).then_some(saved.key)) {
         return key ^ hash_of(&image.integer_sampling());
     }
 
     drop(history);
     let mut hasher = DefaultHasher::new();
-    (shape, image.data().len()).hash(&mut hasher);
-    for value in image.data() {
-        value.to_bits().hash(&mut hasher);
+    let channels = image.channels();
+    let samples = image.width() as usize * image.height() as usize * channels;
+    (shape, samples).hash(&mut hasher);
+    if can_expand {
+        for y in 0..image.height() {
+            for x in 0..image.width() {
+                for value in &image.get(i64::from(x), i64::from(y), false)[..channels] {
+                    value.to_bits().hash(&mut hasher);
+                }
+            }
+        }
+    } else {
+        for value in image.data() {
+            value.to_bits().hash(&mut hasher);
+        }
     }
 
     let key = hasher.finish();
@@ -41,7 +50,7 @@ pub(crate) fn image_key(image: &Image, cache: &Mutex<Cache>) -> u64 {
         }
     }
 
-    cache.input_hashes.insert(buffer_id, crate::input_fingerprint::InputFingerprint { buffer: Arc::downgrade(image.shared_data()), shape, key });
+    cache.input_hashes.insert(buffer_id, crate::input_fingerprint::InputFingerprint { buffer, shape, key });
     key ^ hash_of(&image.integer_sampling())
 }
 

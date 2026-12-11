@@ -2,6 +2,8 @@
 
 The native Windows review compares the original CPU build, the published draft and the revised release. It includes editor delivery, preview-cache validation, physical GPU routing, process memory and all nine Bricks map hashes. [Windows measurements](windows.md)
 
+MaterialCraft #400 uses the released craft-libs revision `b8c29958`. The application cache, thumbnail queue, graph editor changes and the app’s Vulkan/DX12 filter measurements apply to that configuration. The shared display-device worker, packed U8/U16 filter outputs, warm GPU uploads, widget geometry cache and EXR streaming measurements used a locally paired build of #7139. Those gains reach the shipping app when it adopts the merged library revision and corresponding APIs. The display-device worker also requires Storytold egui `c4550042` or later. [Library results](https://github.com/storytold/craft-libs/pull/7139#issuecomment-7601963766)
+
 The [project workflow review](workflows.md) covers library loading, undo and autosave snapshots, foreground scheduling and multi-map export.
 
 On the 12-node, 2048² preview, an unchanged cook went from **1,449 ms and 12 evaluations to 0.10 ms and 12 cache hits**. Editing the second filter took 174 ms on the refactored CPU path and 44 ms under automatic routing, down from 1,459 ms. Only Directional Blur and its output bridge ran. The Normal branch stayed cached. These are engine completion times through the shipping CLI with a retained preview. The native editor and full-size export measurements below include their own delivery costs. [Samples](samples.jsonl) · [Replay](replay.py)

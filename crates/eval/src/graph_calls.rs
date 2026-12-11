@@ -149,6 +149,7 @@ pub(crate) async fn cook_with_digests(
         options
     };
     let mut cooked = calls.drive(cook_graph(package, index, options, cache, &calls), cache).await;
+    cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refresh_storage();
     cooked.gpu_work = work.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     cooked
 }

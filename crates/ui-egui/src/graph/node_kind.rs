@@ -3,7 +3,7 @@
 use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
-    primitives::{Draw, IconSpec, Priority, TextRun, ThumbRequest},
+    primitives::{Draw, IconSpec, Priority, TextRun, ThumbRequest, Thumbnails},
     style::{Corners, DataColor, StyleCx, SurfaceKind},
 };
 use materialcraft_engine::{
@@ -11,6 +11,7 @@ use materialcraft_engine::{
     eval::Port,
 };
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use crate::{
     MaterialCraftApp,
@@ -45,8 +46,8 @@ pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHead
 pub(crate) struct MaterialKind {
     title: String,
     def: String,
-    ins: Vec<Port>,
-    outs: Vec<Port>,
+    ins: Arc<[Port]>,
+    outs: Arc<[Port]>,
     footer: Option<String>,
     tooltip: Option<String>,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
@@ -123,7 +124,7 @@ impl MaterialKind {
     }
 
     /// Build the graph face from a node and the evaluated port lists.
-    pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Vec<Port>, outs: Vec<Port>) -> Self {
+    pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>) -> Self {
         let result = crate::cook::display_node(app, node.id);
         let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
         let graph = app.session.graph().ok();
@@ -152,7 +153,7 @@ impl MaterialKind {
     }
 
     /// Request a node picture only when the graph builds its visible row.
-    pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId) {
+    pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId, store: &Thumbnails<NodeThumb>) {
         self.texture.get_or_init(|| {
             if !super::node_style::shows_preview(&self.outs) {
                 return None;
@@ -161,7 +162,7 @@ impl MaterialKind {
             let image = result.outputs.first()?.as_image()?;
             let key = NodeThumb { cook: result.key, port: 0 };
             let face = NodeFace { image, cook_running: app.cooker.running() };
-            let state = app.thumbs.nodes(ctx).state(ctx, &face, &key, &ThumbRequest::for_cell(NODE_W, ctx.pixels_per_point()), Priority::VISIBLE);
+            let state = store.state(ctx, &face, &key, &ThumbRequest::for_cell(NODE_W, ctx.pixels_per_point()), Priority::VISIBLE);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }
