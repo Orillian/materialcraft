@@ -587,18 +587,11 @@ The TextureCraft review covered the merged work around #1000 through #1059, incl
 | --- | --- |
 | Failure to allocate an upload buffer | MaterialCraft Blur and Warp and the shared filter worker now return control to the CPU caller when a mapped upload fails. The shared filter tests exercise a refused upload and a succeeding retry. MaterialCraft tests compare stored channels after device loss. [TextureCraft #1040](https://github.com/storytold/texturecraft/pull/1040) |
 | Concurrent headless GL work | A shared EGL context could abort the process when two workers made it current. Each shared-library GL worker now opens an independent instance. The process keeps EGL initialized and serializes adapter discovery to avoid a reproduced NVIDIA driver crash when EGL setup overlaps Vulkan enumeration. All 75 tests passed on Mesa GLES and Lavapipe, and on three consecutive runs each with NVIDIA Vulkan and the mixed Vulkan/GL configuration. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
-| Export to a Windows network path | The automation workspace and shared staged publisher preserve the full UNC path of the open parent. The Windows executables exercised create, replace, collision and cleanup under Wine. The application test below also accepts a real writable share. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
+| Export to a Windows network path | An earlier Wine replay tested a separate UNC workaround. This application refactor keeps authorized workspace operations rooted in the granted directory handle. A UNC fix that retains that boundary is separate work. [TextureCraft #1038](https://github.com/storytold/texturecraft/pull/1038) |
 
 MaterialCraft's 3D preview shades its mesh on the CPU. Its compute pipelines use the default Vulkan heap policy and have no persistent pipeline cache. The large bake-mesh upload, custom Linux heap threshold and shared on-disk pipeline cache fixes in TextureCraft have no corresponding code path here. [Linux Vulkan startup](https://github.com/storytold/texturecraft/pull/1035) · [Bake-mesh staging](https://github.com/storytold/texturecraft/pull/1037) · [Pipeline cache](https://github.com/storytold/texturecraft/pull/1038)
 
 The pinned presentation renderer can still panic if a GUI vertex or index upload fails. Adopt the merged egui fix in a coordinated dependency update and verify recovery of unsaved documents during a real Windows display-driver reset. The compute-device recovery test exercises a separate device. [egui #105](https://github.com/storytold/egui/pull/105)
-
-To run the workspace export regression on a Windows share, set the environment variable to an existing writable directory. The test creates and removes its own temporary folder.
-
-```powershell
-$env:MATERIALCRAFT_TEST_UNC_ROOT = '\\server\share'
-cargo test --locked --release -p materialcraft-automation --lib workspace::tests::network_exports_keep_their_share_for_creation_replacement_and_cleanup -- --exact --ignored
-```
 
 ### Repeat the application checks
 
