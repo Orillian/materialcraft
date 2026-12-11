@@ -8,6 +8,7 @@ use std::{
 pub(crate) struct CookReuse {
     enabled: bool,
     parallel: bool,
+    generation: u64,
     state: Mutex<Results>,
     ready: Condvar,
 }
@@ -28,8 +29,8 @@ impl Drop for Pending<'_> {
 }
 
 impl CookReuse {
-    pub(crate) fn new(enabled: bool, parallel: bool) -> Self {
-        Self { enabled, parallel, state: Mutex::default(), ready: Condvar::new() }
+    pub(crate) fn new(enabled: bool, parallel: bool, generation: u64) -> Self {
+        Self { enabled, parallel, generation, state: Mutex::default(), ready: Condvar::new() }
     }
 
     fn state(&self) -> MutexGuard<'_, Results> {
@@ -42,8 +43,14 @@ impl CookReuse {
         }
         let mut state = self.state();
         loop {
-            if let Some(hit) = state.produced.get(&key).cloned().or_else(|| cache.lock().unwrap_or_else(PoisonError::into_inner).get(key)) {
-                return (Some(hit), None);
+            {
+                let mut history = cache.lock().unwrap_or_else(PoisonError::into_inner);
+                if !history.enabled() || history.generation != self.generation {
+                    return (None, None);
+                }
+                if let Some(hit) = state.produced.get(&key).cloned().or_else(|| history.get(key)) {
+                    return (Some(hit), None);
+                }
             }
             if !self.parallel {
                 return (None, None);

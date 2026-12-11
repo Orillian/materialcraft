@@ -27,6 +27,8 @@ pub(crate) struct GraphCalls<'a> {
     returned: Cell<Option<Cooked>>,
     pub(crate) slice_ms: Option<f64>,
     deadline: Cell<f64>,
+    pub(crate) history_generation: std::cell::OnceCell<u64>,
+    pub(crate) properties: Arc<crate::switch_plan::PropertyCache>,
     pub(crate) digests: Arc<Mutex<crate::graph_digests::GraphDigests>>,
 }
 
@@ -44,8 +46,13 @@ impl<'a> GraphCalls<'a> {
 }
 
 impl GraphCalls<'_> {
-    pub(crate) fn for_graph(graph: &Graph, stack: &[usize], digests: Arc<Mutex<crate::graph_digests::GraphDigests>>) -> Self {
-        let calls = Self { digests, ..Self::default() };
+    pub(crate) fn for_graph(
+        graph: &Graph,
+        stack: &[usize],
+        digests: Arc<Mutex<crate::graph_digests::GraphDigests>>,
+        properties: Arc<crate::switch_plan::PropertyCache>,
+    ) -> Self {
+        let calls = Self { digests, properties, ..Self::default() };
         calls.active.borrow_mut().extend(stack.iter().copied().chain([std::ptr::from_ref(graph) as usize]));
         calls
     }
@@ -115,7 +122,7 @@ pub fn cook(package: &Package, index: usize, options: &Options, cache: &Mutex<Ca
 
 /// Cook on the caller's executor. A slice yields between nodes and nested instances.
 pub async fn cook_with_slices(package: &Package, index: usize, options: &Options<'_>, cache: &Mutex<Cache>, slice_ms: Option<f64>) -> Cooked {
-    cook_with_digests(package, index, options, cache, slice_ms, Default::default()).await
+    cook_with_digests(package, index, options, cache, slice_ms, Default::default(), Default::default()).await
 }
 
 pub(crate) async fn cook_with_digests(
@@ -125,9 +132,10 @@ pub(crate) async fn cook_with_digests(
     cache: &Mutex<Cache>,
     slice_ms: Option<f64>,
     digests: Arc<Mutex<crate::graph_digests::GraphDigests>>,
+    properties: Arc<crate::switch_plan::PropertyCache>,
 ) -> Cooked {
     let Some(graph) = package.graphs.get(index) else { return Cooked::default() };
-    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack, digests);
+    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack, digests, properties);
     calls.slice_ms = slice_ms;
     if let Some(slice) = slice_ms {
         calls.deadline.set(crate::now_ms() + slice);

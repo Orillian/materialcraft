@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 #[test]
 fn bundled_cloud_and_white_noise_parameter_scopes_cook() {
     let mut session = materialcraft_engine::new_session();
-    session.graph_mut().unwrap().size = [6; 2];
     for file in ["clouds_3.sbs", "noise_clouds_3_v2.sbs", "white_noise_v2.sbs"] {
         materialcraft_engine::file_cmds::open_file(&mut session, &format!("sbs://{file}")).unwrap();
+        session.graph_mut().unwrap().size = [6; 2];
         let warnings = materialcraft_engine::function_inspection::warnings(session.graph().unwrap());
 
         assert!(warnings.is_empty(), "{file}: {warnings:?}");
@@ -37,8 +37,8 @@ pub(super) mod fixture;
 #[test]
 fn bundled_brick_material_cooks_without_missing_functions_or_budget_errors() {
     let mut session = materialcraft_engine::new_session();
-    session.graph_mut().unwrap().size = [6; 2];
     materialcraft_engine::file_cmds::open_file(&mut session, "sbs://materials/pbr/bricks_001.sbs").unwrap();
+    session.graph_mut().unwrap().size = [6; 2];
     let outputs: Vec<_> = session.graph().unwrap().nodes.iter().filter(|node| node.def == "output").map(|node| node.id).collect();
 
     assert!(!outputs.is_empty());

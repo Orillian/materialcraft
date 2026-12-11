@@ -15,12 +15,18 @@ pub struct Cooked {
     /// Total wall time of the cook in milliseconds
     pub ms: f32,
     pub cancelled: bool,
+    /// Previous kernel costs retained by cache hits for this graph.
+    pub scheduling_ms: BTreeMap<NodeId, f32>,
 }
 
 impl Cooked {
     /// Measured work for scheduling a subsequent cook. A cache hit has no kernel time.
     pub fn node_times(&self) -> BTreeMap<NodeId, f32> {
-        self.nodes.iter().filter(|(_, node)| node.ms > 0.0).map(|(id, node)| (*id, node.ms)).collect()
+        self.scheduling_ms
+            .iter()
+            .map(|(id, ms)| (*id, *ms))
+            .chain(self.nodes.iter().filter(|(_, node)| node.ms > 0.0).map(|(id, node)| (*id, node.ms)))
+            .collect()
     }
 
     /// Output `port` of node `id`

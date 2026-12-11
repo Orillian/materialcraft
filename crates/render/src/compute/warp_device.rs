@@ -39,22 +39,48 @@ impl BlurDevice {
             }
         }
 
+        let budget = 2 * super::MAX_PLANE_BYTES as u64;
+        let mut distinct = HashMap::new();
+        let mut bytes = 0;
+        for (index, image) in inputs.iter().enumerate().filter(|(i, _)| uses[*i] != 0) {
+            if let std::collections::hash_map::Entry::Vacant(entry) = distinct.entry(Arc::as_ptr(image.shared_data())) {
+                entry.insert(index);
+                bytes += u64::from(image.width()) * u64::from(image.height()) * size_of::<f32>() as u64;
+                if bytes > budget {
+                    return None;
+                }
+            }
+        }
+        let scratch = 4 * super::MAX_PLANE_BYTES as u64;
+        let mut remaining = uses.clone();
+        let mut live = 0;
+        for filter in filters {
+            live += 1;
+            if live > scratch / plane_bytes {
+                return None;
+            }
+            for slot in filter.inputs() {
+                remaining[slot] -= 1;
+                if slot >= inputs.len() && remaining[slot] == 0 {
+                    live -= 1;
+                }
+            }
+        }
+
         let mut input_upload_bytes = 0;
         let mut reused_input_bytes = 0;
         let mut buffers: Vec<Option<wgpu::Buffer>> = Vec::with_capacity(uses.len());
-        let mut distinct = HashMap::new();
         for (index, image) in inputs.iter().enumerate() {
-            let backing = Arc::as_ptr(image.shared_data());
-            if let Some(&prior) = distinct.get(&backing) {
+            if uses[index] == 0 {
+                buffers.push(None);
+                continue;
+            }
+            let prior = *distinct.get(&Arc::as_ptr(image.shared_data()))?;
+            if prior != index {
                 let alias: &Option<wgpu::Buffer> = buffers.get(prior)?;
                 buffers.push(alias.clone());
                 continue;
             }
-            // Admit as much distinct source storage as the two largest supported warp planes
-            if input_upload_bytes + reused_input_bytes + size_of_val(image.data()) as u64 > 2 * super::MAX_PLANE_BYTES as u64 {
-                return None;
-            }
-            distinct.insert(backing, index);
             let input = if let Some(existing) = self.resident(image) {
                 reused_input_bytes += existing.size();
                 existing.clone()
@@ -75,9 +101,6 @@ impl BlurDevice {
             .then(|| device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("Filter timestamps"), ty: wgpu::QueryType::Timestamp, count: 2 }));
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut free = Vec::new();
-        let mut scratch_bytes = 0;
-        // A wide group can fall back to ordinary evaluation when its live planes exceed the working budget
-        const SCRATCH_BYTES: u64 = 4 * super::MAX_PLANE_BYTES as u64;
         for (index, filter) in filters.iter().copied().enumerate() {
             if cancelled() {
                 return None;
@@ -102,15 +125,8 @@ impl BlurDevice {
                     cache: None,
                 })
             });
-            let output = if let Some(available) = free.pop() {
-                available
-            } else {
-                scratch_bytes += plane_bytes;
-                if scratch_bytes > SCRATCH_BYTES {
-                    return None;
-                }
-                buffer("Grayscale filter plane", plane_bytes, Usage::STORAGE | Usage::COPY_SRC)
-            };
+            let output =
+                if let Some(available) = free.pop() { available } else { buffer("Grayscale filter plane", plane_bytes, Usage::STORAGE | Usage::COPY_SRC) };
             let settings = [
                 source.width(),
                 source.height(),
@@ -167,8 +183,10 @@ impl BlurDevice {
         let index = self.opened.queue.submit([encoder.finish()]);
         let job = BlurSubmission { plane_bytes, submitted, dispatches, input_upload_bytes, reused_input_bytes, window_uploads: 0, index, readback, output };
         let result = self.finish(job, start, grid, cancelled)?;
-        if let [first, second] = inputs {
-            self.remember_warp_inputs((first, buffers[0].take()?), (second, buffers[1].take()?));
+        if let [first, second] = inputs
+            && let (Some(a), Some(b)) = (buffers[0].take(), buffers[1].take())
+        {
+            self.remember_warp_inputs((first, a), (second, b));
         }
         Some(result)
     }

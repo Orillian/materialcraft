@@ -115,7 +115,7 @@ impl GrayFilterGraph {
         .then(|| Self { inputs, filters, output: *output, result: result.clone(), size })
     }
 
-    pub fn run(mut self, cooked: &Cooked, options: &Options<'_>, cache: &Mutex<Cache>) -> Option<(NodeId, NodeResult)> {
+    pub fn run(mut self, cooked: &Cooked, options: &Options<'_>, cache: &Mutex<Cache>, generation: u64) -> Option<(NodeId, NodeResult)> {
         let mut inputs = Vec::with_capacity(self.inputs.len());
         let mut keys = Vec::with_capacity(self.inputs.len());
         for id in &self.inputs {
@@ -128,7 +128,11 @@ impl GrayFilterGraph {
             keys.push(result.key);
         }
         self.result.key = crate::cache_key::hash_of(&("resident grayscale filters", &self.filters, keys, self.size));
-        if let Some(hit) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(self.result.key) {
+        let hit = {
+            let mut history = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            (history.generation == generation && history.enabled()).then(|| history.get(self.result.key)).flatten()
+        };
+        if let Some(hit) = hit {
             self.result.outputs = hit.values;
             self.result.cached = true;
             self.result.ms = 0.0;

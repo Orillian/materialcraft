@@ -189,6 +189,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 
     let ctx = ui.ctx().clone();
+    let viewport = ui.available_rect_before_wrap();
     let pixels_per_point = ctx.pixels_per_point();
     let layers = annotations::layers(app);
     let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
@@ -226,7 +227,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         shown = Some(with_env(
             ui,
             |scope| {
-                scope.values.set(graph_zoom(pixels_per_point));
+                scope.values.set(graph_zoom(pixels_per_point, viewport));
             },
             |ui| {
                 Canvas::new(tr("Graph"))
@@ -282,10 +283,16 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.graph.camera_rect = shown.output.view.map_or(given.rect, |view| view.rect);
     if let Some((response, view)) = shown.inner.flatten() {
         app.graph.pending_views.clear();
+        let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
         app.graph.selected_wires = wire_selection;
         publish(app, &list, &view, &response.annotation_rects);
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
-        canvas_events::apply(app, ui, &response, &list.ids, &list.rows);
+        if let Some((selected, wires)) = swept {
+            app.session.selection = selected;
+            app.graph.selected_wires = wires;
+        } else {
+            canvas_events::apply(app, ui, &response, &list.ids, &list.rows);
+        }
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
     }
 

@@ -43,13 +43,16 @@ def replay(cli, project, out, expect, reference):
             if errors:
                 raise ValueError(errors)
             samples.append({key: cook[key] for key in ("ms", "gpuOperations", "gpuDispatches", "gpuTransfers") if key in cook})
-        tool("outputs_export", {"dir": ".", "outputs": ["height"], "format": "png", "depth": 16, "colorSpaces": {"height": "raw"}})
+        exported = tool("outputs_export", {"dir": ".", "outputs": ["height"], "format": "png", "depth": 16, "colorSpaces": {"height": "raw"}})
     image, = out.glob("*.png")
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
-    result = {"sha256": digest, "cooks": samples}
+    result = {"sha256": digest, "cooks": samples, "exportGpuOperations": exported["gpuOperations"]}
     (out / "results.json").write_text(json.dumps(result, indent=2))
     if reference and json.loads(reference.read_bytes())["sha256"] != digest:
         raise ValueError(f"Height differs from the CPU reference: {digest}")
+    export_ops = exported["gpuOperations"]
+    if expect == "gpu" and not (export_ops.get("blend") and export_ops.get("directional_warp")) or expect == "cpu" and export_ops:
+        raise ValueError(f"Unexpected route for exported height: {export_ops}")
     routes = [sample["gpuOperations"] for sample in samples]
     if expect == "gpu" and not any(route.get("blend") and route.get("directional_warp") for route in routes):
         raise ValueError(f"The resident Switch did not dispatch: {routes}")
@@ -60,11 +63,11 @@ def replay(cli, project, out, expect, reference):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("build", choices=BUILD_NAMES)
+    parser.add_argument("build", choices=[name for name in BUILD_NAMES if name != "original"])
     parser.add_argument("warp_project", type=Path, help="warp.mcraft created by warp_replay.py")
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--expect", choices=["cpu", "gpu"])
     parser.add_argument("--reference", type=Path, help="results.json from the CPU run")
     args = parser.parse_args()
-    cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")
+    cli = release_cli(candidate=args.build == "candidate")
     replay(cli, args.warp_project, args.new_directory.resolve(), args.expect, args.reference)

@@ -64,7 +64,7 @@ pub fn directional_warp_with(context: &CookContext, dispatch: &mut WarpDispatch<
             if same_size { map.get_gray(i64::from(x), i64::from(y), false) } else { crate::texture_sampler::sample(&map, [u, v], tiling, map_format, None)[0] };
         [step[0].mul_add(amount, u), step[1].mul_add(amount, v)]
     };
-    if let Some(source) = crate::texture_sampler::NormalizedGray::new(&image) {
+    if let Some(source) = crate::texture_sampler::NormalizedGray::new(&image, [context.w, context.h]) {
         return Ok(vec![Image::gray(context.w, context.h, |x, y| source.sample(source_uv(x, y), tiling))]);
     }
     Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| crate::texture_sampler::sample(&image, source_uv(x, y), tiling, format, None))])

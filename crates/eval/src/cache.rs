@@ -22,6 +22,7 @@ pub struct Cache {
     live_order: VecDeque<u64>,
     bytes: usize,
     cap: usize,
+    pub(crate) generation: u64,
     tick: u64,
     pub(crate) input_hashes: HashMap<usize, crate::input_fingerprint::InputFingerprint>,
 }
@@ -49,6 +50,7 @@ impl Cache {
             live_order: VecDeque::new(),
             bytes: 0,
             cap: cap_bytes,
+            generation: 0,
             tick: 0,
             input_hashes: HashMap::new(),
         }
@@ -81,6 +83,7 @@ impl Cache {
     }
 
     pub fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.entries.clear();
         self.recency.clear();
         self.plane_refs.clear();

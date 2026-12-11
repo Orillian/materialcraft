@@ -116,7 +116,7 @@ pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emi
             let options = MaterialOptions::from_params(graph, p, read)?;
             let cooked = options.cook_outputs(s, request.graph, selected)?;
             crate::file_cmds::encode_outputs(graph, &cooked, &request, emit)?;
-            return Ok(json!({}));
+            return Ok(json!({"gpuOperations": cooked.gpu_work.operations, "gpuDispatches": cooked.gpu_work.dispatches}));
         }
     };
 
@@ -152,6 +152,8 @@ pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emi
         }
     }
 
+    report["gpuOperations"] = json!(cooked.gpu_work.operations);
+    report["gpuDispatches"] = json!(cooked.gpu_work.dispatches);
     report["material"] = interface;
     Ok(report)
 }

@@ -13,11 +13,29 @@ fn switch(node: &Node) -> bool {
 
 // These image operations choose their output properties and scalar parameters before reading pixels
 // Inspect reachable instance definitions as well, including local references in an external package
-fn image_only(registry: &Package, package: &Package, graph: &Graph) -> bool {
+pub(crate) struct PropertyCache {
+    #[cfg(test)]
+    pub(crate) frames: std::sync::atomic::AtomicUsize,
+    images: Mutex<Cache>,
+    image_only: Mutex<HashSet<usize>>,
+}
+impl Default for PropertyCache {
+    fn default() -> Self {
+        Self {
+            #[cfg(test)]
+            frames: Default::default(),
+            images: Mutex::new(Cache::new(1 << 20)),
+            image_only: Mutex::default(),
+        }
+    }
+}
+fn image_only(registry: &Package, package: &Package, graph: &Graph, known: &Mutex<HashSet<usize>>) -> bool {
+    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut seen = HashSet::new();
     let mut pending = vec![(package, graph)];
     while let Some((source, graph)) = pending.pop() {
-        if !seen.insert(std::ptr::from_ref(graph)) {
+        let id = std::ptr::from_ref(graph) as usize;
+        if known.contains(&id) || !seen.insert(id) {
             continue;
         }
         if !graph.input_images.is_empty() {
@@ -37,6 +55,7 @@ fn image_only(registry: &Package, package: &Package, graph: &Graph) -> bool {
             }
         }
     }
+    known.extend(seen);
     true
 }
 
@@ -45,7 +64,7 @@ pub(crate) async fn properties(package: &Package, graph_index: usize, options: &
     if options.only.is_none()
         || options.max_size == Some(1)
         || !graph.nodes.iter().any(switch)
-        || !image_only(options.registry.unwrap_or(package), package, graph)
+        || !image_only(options.registry.unwrap_or(package), package, graph, &calls.properties.image_only)
     {
         return None;
     }
@@ -66,10 +85,17 @@ pub(crate) async fn properties(package: &Package, graph_index: usize, options: &
         gpu_progress: None,
         ..options.clone()
     };
-    // A local cache shares repeated instances while keeping scratch planes out of the document cache
-    const PROPERTY_CACHE_BYTES: usize = 1 << 20;
-    let cache = Mutex::new(Cache::new(PROPERTY_CACHE_BYTES));
-    let cooked = Box::pin(crate::graph_calls::cook_with_digests(package, graph_index, &probe, &cache, calls.slice_ms, calls.digests.clone())).await;
+    // Descendant probes reuse one-texel instance outputs from this traversal, outside the document history.
+    let cooked = Box::pin(crate::graph_calls::cook_with_digests(
+        package,
+        graph_index,
+        &probe,
+        &calls.properties.images,
+        calls.slice_ms,
+        calls.digests.clone(),
+        calls.properties.clone(),
+    ))
+    .await;
     (!cooked.cancelled && cooked.nodes.values().all(|result| result.error.is_none())).then_some(cooked)
 }
 

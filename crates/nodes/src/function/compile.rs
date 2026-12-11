@@ -232,12 +232,8 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const F
     let output = indices.get(&output).copied().ok_or("missing result instruction")?;
 
     let sequence_prefixes = super::sequence_prefix::identify(&instructions, output);
-    // A large straight-line program must be able to execute once. Repeated loop work stays bounded.
-    let straight_line_steps = instructions.iter().fold(0usize, |steps, op| {
-        steps.saturating_add(4 + op.inputs.len()).saturating_add(op.call.as_ref().map_or(0, |call| call.program.straight_line_steps))
-    });
     Ok(Program {
-        straight_line_steps,
+        straight_line_steps: 0,
         instructions,
         output,
         seed,
@@ -334,6 +330,10 @@ fn plan_pixel_operations(program: &mut Program, pixel: Option<&super::Evaluation
     super::branch_inputs::identify(program, pattern_end..original_len);
     program.loop_sums =
         program.instructions.iter().enumerate().filter_map(|(index, op)| super::loop_sum::LoopSum::identify(program, op).map(|sum| (index, sum))).collect();
+    // A large straight-line program must be able to execute once. Repeated loop work stays bounded.
+    program.straight_line_steps = program.instructions.iter().fold(0usize, |steps, op| {
+        steps.saturating_add(4 + op.inputs.len()).saturating_add(op.call.as_ref().map_or(0, |call| call.program.straight_line_steps))
+    });
     exported
 }
 

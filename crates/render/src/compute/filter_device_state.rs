@@ -1,5 +1,15 @@
 use super::blur_device::BlurDevice;
-use std::time::Instant;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
+    time::Instant,
+};
+
+#[derive(Debug)]
+pub(super) enum SetupFailure {
+    Retry,
+    Unavailable,
+}
 
 #[derive(Default)]
 pub(super) enum FilterDeviceState {
@@ -7,12 +17,25 @@ pub(super) enum FilterDeviceState {
     Cold,
     WarpSeen,
     Ready(Box<BlurDevice>),
+    Draining {
+        device: Box<BlurDevice>,
+        retry: bool,
+    },
     Unavailable,
 }
 
 impl FilterDeviceState {
     pub fn cold(&self) -> bool {
         matches!(self, Self::Cold | Self::WarpSeen)
+    }
+
+    pub fn reap(&mut self) -> bool {
+        let Self::Draining { device, retry } = self else { return true };
+        if !catch_unwind(AssertUnwindSafe(|| device.opened.device.poll(wgpu::PollType::Poll))).is_ok_and(|r| r.is_ok_and(|s| s.is_queue_empty())) {
+            return false;
+        }
+        *self = if *retry { Self::Cold } else { Self::Unavailable };
+        true
     }
 
     pub fn acquire(&mut self, force: bool, warp: bool) -> Option<(&mut BlurDevice, f64)> {
@@ -25,7 +48,11 @@ impl FilterDeviceState {
         let mut setup_ms = 0.0;
         if self.cold() {
             let start = Instant::now();
-            *self = BlurDevice::open(force).map_or(Self::Unavailable, |device| Self::Ready(Box::new(device)));
+            *self = match BlurDevice::open(force) {
+                Ok(device) => Self::Ready(Box::new(device)),
+                Err(SetupFailure::Retry) => Self::Cold,
+                Err(SetupFailure::Unavailable) => Self::Unavailable,
+            };
             setup_ms = start.elapsed().as_secs_f64() * 1000.0;
         }
 
@@ -33,5 +60,63 @@ impl FilterDeviceState {
             Self::Ready(device) => Some((device, setup_ms)),
             _ => None,
         }
+    }
+}
+
+type Slot = Mutex<FilterDeviceState>;
+
+/// Concurrent sessions of the same admission mode share a device. Healthy devices disappear with
+/// their last caller. A stalled queue alone stays owned even if that caller closes its document.
+#[derive(Default)]
+pub(super) struct DevicePool(Mutex<Devices>);
+
+#[derive(Default)]
+struct Devices {
+    active: Weak<Slot>,
+    draining: Option<Arc<Slot>>,
+}
+
+impl DevicePool {
+    pub fn for_mode(forced: bool) -> &'static Self {
+        static AUTO: LazyLock<DevicePool> = LazyLock::new(DevicePool::default);
+        static FORCED: LazyLock<DevicePool> = LazyLock::new(DevicePool::default);
+        if forced { &FORCED } else { &AUTO }
+    }
+    pub fn acquire(&self) -> Arc<Slot> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.active.upgrade().unwrap_or_else(|| {
+            let slot = Arc::<Slot>::default();
+            state.active = Arc::downgrade(&slot);
+            slot
+        })
+    }
+    pub fn retain(&self, slot: &Arc<Slot>) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).draining = Some(slot.clone());
+    }
+    pub fn release(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).draining = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_retired_slots_outlive_the_last_document() {
+        let pool = DevicePool::default();
+        let document = pool.acquire();
+        let live = Arc::downgrade(&document);
+        assert!(Arc::ptr_eq(&document, &pool.acquire()));
+        drop(document);
+        assert!(live.upgrade().is_none());
+        let worker = pool.acquire();
+        let retired = Arc::downgrade(&worker);
+        pool.retain(&worker);
+        drop(worker);
+        let next = pool.acquire();
+        assert!(retired.ptr_eq(&Arc::downgrade(&next)));
+        pool.release();
+        drop(next);
+        assert!(retired.upgrade().is_none());
     }
 }

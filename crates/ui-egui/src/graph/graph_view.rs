@@ -41,6 +41,8 @@ pub struct GraphView {
     /// The node-move preview offset, in graph units: set while the selected nodes are dragged, cleared on commit or
     /// cancel
     pub(crate) node_move: Option<Vec2>,
+    primary_origin: Option<Pos2>,
+    marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
     /// The backdrop resize preview: the frame and its rect
     pub(crate) resizing: Option<(u64, Rect)>,
     /// View commands for the canvas's next pass
@@ -59,22 +61,96 @@ pub fn wire_id(wire: &WireRef) -> u64 {
     hasher.finish()
 }
 
+fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
+    use craft_behavior::kurbo::{CubicBez, Line, PathSeg, Point};
+    if rect.contains(curve[0]) || rect.contains(curve[3]) {
+        return true;
+    }
+    let point = |p: Pos2| Point::new(f64::from(p.x), f64::from(p.y));
+    let [a, b, c, d] = curve.map(point);
+    let path = PathSeg::Cubic(CubicBez::new(a, b, c, d));
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()].map(point);
+    (0..4).any(|i| !path.intersect_line(Line::new(corners[i], corners[(i + 1) % 4])).is_empty())
+}
+
 impl GraphView {
     /// Once the widget starts a node move, the pointer owns its preview until release or cancellation.
     /// The shared free layout can stop sending updates when the moved card leaves the original press point.
     pub(crate) fn drag_offset(&mut self, ctx: &egui::Context, view: &craft_behavior::CanvasView) -> Option<Vec2> {
+        self.remember_primary(ctx);
         let offset = self.node_move.as_mut()?;
         if let Some(delta) = ctx.input(|input| {
             let pointer = &input.pointer;
             if !pointer.primary_down() {
                 return None;
             }
-            Some(pointer.interact_pos()? - pointer.press_origin()?)
+            Some(pointer.interact_pos()? - self.primary_origin?)
         }) {
             let delta = view.unmap_vec(delta);
             *offset = egui::vec2(delta.x as f32, delta.y as f32);
         }
         (offset.length() > 0.5).then_some(*offset)
+    }
+
+    fn remember_primary(&mut self, ctx: &egui::Context) {
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::PointerButton { button: egui::PointerButton::Primary, pos, pressed, .. } = event {
+                    if *pressed {
+                        self.primary_origin = Some(*pos);
+                    } else {
+                        self.primary_origin = None;
+                    }
+                }
+            }
+            if !input.pointer.primary_down() {
+                self.primary_origin = None;
+            }
+        });
+    }
+
+    /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
+    /// published screen geometry directly so the marquee and the drawn nodes share coordinates.
+    pub(crate) fn screen_marquee(
+        &mut self,
+        ctx: &egui::Context,
+        zoom: f64,
+        nodes: impl Iterator<Item = NodeId>,
+        wires: Option<&Selection<u64>>,
+    ) -> Option<(Vec<NodeId>, Selection<u64>)> {
+        self.remember_primary(ctx);
+        let Some(origin) = self.primary_origin.filter(|_| zoom < f64::from(f32::EPSILON)) else {
+            self.marquee_seed = None;
+            return None;
+        };
+        let (pressed, dragging, current, keep) =
+            ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos(), i.modifiers.shift || i.modifiers.command));
+        if pressed {
+            let blank = self.view.contains(origin)
+                && !self.rects.iter().any(|(_, r)| r.contains(origin))
+                && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
+                && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
+            self.marquee_seed = blank.then(|| if keep { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
+        }
+        if !dragging {
+            return None;
+        }
+        let (mut selected, mut edges) = self.marquee_seed.clone()?;
+        let rect = Rect::from_two_pos(origin, current?);
+        let mut node_ids: std::collections::HashSet<_> = selected.iter().copied().collect();
+        let mut wire_ids: std::collections::HashSet<_> = edges.items.iter().copied().collect();
+        for &(id, bounds) in &self.rects {
+            if rect.intersects(bounds) && node_ids.insert(id) {
+                selected.push(id);
+            }
+        }
+        for (wire, curve) in &self.wires {
+            let id = wire_id(wire);
+            if crosses(*curve, rect) && wire_ids.insert(id) {
+                edges.items.push(id);
+            }
+        }
+        Some((selected, edges))
     }
 
     /// The wires selected, as references, in the order they were picked; ids not on screen last frame drop out.
@@ -144,6 +220,8 @@ impl Default for GraphView {
             wires: Vec::new(),
             moving: None,
             node_move: None,
+            primary_origin: None,
+            marquee_seed: None,
             resizing: None,
             pending_views: Vec::new(),
         }

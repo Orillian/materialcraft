@@ -14,7 +14,6 @@ use super::preview_cache_settings::{PreviewCacheLimits, PreviewCacheSettings, Pr
 
 const MAX_SCAN_ENTRIES: usize = materialcraft_engine::LibraryCachePrefs::MAX_PREVIEWS as usize * 2;
 const MAX_FILE_BYTES: u64 = 128 * 1024;
-const MAX_EXECUTABLE_BYTES: u64 = 1 << 30;
 const MAX_DECODE_BYTES: u64 = 1024 * 1024;
 const FILE_TOUCH_INTERVAL_SECS: u64 = 3600;
 const MAX_SIDE: u32 = 128;
@@ -46,10 +45,15 @@ impl PreviewDiskCache {
     pub fn open(root: PathBuf, settings: PreviewCacheSettings) -> Option<Self> {
         static RENDERER: OnceLock<Option<[u8; 32]>> = OnceLock::new();
         let renderer = *RENDERER.get_or_init(|| {
-            let mut file = File::open(std::env::current_exe().ok()?).ok()?.take(MAX_EXECUTABLE_BYTES + 1);
+            let file = File::open(std::env::current_exe().ok()?).ok()?;
+            let metadata = file.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() == 0 {
+                return None;
+            }
+            // Debug symbols can exceed a gigabyte. The executable's own length bounds the read.
             let mut hash = Sha256::new();
-            let bytes = io::copy(&mut file, &mut hash).ok()?;
-            (bytes <= MAX_EXECUTABLE_BYTES).then(|| hash.finalize().into())
+            let bytes = io::copy(&mut file.take(metadata.len()), &mut hash).ok()?;
+            (bytes == metadata.len()).then(|| hash.finalize().into())
         });
         let epoch = settings.get().epoch;
         Some(Self { root, renderer: renderer?, settings, epoch })

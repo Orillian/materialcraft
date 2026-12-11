@@ -450,6 +450,12 @@ pub(crate) async fn cook_node<'a>(
             let result = if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
                 let drawing = if node.def == "fx_map" {
                     materialcraft_nodes::pattern::cook_with_image_dependencies(&context, &base_level_only, bound_image)
+                } else if calls.slice_ms.is_some() {
+                    materialcraft_nodes::function::pixel_processor_sliced(&context, || async {
+                        calls.checkpoint().await;
+                        !options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+                    })
+                    .await
                 } else {
                     materialcraft_nodes::function::pixel_processor_with_dependencies(&context)
                 };
@@ -469,16 +475,18 @@ pub(crate) async fn cook_node<'a>(
                 && let Some(executor) = options.blur_executor
             {
                 let mut accept = |result: Option<(Image, materialcraft_nodes::atomic::BlurExecution)>| {
-                    if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-                        return Err("cook cancelled".into());
-                    }
-                    Ok(result.map(|(image, adapter)| {
+                    if let Some((_, adapter)) = &result {
                         if let Some(work) = options.device_work {
-                            work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, &adapter);
+                            work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, adapter);
                         }
                         if let Some(count) = options.gpu_progress {
                             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
+                    }
+                    if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                        return Err("cook cancelled".into());
+                    }
+                    Ok(result.map(|(image, adapter)| {
                         gpu = Some(Arc::new(adapter));
                         image
                     }))

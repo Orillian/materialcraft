@@ -43,7 +43,7 @@ pub(super) fn read_document(
     pkg.format_version = doc.format_version().filter(|version| !version.trim().is_empty()).map(str::to_string);
     let mut graph_elements: Vec<(String, XmlNode)> = Vec::new();
     if let Some(content) = content {
-        reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked);
+        reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked)?;
         super::linked_resources::read(&mut reader, content, &mut pkg, linked);
         super::resource_replacement::read_direct(&mut reader, content, &mut pkg, linked);
     }

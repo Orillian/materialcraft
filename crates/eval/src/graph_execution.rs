@@ -26,10 +26,19 @@ pub(crate) async fn cook_graph<'a>(
     cache: &Mutex<Cache>,
     calls: &crate::graph_calls::GraphCalls<'a>,
 ) -> Cooked {
+    #[cfg(test)]
+    if options.max_size == Some(1) {
+        calls.properties.frames.fetch_add(1, Ordering::Relaxed);
+    }
     let started_ms = now_ms();
     let mut cooked = Cooked::default();
     let Some(graph) = package.graphs.get(graph_index) else { return cooked };
 
+    let (generation, cache_enabled) = {
+        let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = *calls.history_generation.get_or_init(|| history.generation);
+        (generation, history.enabled() && generation == history.generation)
+    };
     let variables = graph_variables(graph, options);
 
     let mut prepared = PreparedGraph::new(package, graph, options, &variables);
@@ -49,23 +58,24 @@ pub(crate) async fn cook_graph<'a>(
     sampling.caller_format = options.parent_base.map(|base| base.format);
     let previous = options.previous_sampling.filter(|p| p.context == sampling.context);
     // Keep finished nodes in this traversal until all later consumers have checked history
-    let cache_enabled = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).enabled();
     #[cfg(not(target_arch = "wasm32"))]
     let workers = if calls.sliced() { 1 } else { crate::branch_schedule::workers(&prepared, options) };
     #[cfg(target_arch = "wasm32")]
     let workers = 1;
-    let reuse = crate::cook_reuse::CookReuse::new(cache_enabled, workers > 1);
+    let reuse = crate::cook_reuse::CookReuse::new(cache_enabled, workers > 1, generation);
     if workers > 1 {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let input_cache = Mutex::new(BTreeMap::new());
             let digests = &calls.digests;
+            let properties = &calls.properties;
             let execute = |id, parents: &Cooked| {
                 let node = prepared.index.node(id)?;
                 let input = input_image(graph, node, options, &mut input_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).cloned();
                 let mut partial_sampling = crate::PreviewSampling::default();
                 partial_sampling.caller_format = options.parent_base.map(|base| base.format);
-                let calls = crate::graph_calls::GraphCalls::for_graph(graph, &options.graph_stack, digests.clone());
+                let calls = crate::graph_calls::GraphCalls::for_graph(graph, &options.graph_stack, digests.clone(), properties.clone());
+                let _ = calls.history_generation.set(generation);
                 let result = calls.finish(
                     cook_node(
                         package,
@@ -104,7 +114,7 @@ pub(crate) async fn cook_graph<'a>(
             }
             let Some(node) = prepared.index.node(id) else { continue };
             if node.def != "input_grayscale"
-                && let Some((output, result)) = device_graph.take().and_then(|group| group.run(&cooked, options, cache))
+                && let Some((output, result)) = device_graph.take().and_then(|group| group.run(&cooked, options, cache, generation))
             {
                 if options.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                     cooked.cancelled = true;
@@ -129,16 +139,22 @@ pub(crate) async fn cook_graph<'a>(
 
     if cache_enabled {
         let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for id in &prepared.order {
-            if let Some(result) = cooked.nodes.get(id)
-                && !result.cached
-                && result.error.is_none()
-            {
-                cache.put(result.key, result.outputs.clone(), result.output_bases.clone());
+        if cache.generation == generation {
+            for id in &prepared.order {
+                if let Some(result) = cooked.nodes.get(id)
+                    && !result.cached
+                    && result.error.is_none()
+                {
+                    cache.put(result.key, result.outputs.clone(), result.output_bases.clone());
+                }
             }
         }
     }
 
+    if let Some(observer) = options.observer {
+        cooked.scheduling_ms =
+            cooked.nodes.iter().filter_map(|(id, node)| node.cached.then(|| observer.previous_ms.get(id).map(|ms| (*id, *ms))).flatten()).collect();
+    }
     cooked.parent_size = Some(options.parent_base.map_or_else(|| graph.parent_size_px(), |base| base.size));
     cooked.ms = (now_ms() - started_ms) as f32;
     if !sampling.is_empty() && !cooked.cancelled && cooked.nodes.values().all(|result| result.error.is_none()) {

@@ -752,6 +752,9 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
 
             match serde_json::from_value::<crate::state::UiState>(cur) {
                 Ok(mut ui) => {
+                    if !ui.graph_camera.projects() {
+                        return Some(err("graph camera pan exceeds the drawing coordinate range"));
+                    }
                     ui.graph_camera = ui.graph_camera.sanitized();
                     ui.image_camera = ui.image_camera.sanitized();
                     if let Some(level) = brightness {

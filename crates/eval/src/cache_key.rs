@@ -12,9 +12,9 @@ const MAX_INPUT_FINGERPRINTS: usize = 128;
 pub(crate) fn image_key(image: &Image, cache: &Mutex<Cache>) -> u64 {
     let buffer_id = Arc::as_ptr(image.shared_data()) as usize;
     let shape = (image.width(), image.height(), image.channels());
-    if let Some(key) = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let generation = history.generation;
+    if let Some(key) = history
         .input_hashes
         .get(&buffer_id)
         .and_then(|saved| saved.buffer.upgrade().filter(|data| Arc::ptr_eq(data, image.shared_data()) && saved.shape == shape).map(|_| saved.key))
@@ -22,6 +22,7 @@ pub(crate) fn image_key(image: &Image, cache: &Mutex<Cache>) -> u64 {
         return key ^ hash_of(&image.integer_sampling());
     }
 
+    drop(history);
     let mut hasher = DefaultHasher::new();
     (shape, image.data().len()).hash(&mut hasher);
     for value in image.data() {
@@ -30,6 +31,9 @@ pub(crate) fn image_key(image: &Image, cache: &Mutex<Cache>) -> u64 {
 
     let key = hasher.finish();
     let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.generation != generation || !cache.enabled() {
+        return key ^ hash_of(&image.integer_sampling());
+    }
     if cache.input_hashes.len() >= MAX_INPUT_FINGERPRINTS {
         cache.input_hashes.retain(|_, saved| saved.buffer.strong_count() > 0);
         if cache.input_hashes.len() >= MAX_INPUT_FINGERPRINTS {

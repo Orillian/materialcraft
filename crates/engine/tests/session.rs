@@ -8,9 +8,8 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 #[test]
 fn every_template_cooks_cleanly() {
     let mut s = sample_session();
-    s.graph_mut().unwrap().size = [7; 2];
     for (id, _) in materialcraft_engine::samples::TEMPLATES {
-        run(&mut s, "file.new", json!({"template": id, "size": 256}));
+        run(&mut s, "file.new", json!({"template": id, "size": 128}));
         let c = s.cook().clone();
         let g = s.graph().unwrap();
         for (nid, r) in &c.nodes {
@@ -429,6 +428,9 @@ fn panic_hunt() {
             let first = s.graph().unwrap().nodes[0].id;
             s.selection = vec![first];
             let _ = execute(&mut s, spec.id, p);
+            if let Ok(graph) = s.graph_mut() {
+                graph.size = [6; 2];
+            }
             s.cook();
         }
     }

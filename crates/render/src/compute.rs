@@ -25,12 +25,26 @@ const WARM_PIXELS: u64 = 512 * 512;
 
 pub(super) fn executor() -> Option<Arc<dyn BlurExecutor>> {
     let preference = std::env::var("MATERIALCRAFT_COMPUTE").unwrap_or_default();
-    (preference != "cpu").then(|| Arc::new(NativeFilters { force: preference == "gpu", device: Mutex::default() }) as _)
+    (preference != "cpu").then(|| {
+        let force = preference == "gpu";
+        let pool = filter_device_state::DevicePool::for_mode(force);
+        Arc::new(NativeFilters {
+            force,
+            device: pool.acquire(),
+            pool: Some(pool),
+            #[cfg(test)]
+            contention: None,
+        }) as _
+    })
 }
 
+#[derive(Default)]
 struct NativeFilters {
+    #[cfg(test)]
+    contention: Option<std::sync::mpsc::Sender<()>>,
     force: bool,
-    device: Mutex<FilterDeviceState>,
+    device: Arc<Mutex<FilterDeviceState>>,
+    pool: Option<&'static filter_device_state::DevicePool>,
 }
 
 impl BlurExecutor for NativeFilters {
@@ -123,6 +137,10 @@ impl NativeFilters {
             match self.device.try_lock() {
                 Ok(slot) => break slot,
                 Err(std::sync::TryLockError::WouldBlock) if pixels >= WARM_PIXELS => {
+                    #[cfg(test)]
+                    if let Some(signal) = &self.contention {
+                        let _ = signal.send(());
+                    }
                     if cancel.is_none() {
                         break self.device.lock().ok()?;
                     }
@@ -138,12 +156,27 @@ impl NativeFilters {
         if cancelled() || (!self.force && too_small) {
             return None;
         }
+        if matches!(*slot, FilterDeviceState::Draining { .. }) {
+            if !slot.reap() {
+                return None;
+            }
+            if let Some(pool) = self.pool {
+                pool.release();
+            }
+        }
         let (device, setup_ms) = slot.acquire(self.force, warp)?;
         let mut result = submit(device, &cancelled);
         if let Some(fault) = device.opened.health.fault() {
             log::warn!("Material filter compute failed: {fault}");
             // A new device gets fresh pipelines and no images from the lost device
-            *slot = if fault.is_lost() || fault.is_out_of_memory() { FilterDeviceState::Cold } else { FilterDeviceState::Unavailable };
+            if let FilterDeviceState::Ready(device) = std::mem::take(&mut *slot) {
+                *slot = FilterDeviceState::Draining { device, retry: fault.is_lost() || fault.is_out_of_memory() };
+                // The editor can discard this executor while the worker is returning. Retain only
+                // its draining slot until a later nonblocking poll proves queue destruction is safe.
+                if let Some(pool) = self.pool {
+                    pool.retain(&self.device);
+                }
+            }
             return None;
         }
         if let Some((_, stats)) = &mut result {

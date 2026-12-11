@@ -10,26 +10,36 @@ pub fn resolve_instances(function: &mut FunctionGraph, local: &Package, sources:
 }
 
 type Key = (usize, usize);
-type Bodies = BTreeMap<Key, (Arc<FunctionGraph>, u32)>;
+type Resolved = (Arc<FunctionGraph>, u32);
+type Bodies = BTreeMap<Key, Resolved>;
+type CyclicBodies = BTreeMap<(Key, Vec<Key>), Resolved>;
 
 /// Share resolved bodies across all editable function canvases in one immutable source snapshot.
 pub struct InstanceResolver<'a> {
     local: &'a Package,
     sources: &'a BTreeMap<String, Arc<Package>>,
     bodies: Bodies,
+    cyclic: CyclicBodies,
 }
 
 impl<'a> InstanceResolver<'a> {
     pub fn new(local: &'a Package, sources: &'a BTreeMap<String, Arc<Package>>) -> Self {
-        Self { local, sources, bodies: BTreeMap::new() }
+        Self { local, sources, bodies: BTreeMap::new(), cyclic: BTreeMap::new() }
     }
 
     pub fn resolve(&mut self, function: &mut FunctionGraph) {
-        resolve(function, self.local, self.sources, &mut BTreeSet::new(), &mut self.bodies);
+        resolve(function, self.local, self.sources, &mut BTreeSet::new(), &mut self.bodies, &mut self.cyclic);
     }
 }
 
-fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<String, Arc<Package>>, active: &mut BTreeSet<Key>, bodies: &mut Bodies) -> bool {
+fn resolve(
+    function: &mut FunctionGraph,
+    local: &Package,
+    sources: &BTreeMap<String, Arc<Package>>,
+    active: &mut BTreeSet<Key>,
+    bodies: &mut Bodies,
+    cyclic: &mut CyclicBodies,
+) -> bool {
     let mut has_cycle = false;
     for node in &mut function.nodes {
         let Some(instance) = &mut node.instance else {
@@ -89,10 +99,13 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
 
             let (body, type_code) = if let Some(resolved) = bodies.get(&key) {
                 resolved.clone()
+            } else if let Some(resolved) = (!cyclic.is_empty()).then(|| cyclic.get(&(key, active.iter().copied().collect()))).flatten() {
+                has_cycle = true;
+                resolved.clone()
             } else {
                 let mut body = body.clone();
                 active.insert(key);
-                let nested_cycle = super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies));
+                let nested_cycle = super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies, cyclic));
                 has_cycle |= nested_cycle;
                 active.remove(&key);
                 let output = super::output_node(&body).ok_or_else(|| format!("{}: no output node defined", instance.graph))?;
@@ -102,6 +115,8 @@ fn resolve(function: &mut FunctionGraph, local: &Package, sources: &BTreeMap<Str
                 // A partial body depends on which caller is currently on the stack
                 if !nested_cycle {
                     bodies.insert(key, resolved.clone());
+                } else {
+                    cyclic.insert((key, active.iter().copied().collect()), resolved.clone());
                 }
                 resolved
             };

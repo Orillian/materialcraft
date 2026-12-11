@@ -25,26 +25,7 @@ pub struct Thumbs {
 /// A cooked graph image as an egui thumbnail, in its stored display space.
 pub fn color_image(img: &Image, side: u32) -> ColorImage {
     let (side, _) = materialcraft_engine::image::clamp_size(side, side);
-    const MAX_TAPS_PER_AXIS: u32 = 4;
     if img.width().is_multiple_of(side) && img.height().is_multiple_of(side) {
-        let footprint = [img.width() / side, img.height() / side];
-        if footprint.iter().any(|&width| width > MAX_TAPS_PER_AXIS) {
-            let [nx, ny] = footprint.map(|width| width.min(MAX_TAPS_PER_AXIS));
-            let weight = 1.0 / (nx * ny) as f32;
-            return thumb_image(PixelSize::new(side, side), side, |x, y| {
-                let mut sum = [0.0; 4];
-                for j in 0..ny {
-                    for i in 0..nx {
-                        let u = ((x * nx + i) as f32 + 0.5) / (side * nx) as f32;
-                        let v = ((y * ny + j) as f32 + 0.5) / (side * ny) as f32;
-                        for (channel, sample) in sum.iter_mut().zip(img.sample(u, v, true)) {
-                            *channel += sample;
-                        }
-                    }
-                }
-                sum.map(|value| crate::graph_pixels::stored_byte(value * weight))
-            });
-        }
         // Integer reductions use the texture's area average, including fine details between texel centres
         let small = img.resize(side, side, true);
         return ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true));
@@ -105,6 +86,8 @@ pub enum LibraryThumb {
 
 /// Renders the library's pictures in the background.
 pub struct LibrarySource {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    render_count: Option<Arc<std::sync::atomic::AtomicUsize>>,
     library: Arc<NodeLibrary>,
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
@@ -129,9 +112,17 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
         let (library, key, side) = (Arc::clone(&self.library), key.clone(), request.side);
         #[cfg(not(target_arch = "wasm32"))]
         let persistence = self.persistence.clone();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let count = self.render_count.clone();
         ThumbRender::Later(Box::new(move |cancel: &Cancel| {
             #[cfg(not(target_arch = "wasm32"))]
-            let rgba = library_pixels(&library, &key, side, cancel, persistence);
+            let rgba = library_pixels(&library, &key, side, cancel, persistence, || {
+                #[cfg(test)]
+                if let Some(count) = count {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                library_render(&library, &key, side, cancel)
+            });
             #[cfg(target_arch = "wasm32")]
             let rgba = library_render(&library, &key, side, cancel);
             Ok(rgba.map_or(LoadedPicture::Blank, |rgba| LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize; 2], &rgba))))
@@ -147,6 +138,7 @@ fn library_pixels(
     side: u32,
     cancel: &Cancel,
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
+    render: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let disk = persistence.and_then(preview_disk_cache::PreviewDiskCache::configured);
     let fingerprint = disk.as_ref().filter(|disk| disk.enabled()).and_then(|_| match key {
@@ -157,8 +149,8 @@ fn library_pixels(
         LibraryThumb::Graph { package, graph } => library.preview_fingerprint(package, graph, cancel.flag()),
     });
     match (disk, fingerprint) {
-        (Some(disk), Some(fingerprint)) => disk.get_or_render(fingerprint, side, cancel, || library_render(library, key, side, cancel)),
-        _ => library_render(library, key, side, cancel),
+        (Some(disk), Some(fingerprint)) => disk.get_or_render(fingerprint, side, cancel, render),
+        _ => render(),
     }
 }
 
@@ -235,6 +227,8 @@ impl Thumbs {
     /// The source that renders pictures from the installed library.
     pub fn library_source(&self, library: &Arc<NodeLibrary>) -> LibrarySource {
         LibrarySource {
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            render_count: None,
             library: Arc::clone(library),
             #[cfg(not(target_arch = "wasm32"))]
             persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
@@ -354,6 +348,14 @@ mod tests {
         let average = Image::filled(8, 8, Kind::Color, [0.5; 4]);
 
         assert_eq!(color_image(&image, 8), color_image(&average, 8));
+    }
+
+    #[test]
+    fn thumbnail_brightness_is_independent_of_thin_stripe_alignment() {
+        let thumbnail = |phase| color_image(&Image::gray(512, 128, |x, _| f32::from(u8::from(x % 32 == phase))), 16);
+        let aligned = thumbnail(0);
+        assert!(aligned.pixels[0].r() > 0);
+        assert_eq!(aligned, thumbnail(3));
     }
 
     #[test]

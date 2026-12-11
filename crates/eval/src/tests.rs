@@ -2596,7 +2596,7 @@ fn deeply_nested_materials_cook_the_leaf_and_reuse_only_current_pixels() {
     let last = package.graphs.len() - 1;
     let digests = Arc::default();
     let red = {
-        let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[last], &[], Arc::clone(&digests));
+        let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[last], &[], Arc::clone(&digests), Default::default());
         let root = crate::graph_execution::cook_graph(&package, last, &options, &cache, &calls);
         pollster::block_on(calls.drive(root, &cache))
     };
@@ -2642,4 +2642,95 @@ fn suspended_nested_cook_resumes_with_identical_pixels_and_obeys_cancellation() 
     assert!(stale.as_mut().poll(&mut cx).is_pending());
     stop.store(true, Ordering::Relaxed);
     assert!(pollster::block_on(stale).cancelled);
+}
+
+#[test]
+fn clear_during_a_cook_does_not_restore_history_or_lose_later_kernel_costs() {
+    let (package, ..) = sample();
+    let cache = Mutex::new(Cache::default());
+    let mut options = Options::new(&no_res);
+    let finish = |_: NodeId, _: &NodeResult| cache.lock().unwrap().clear();
+    let observer = CookObserver { focus: None, previous_ms: Default::default(), finished: &finish };
+    options.observer = Some(&observer);
+    let old = cook(&package, 0, &options, &cache);
+    assert!(cache.lock().unwrap().is_empty());
+    options.observer = None;
+    let cold = cook(&package, 0, &options, &cache);
+    let measured = cold.node_times();
+    assert!(!measured.is_empty());
+    let observer = CookObserver { focus: None, previous_ms: measured.clone(), finished: &|_, _| {} };
+    options.observer = Some(&observer);
+    let warm = cook(&package, 0, &options, &cache);
+    assert!(warm.nodes.values().all(|n| n.cached && n.ms == 0.0));
+    assert_eq!(warm.node_times(), measured);
+    assert_eq!(old.nodes.keys().collect::<Vec<_>>(), warm.nodes.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn disabling_history_between_identical_nodes_prevents_same_cook_reuse() {
+    let mut graph = Graph::new("Equal inputs");
+    graph.size = [2; 2];
+    let nodes = [graph.add_node("uniform", [0.0; 2]), graph.add_node("uniform", [0.0; 2])];
+    let mut package = Package::new("Equal inputs");
+    package.graphs.push(graph);
+    for disable in [false, true] {
+        let history = Mutex::new(Cache::default());
+        let finished = |_: NodeId, _: &NodeResult| {
+            if disable {
+                history.lock().unwrap().set_limit(0);
+            }
+        };
+        let observer = CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };
+        let mut options = Options::new(&no_res);
+        options.observer = Some(&observer);
+        let result = cook(&package, 0, &options, &history);
+        assert_eq!(nodes.iter().filter(|id| result.nodes[*id].cached).count(), usize::from(!disable));
+    }
+}
+
+#[test]
+fn a_cycle_is_hashed_once_and_reachable_edits_change_each_members_digest() {
+    let mut package = Package::new("Ring");
+    let count = 32;
+    for i in 0..count {
+        package.graphs.push(instancing(&format!("g{i}"), &format!("g{}", (i + 1) % count)).0);
+    }
+    let hash = |package: &Package| {
+        let mut digests = crate::graph_digests::GraphDigests::default();
+        let hashes: Vec<_> = (0..count).map(|i| digests.get(package, package, i)).collect();
+        assert_eq!(digests.bodies_hashed, count);
+        hashes
+    };
+    let before = hash(&package);
+    package.graphs[0].add_node("uniform", [0.0; 2]);
+    assert!(before.iter().zip(hash(&package)).all(|(a, b)| *a != b));
+}
+
+#[test]
+fn a_single_wide_pixel_processor_yields_before_finishing_its_row() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let mut graph = Graph::new("Pixels");
+    graph.size = [10, 0];
+    let node = graph.add_node("pixel_processor", [0.0; 2]);
+    let mut f = materialcraft_core::FunctionGraph::default();
+    f.output = Some(f.add("get_float2", &[], Some(Value::Text("$pos".into()))));
+    graph.node_mut(node).unwrap().params.insert("function".into(), Value::Function(Box::new(f)));
+    let mut pkg = Package::new("Pixels");
+    pkg.graphs.push(graph);
+    let options = Options::new(&no_res);
+    let history = Mutex::new(Cache::new(0));
+    let sync = cook(&pkg, 0, &options, &history);
+    let mut future = std::pin::pin!(cook_with_slices(&pkg, 0, &options, &history, Some(0.0)));
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut yields = 0;
+    let result = loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(cooked) => break cooked,
+            Poll::Pending => yields += 1,
+        }
+    };
+    assert!(yields > 2, "the only node yields inside its single scanline");
+    assert!(result.nodes[&node].error.is_none(), "{:?}", result.nodes[&node].error);
+    assert_eq!(result.image(node, 0), sync.image(node, 0));
 }

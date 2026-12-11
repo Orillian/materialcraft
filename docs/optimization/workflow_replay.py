@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from replay import BUILD_NAMES, release_cli, command, mcp_tools
+from replay import BUILD_NAMES, has_editing_limit, release_cli, command, mcp_tools
 from process_memory import process_kib, wait_peak_kib
 
 
@@ -115,6 +115,8 @@ def bricks_export(cli, directory):
             stages.append({"stage": name, "ms": elapsed, "peakKiB": usage["peakWorkingSet"],
                            "residentKiB": usage["workingSet"]})
 
+        if has_editing_limit(cli):
+            call("command_run", command("view.previewSize", size=0))
         start = time.perf_counter()
         call("package_open", {"path": "materials/pbr/bricks_001.sbs"})
         record("open", start)
@@ -153,6 +155,8 @@ def precision_export(cli, directory):
             def run(name, **params):
                 return call("command_run", command(name, **params))
 
+            if has_editing_limit(cli):
+                run("view.previewSize", size=0)
             call("package_open", {"path": source.name})
             run("graph.size", width=2048)
             run("graph.node.param", id=1, param="color_mode", value=True)

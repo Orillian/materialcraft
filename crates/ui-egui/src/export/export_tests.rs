@@ -153,7 +153,8 @@ fn measure_export_window_submission_and_file_delivery() {
     let mut app = app();
     app.run("file.open", json!({"path": path})).unwrap();
     app.material_export = PublishJobs::new(std::sync::Arc::new(craft_host::ThreadJobs), craft_host::Wake::new(|| {}));
-    let directory = temp("release-replay");
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
     let mut settings = ExportSettings { destination: directory.display().to_string(), depth: 16, ..Default::default() };
     let graph = app.session.graph().unwrap().sbs_path();
     for id in ["height", "normal"] {
@@ -171,11 +172,10 @@ fn measure_export_window_submission_and_file_delivery() {
         std::thread::sleep(Duration::from_millis(2));
     }
     let completed = start.elapsed();
-    let names = files(&directory);
+    let names = files(directory);
     assert_eq!(names, ["Atomic_sample_height.png", "Atomic_sample_normal.png"]);
     let digests = names.iter().map(|name| format!("{:x}", Sha256::digest(std::fs::read(directory.join(name)).unwrap()))).collect::<Vec<_>>();
     println!("export-window,{:.3},{:.3},{pending},{}", submitted.as_secs_f64() * 1000.0, completed.as_secs_f64() * 1000.0, digests.join(","));
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

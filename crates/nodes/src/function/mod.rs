@@ -67,7 +67,7 @@ pub use node_types::node_types;
 pub use output::{can_be_output, output_node};
 pub(crate) use pattern_expression::PatternExpression;
 pub(crate) use processor::pixel_processor;
-pub use processor::pixel_processor_with_dependencies;
+pub use processor::{pixel_processor_sliced, pixel_processor_with_dependencies};
 pub use program::Program;
 pub(crate) use reciprocal::divide as pixel_divide;
 pub use resolve_instances::{InstanceResolver, resolve_instances};

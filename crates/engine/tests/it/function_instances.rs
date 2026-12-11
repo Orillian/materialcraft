@@ -670,3 +670,42 @@ fn a_dead_back_edge_cannot_poison_another_function_canvas() {
         }
     }
 }
+
+#[test]
+fn repeated_partial_function_bodies_share_the_callers_cycle_context() {
+    let call = |target: &str| {
+        let mut f = FunctionGraph::default();
+        let id = f.add("instance", &[], None);
+        f.nodes[0].instance = Some(GraphInstance {
+            label: String::new(),
+            package: String::new(),
+            graph: target.into(),
+            inputs: vec![],
+            outputs: vec![],
+            defaults: BTreeMap::new(),
+        });
+        let mut sibling = f.nodes[0].clone();
+        sibling.id = id + 1;
+        f.nodes.push(sibling);
+        f.output = Some(id);
+        f
+    };
+    let mut package = Package::new("Shared cycles");
+    let mut target = String::from("G0");
+    for n in 0..12 {
+        let mut g = Graph::new(&format!("G{n}"));
+        g.function = Some(call(&target));
+        target.clone_from(&g.name);
+        package.graphs.push(g);
+    }
+    let mut root = call(&target);
+    function::resolve_instances(&mut root, &package, &BTreeMap::new());
+    assert!(function::warnings(&root).iter().any(|w| w.contains("cycle")));
+    let mut body = &root;
+    for _ in 0..package.graphs.len() {
+        let left = body.nodes[0].source.as_ref().unwrap().as_ref().unwrap();
+        let right = body.nodes[1].source.as_ref().unwrap().as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(left, right));
+        body = left;
+    }
+}

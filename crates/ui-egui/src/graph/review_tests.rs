@@ -94,7 +94,7 @@ fn instance_navigation_preserves_parent_view_and_material_across_renames() {
     app.session.graph_mut().unwrap().node_mut(owner).unwrap().params.insert("graph".into(), Value::Text("Child".into()));
     app.session.pkg.graphs.push(Graph::new("Child"));
     app.session.selection = vec![owner];
-    app.ui.graph_camera = crate::state::GraphCamera { pan: [123.0, -456.0], zoom: 1.5 };
+    app.ui.graph_camera = crate::state::GraphCamera { pan: [123.0, -456.0], zoom: 1.5, ..Default::default() };
     let camera = app.ui.graph_camera;
     let material = app.session.material_preview.clone();
     let context = egui::Context::default();

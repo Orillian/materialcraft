@@ -41,14 +41,17 @@ def run(cli, directory, route):
             samples.append({"cookMs": cook["ms"], "warp": warp, "gpuOperations": cook.get("gpuOperations")})
             if len(samples) >= 6 and (route != "gpu" or sum(s["warp"]["backend"] == "gpu" for s in samples) >= 2):
                 break
-        tool("outputs_export", {"dir": ".", "outputs": ["height"], "format": "png", "depth": 16, "colorSpaces": {"height": "raw"}})
+        exported = tool("outputs_export", {"dir": ".", "outputs": ["height"], "format": "png", "depth": 16, "colorSpaces": {"height": "raw"}})
     image, = out.glob("*.png")
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     # Captured from the CPU before the warp kernel was added.
     expected = "e5cd2e8b239aec5d715e6e8c336927d01b3f748694da6a14b8798fb620f99e40"
-    (directory / "results.json").write_text(json.dumps({"samples": samples, "heightSha256": digest}, indent=2))
+    (directory / "results.json").write_text(json.dumps({"samples": samples, "exportGpuOperations": exported["gpuOperations"], "heightSha256": digest}, indent=2))
     if digest != expected:
         raise ValueError(f"Height PNG differs from the frozen CPU result ({digest})")
+    export_gpu = bool(exported["gpuOperations"].get("directional_warp"))
+    if route and export_gpu != (route == "gpu"):
+        raise ValueError(f"Unexpected route for exported height: {exported['gpuOperations']}")
     routes = [sample["warp"]["backend"] for sample in samples]
     if route == "cpu" and any(r != "cpu" for r in routes) or route == "gpu" and "gpu" not in routes:
         raise ValueError(f"Expected {route} execution, observed {routes}")
@@ -57,9 +60,9 @@ def run(cli, directory, route):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("build", choices=BUILD_NAMES)
+    parser.add_argument("build", choices=[name for name in BUILD_NAMES if name != "original"])
     parser.add_argument("new_directory", type=Path)
     parser.add_argument("--expect", choices=["cpu", "gpu"])
     args = parser.parse_args()
-    cli = release_cli(original=args.build == "original", candidate=args.build == "candidate")
+    cli = release_cli(candidate=args.build == "candidate")
     run(cli, args.new_directory.resolve(), args.expect)

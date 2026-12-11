@@ -62,54 +62,101 @@ pub(crate) fn pixel_processor(context: &CookContext) -> CookResult {
     pixel_processor_with_dependencies(context).map(|(image, _)| vec![image])
 }
 
-/// Cook the image and report published inputs read by the compiled pixel function.
-pub fn pixel_processor_with_dependencies(context: &CookContext) -> Result<(Image, bool), String> {
-    let graph = context.function("function").ok_or("missing pixel function")?;
-    let gray = !context.b("color_mode");
-    let kind = if gray { Kind::Gray } else { Kind::Color };
+struct PixelKernel<'a> {
+    frame: EvaluationContext<'a>,
+    program: super::Program,
+    kind: Kind,
+    width: u32,
+    height: u32,
+    axes: [bool; 2],
+}
+impl<'a> PixelKernel<'a> {
+    fn new(context: &'a CookContext<'a>) -> Result<Self, String> {
+        let graph = context.function("function").ok_or("missing pixel function")?;
+        let gray = !context.b("color_mode");
+        let kind = if gray { Kind::Gray } else { Kind::Color };
 
-    let (width, height) = craft_texture::clamp_size(context.w, context.h);
-    let frame = EvaluationContext {
-        image_formats: context.input_formats,
-        scope: super::FunctionScope::PixelProcessor,
-        position: [0.0; 2],
-        size: [width as f32, height as f32],
-        images: context.inputs,
-        tile: context.tile,
-        variables: context.vars.graph_values(),
-    };
-    let program = super::compile::compile_program(graph, context.seed, context.vars.literal_inputs(), Some(&frame))?;
-    let channels = kind.channels();
-    let mut data = vec![0.0; width as usize * height as usize * channels];
-    let [varies_x, varies_y] = varying_axes(&program);
-    let row_len = width as usize * channels;
-    let evaluate_row = |state: &mut EvaluationState, (y, row): (usize, &mut [f32])| -> Result<(), String> {
-        let v = (y as f32 + 0.5) / height as f32;
-        let evaluate = |x: usize, state: &mut EvaluationState| {
-            let evaluation = EvaluationContext { position: [(x as f32 + 0.5) / width as f32, v], ..frame };
-            pixel(program.evaluate_pixel(&evaluation, state)?, gray)
+        let (width, height) = craft_texture::clamp_size(context.w, context.h);
+        let frame = EvaluationContext {
+            image_formats: context.input_formats,
+            scope: super::FunctionScope::PixelProcessor,
+            position: [0.0; 2],
+            size: [width as f32, height as f32],
+            images: context.inputs,
+            tile: context.tile,
+            variables: context.vars.graph_values(),
         };
-        if varies_x {
-            for (x, target) in row.chunks_exact_mut(channels).enumerate() {
-                target.copy_from_slice(&evaluate(x, state)?[..channels]);
+        let program = super::compile::compile_program(graph, context.seed, context.vars.literal_inputs(), Some(&frame))?;
+        let axes = varying_axes(&program);
+        Ok(Self { frame, program, kind, width, height, axes })
+    }
+
+    fn fill(&self, state: &mut EvaluationState, x: usize, y: usize, span: &mut [f32]) -> Result<(), String> {
+        let channels = self.kind.channels();
+        let v = (y as f32 + 0.5) / self.height as f32;
+        let mut sample = |index| {
+            let position = [((x + index) as f32 + 0.5) / self.width as f32, v];
+            let frame = EvaluationContext { position, ..self.frame };
+            pixel(self.program.evaluate_pixel(&frame, state)?, self.kind == Kind::Gray)
+        };
+        if self.axes[0] {
+            for (index, target) in span.chunks_exact_mut(channels).enumerate() {
+                target.copy_from_slice(&sample(index)?[..channels]);
             }
         } else {
-            let result = evaluate(0, state)?;
-            for target in row.chunks_exact_mut(channels) {
-                target.copy_from_slice(&result[..channels]);
+            let value = sample(0)?;
+            for target in span.chunks_exact_mut(channels) {
+                target.copy_from_slice(&value[..channels]);
             }
         }
         Ok(())
-    };
-    if varies_y {
-        data.par_chunks_mut(row_len).enumerate().try_for_each_init(EvaluationState::default, evaluate_row)?;
+    }
+
+    fn finish(self, data: Vec<f32>) -> Result<(Image, bool), String> {
+        let image = Image::from_data(self.width, self.height, self.kind, data, &Limits::default()).map_err(|e| e.to_string())?;
+        Ok((image, self.program.reads_graph_parameter(self.frame.variables)))
+    }
+}
+
+/// Cook the image and report published inputs read by the compiled pixel function.
+pub fn pixel_processor_with_dependencies(context: &CookContext) -> Result<(Image, bool), String> {
+    let kernel = PixelKernel::new(context)?;
+    let row_len = kernel.width as usize * kernel.kind.channels();
+    let mut data = vec![0.0; row_len * kernel.height as usize];
+    if kernel.axes[1] {
+        data.par_chunks_mut(row_len).enumerate().try_for_each_init(EvaluationState::default, |state, (y, row)| kernel.fill(state, 0, y, row))?;
     } else {
         let (first, rest) = data.split_at_mut(row_len);
-        evaluate_row(&mut EvaluationState::default(), (0, first))?;
+        kernel.fill(&mut EvaluationState::default(), 0, 0, first)?;
         rest.par_chunks_mut(row_len).for_each(|row| row.copy_from_slice(first));
     }
-    let image = Image::from_data(width, height, kind, data, &Limits::default()).map_err(|e| e.to_string())?;
-    Ok((image, program.reads_graph_parameter(frame.variables)))
+    kernel.finish(data)
+}
+
+/// Cooperatively evaluate full-size editor pixels on a single-threaded host.
+pub async fn pixel_processor_sliced<F: Future<Output = bool>>(context: &CookContext<'_>, mut proceed: impl FnMut() -> F) -> Result<(Image, bool), String> {
+    let kernel = PixelKernel::new(context)?;
+    let channels = kernel.kind.channels();
+    let width = kernel.width as usize;
+    let mut data = Vec::new();
+    data.try_reserve_exact(width * channels * kernel.height as usize).map_err(|e| e.to_string())?;
+    let mut state = EvaluationState::default();
+    for y in 0..kernel.height as usize {
+        for x in (0..width).step_by(128) {
+            if !proceed().await {
+                return Err("cancelled".into());
+            }
+            let count = (width - x).min(128) * channels;
+            if y != 0 && !kernel.axes[1] {
+                data.extend_from_within(x * channels..x * channels + count);
+            } else {
+                let start = data.len();
+                data.resize(start + count, 0.0);
+                kernel.fill(&mut state, x, y, &mut data[start..])?;
+            }
+        }
+    }
+    kernel.finish(data)
 }
 
 #[cfg(test)]

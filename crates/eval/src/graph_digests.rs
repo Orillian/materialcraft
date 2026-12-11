@@ -11,65 +11,82 @@ pub(crate) struct GraphDigests {
     subtrees: HashMap<Key, u64>,
     #[cfg(test)]
     pub(crate) bodies_hashed: usize,
-    cyclic_roots: HashMap<Key, u64>,
 }
 
 impl GraphDigests {
     pub(crate) fn get(&mut self, registry: &Package, source: &Package, root_index: usize) -> u64 {
         let key = |package: &Package, index| (std::ptr::from_ref(registry) as usize, std::ptr::from_ref(package) as usize, index);
         let root = key(source, root_index);
-        if let Some(hash) = self.subtrees.get(&root).or_else(|| self.cyclic_roots.get(&root)) {
+        if let Some(hash) = self.subtrees.get(&root) {
             return *hash;
         }
 
-        // Complete children before their parents without growing the native call stack
-        let mut open: HashMap<Key, (u64, Vec<Key>)> = HashMap::new();
+        // Finish each reachable body once, then walk reversed edges in decreasing finish order.
+        // Each group is one strongly connected component, including singleton acyclic bodies.
+        let mut bodies = HashMap::new();
+        let mut reverse = HashMap::<Key, Vec<Key>>::new();
+        let mut finished = Vec::new();
         let mut pending = vec![(source, root_index, false)];
         while let Some((package, index, finish)) = pending.pop() {
-            let identity = key(package, index);
-            if self.subtrees.contains_key(&identity) {
+            let id = key(package, index);
+            if finish {
+                finished.push(id);
                 continue;
             }
+            if self.subtrees.contains_key(&id) || bodies.contains_key(&id) {
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.bodies_hashed += 1;
+            }
+            let (local, children) = graph_parts(registry, package, index);
+            let edges: Vec<_> = children.iter().map(|&(p, i)| key(p, i)).collect();
+            for &child in &edges {
+                reverse.entry(child).or_default().push(id);
+            }
+            bodies.insert(id, (local, edges));
+            pending.push((package, index, true));
+            pending.extend(children.into_iter().rev().map(|(p, i)| (p, i, false)));
+        }
 
-            if finish {
-                if let Some((local, children)) = open.remove(&identity) {
-                    let children: Vec<_> = children.into_iter().map(|child| self.subtrees.get(&child).copied()).collect();
-                    self.subtrees.insert(identity, hash_of(&(local, children)));
-                }
-            } else if open.contains_key(&identity) || self.cyclic_roots.contains_key(&identity) {
-                // Cyclic references have no bottom-up digest. Hash each reachable graph once for this root
-                let hash = reachable_hash(registry, source, root_index);
-                self.cyclic_roots.insert(root, hash);
-                return hash;
-            } else {
-                #[cfg(test)]
-                {
-                    self.bodies_hashed += 1;
-                }
-                let (local, children) = graph_parts(registry, package, index);
-                let keys: Vec<_> = children.iter().map(|&(package, index)| key(package, index)).collect();
-                open.insert(identity, (local, keys));
-                pending.push((package, index, true));
-                pending.extend(children.into_iter().rev().map(|(package, index)| (package, index, false)));
+        let mut visited = HashSet::new();
+        let mut components = Vec::new();
+        for id in finished.into_iter().rev() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let mut component = Vec::new();
+            let mut todo = vec![id];
+            while let Some(next) = todo.pop() {
+                component.push(next);
+                todo.extend(reverse.remove(&next).into_iter().flatten().filter(|&p| visited.insert(p)));
+            }
+            components.push(component);
+        }
+        for members in components.into_iter().rev() {
+            let mut parts: Vec<_> = members
+                .iter()
+                .map(|id| {
+                    let (local, children) = &bodies[id];
+                    let edges: Vec<_> = children
+                        .iter()
+                        .map(|child| match self.subtrees.get(child) {
+                            Some(hash) => (false, *hash),
+                            None => (true, bodies[child].0),
+                        })
+                        .collect();
+                    hash_of(&(local, edges))
+                })
+                .collect();
+            parts.sort_unstable();
+            let component = hash_of(&parts);
+            for member in members {
+                self.subtrees.insert(member, hash_of(&(component, bodies[&member].0)));
             }
         }
-
-        self.subtrees.get(&root).copied().unwrap_or_default()
+        self.subtrees[&root]
     }
-}
-
-fn reachable_hash(registry: &Package, source: &Package, index: usize) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    let mut seen = HashSet::new();
-    let mut pending = vec![(source, index)];
-    while let Some((package, index)) = pending.pop() {
-        if seen.insert((std::ptr::from_ref(package) as usize, index)) {
-            let (local, children) = graph_parts(registry, package, index);
-            local.hash(&mut hasher);
-            pending.extend(children);
-        }
-    }
-    hasher.finish()
 }
 
 fn graph_parts<'a>(registry: &'a Package, package: &'a Package, index: usize) -> (u64, Vec<(&'a Package, usize)>) {

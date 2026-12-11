@@ -312,7 +312,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let out = a.pos(1, "<out.sbs>")?;
             let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
             h.command_run("file.newPackage", json!({"name": a.get("--name").unwrap_or("Untitled package")})).map_err(|e| e.to_string())?;
-            h.command_run("file.new", json!({"template": tpl, "size": a.num::<u64>("--size")?, "name": a.get("--name")})).map_err(|e| e.to_string())?;
+            h.command_run("file.new", json!({"template": tpl, "size": a.num::<u64>("--size")?.unwrap_or(1024), "name": a.get("--name")}))
+                .map_err(|e| e.to_string())?;
             h.command_run("graph.delete", json!({"graph": 0})).map_err(|e| e.to_string())?;
             print(&h.save(Some(out)).map_err(|e| e.to_string())?);
         }
@@ -386,7 +387,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     MaterialCraftMcp::bridge(BridgeClient::new(port, token))
                 }
                 McpMode::Live(when_closed) => MaterialCraftMcp::live(live_config(a, when_closed)?),
-                McpMode::Headless => MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(a)?)),
+                McpMode::Headless => {
+                    if a.get("--read-root").is_none() || a.get("--write-root").is_none() {
+                        return Err("headless MCP requires both --automation-read-root and --automation-write-root".into());
+                    }
+                    MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(a)?))
+                }
             };
 
             rt.block_on(server.serve_stdio()).map_err(|e| e.to_string())?;

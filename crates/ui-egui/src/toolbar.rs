@@ -64,11 +64,7 @@ pub(crate) fn readout(app: &MaterialCraftApp) -> String {
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let route = if let [id] = app.session.selection.as_slice() {
-        let result = if crate::cook::preview_ready(app) {
-            app.session.cooked.nodes.get(id)
-        } else {
-            crate::cook::progress(app).and_then(|progress| progress.pictures.get(id))
-        };
+        let result = crate::cook::display_node(app, *id);
         let backend = match result {
             Some(node) if node.error.is_some() => tr("Error"),
             Some(node) => match node.backend() {

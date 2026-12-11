@@ -218,7 +218,12 @@ pub(super) struct NormalizedGray {
 }
 
 impl NormalizedGray {
-    pub(super) fn new(image: &Image) -> Option<Self> {
+    pub(super) fn new(image: &Image, destination: [u32; 2]) -> Option<Self> {
+        const MAX_PACKED_BYTES: u64 = 32 << 20;
+        let pixels = u64::from(image.width()) * u64::from(image.height());
+        if pixels > u64::from(destination[0]) * u64::from(destination[1]) || pixels * 2 > MAX_PACKED_BYTES {
+            return None;
+        }
         let values = image.gray_data()?;
         let (width, height) = (image.width(), image.height());
         if !image.integer_sampling() || !width.is_power_of_two() || !height.is_power_of_two() || values.iter().any(|v| v.is_nan()) {
@@ -334,7 +339,7 @@ mod tests {
         use materialcraft_core::OutputFormat;
 
         let source = Image::gray(8, 4, |x, y| (13 * x + y * 109) as f32 / 405.0).with_integer_sampling(true);
-        let sampler = super::NormalizedGray::new(&source).unwrap();
+        let sampler = super::NormalizedGray::new(&source, [source.width(), source.height()]).unwrap();
         for tile in [[true, true], [false, true], [true, false], [false, false]] {
             for u in [-1.3, -0.0625, 0.0, 0.0625, 0.300_05, 1.0, 1.13, f32::NAN] {
                 for v in [-2.1, -0.13, 0.125, 0.51, 1.0, 1.25] {
@@ -344,7 +349,7 @@ mod tests {
             }
         }
         let nan = Image::gray(2, 1, |_, _| f32::NAN).with_integer_sampling(true);
-        assert!(super::NormalizedGray::new(&nan).is_none());
+        assert!(super::NormalizedGray::new(&nan, [nan.width(), nan.height()]).is_none());
     }
 
     #[test]

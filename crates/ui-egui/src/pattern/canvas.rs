@@ -82,6 +82,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let snap = app.ui.prefs.snap_to_grid;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
+    let viewport = ui.available_rect_before_wrap();
     let pixels_per_point = ui.ctx().pixels_per_point();
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the wires.
@@ -162,6 +163,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let annotation = layers.selected;
     let start_view = editor.view;
     let kind_refs: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
+    let swept = app.graph.screen_marquee(ui.ctx(), editor.view.zoom, editor.selection.iter().copied().map(graph_id), Some(&editor.selected_wires));
     let wire_selection = &mut editor.selected_wires;
     let mut shown = None;
     // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
@@ -170,7 +172,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
         shown = Some(with_env(
             ui,
             |scope| {
-                scope.values.set(crate::state::graph_zoom(pixels_per_point));
+                scope.values.set(crate::state::graph_zoom(pixels_per_point, viewport));
             },
             |ui| {
                 Canvas::new(tr("FX-Map graph"))
@@ -257,6 +259,10 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
         }
     }
 
+    if let Some((selected, wires)) = swept {
+        editor.selection = selected.into_iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
+        editor.selected_wires = wires;
+    }
     publish(app, &positions, &kinds, &ids, &rects, &live, &view, &response.annotation_rects);
     for event in &response.wires {
         if let WireEvent::ContextMenu { wire, at, .. } = *event

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[test]
 #[ignore = "requires an admitted compute adapter"]
 fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let executor = NativeFilters { force: true, ..Default::default() };
     let plane = |stride: u16| Image::gray(256, 256, |x, y| f32::from(((y * 256 + x) as u16).wrapping_mul(stride)) / 65535.0).with_integer_sampling(true);
     let fg = plane(1571);
     let bg = plane(9041);
@@ -31,7 +31,7 @@ fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
 #[ignore = "requires an admitted compute adapter"]
 fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback() {
     use materialcraft_core::Value;
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let executor = NativeFilters { force: true, ..Default::default() };
     let source = Image::gray(64, 32, |x, y| ((x * 1297 + y * 121) % 65536) as f32 / 65535.0).with_integer_sampling(true);
     let map = Image::gray(64, 32, |x, y| ((x ^ y) % 17) as f32 / 16.0).with_integer_sampling(true);
     let mut cpu = vec![source.clone(), map.clone()];
@@ -100,7 +100,7 @@ fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
     use materialcraft_core::Value;
     use materialcraft_nodes::atomic::directional_warp_with;
 
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let executor = NativeFilters { force: true, ..Default::default() };
     let def = find("directional_warp").unwrap();
     let source = Image::gray(128, 64, |x, y| ((x + 353 * y).wrapping_mul(2654435761) >> 16) as f32 / 65535.0).with_integer_sampling(true);
     for (width, height) in [(64, 32), (128, 64)] {
@@ -174,7 +174,7 @@ fn directional_warp_matches_the_cpu_at_texel_ties_and_across_tiled_edges() {
 #[test]
 #[ignore = "requires compute dispatch on a physical or software adapter"]
 fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss() {
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let executor = NativeFilters { force: true, ..Default::default() };
     let mut input = Image::generate(64, 32, Kind::Color, |x, y| {
         std::array::from_fn(|c| (((x * 131 + y * 719 + (c as u32 * 37)).wrapping_mul(2_654_435_761)) >> 16) as f32 / 65535.0)
     })
@@ -276,7 +276,7 @@ fn repeated_post_submission_cancellation_recovers_the_same_pixels() {
             assert!(io::stdin().read_line(&mut String::new()).unwrap() > 0, "memory recorder disconnected at {stage}");
         }
     };
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let executor = NativeFilters { force: true, ..Default::default() };
     let input = Image::gray(1024, 1024, |x, y| f32::from(((x * 73) ^ (y * 251)) as u16) / 65535.0).with_integer_sampling(true);
     let passes = [BlurAxis { reach: 7.75, horizontal: true, tile: true }];
     checkpoint("before-open");
@@ -331,22 +331,31 @@ fn oversized_dispatch_declines_before_allocation_and_the_device_accepts_the_next
 #[test]
 #[ignore = "requires an admitted compute adapter"]
 fn eligible_sibling_blurs_both_use_the_warm_device() {
-    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let (tx, busy) = std::sync::mpsc::channel();
+    let executor = NativeFilters { force: true, contention: Some(tx), ..Default::default() };
     let side = WARM_PIXELS.isqrt() as u32;
     let input = Image::gray(side, side, |x, y| ((x ^ y) % 256) as f32 / 255.0).with_integer_sampling(true);
-    let filter = |reach| executor.execute(&input, &[BlurAxis { reach, horizontal: true, tile: true }], OutputFormat::U16, None).unwrap().0;
-    let expected = [filter(7.5), filter(12.5)];
-    let ready = std::sync::Barrier::new(2);
-
+    let token = AtomicBool::new(false);
+    let filter = |reach| executor.execute(&input, &[BlurAxis { reach, horizontal: true, tile: true }], OutputFormat::U16, Some(&token)).unwrap();
+    let expected = [filter(7.5).0, filter(12.5).0];
     let (first, second) = std::thread::scope(|scope| {
-        let first = scope.spawn(|| {
-            ready.wait();
-            filter(7.5)
+        let (entered, locked) = std::sync::mpsc::channel();
+        let executor = &executor;
+        let token = &token;
+        let input = &input;
+        let first = scope.spawn(move || {
+            executor
+                .run(WARM_PIXELS, WARM_PIXELS, false, Some(token), |device, cancelled| {
+                    entered.send(()).unwrap();
+                    busy.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                    device.filter(input, &[BlurAxis { reach: 7.5, horizontal: true, tile: true }], 65535, cancelled)
+                })
+                .unwrap()
         });
-        ready.wait();
-        let second = filter(12.5);
-        (first.join().unwrap(), second)
+        locked.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let second = scope.spawn(|| filter(12.5));
+        (first.join().unwrap(), second.join().unwrap())
     });
-
-    assert_eq!([first.data(), second.data()], [expected[0].data(), expected[1].data()]);
+    assert!(first.1.dispatches > 0 && second.1.dispatches > 0);
+    assert_eq!([first.0.data(), second.0.data()], [expected[0].data(), expected[1].data()]);
 }

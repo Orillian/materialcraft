@@ -118,8 +118,8 @@ pub(crate) fn progress(app: &MaterialCraftApp) -> Option<&crate::cook_progress::
 pub(crate) fn held_picture(app: &MaterialCraftApp, id: materialcraft_engine::core::NodeId) -> Option<&NodeResult> {
     if app.cooker.suspended
         || app.cooker.stopped_by_user
-        || app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch)
-        || (!app.session.dirty && app.cooker.epoch != app.session.cook_epoch)
+        || (app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch) && !app.cooker.running())
+        || app.cooker.epoch != app.session.cook_epoch
     {
         return None;
     }
@@ -132,7 +132,7 @@ pub(crate) fn held_picture(app: &MaterialCraftApp, id: materialcraft_engine::cor
         return Some(result);
     }
 
-    app.cooker.held_pictures.as_ref().filter(|held| held.scope == scope)?.nodes.get(&id)
+    app.cooker.held_pictures.as_ref().filter(|held| held.epoch == app.session.cook_epoch && held.scope == scope)?.nodes.get(&id)
 }
 
 pub(crate) fn display_node(app: &MaterialCraftApp, id: materialcraft_engine::core::NodeId) -> Option<&NodeResult> {
@@ -142,7 +142,7 @@ pub(crate) fn display_node(app: &MaterialCraftApp, id: materialcraft_engine::cor
 pub(crate) fn held_preview_status(app: &MaterialCraftApp) -> Option<&'static str> {
     if app.cooker.suspended {
         Some(crate::i18n::tr("Rendering suspended"))
-    } else if app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch) {
+    } else if app.cooker.cancelled_preview_epoch == Some(app.session.cook_epoch) && (app.cooker.stopped_by_user || !app.cooker.running()) {
         Some(crate::i18n::tr("Rendering canceled"))
     } else {
         None
@@ -183,25 +183,25 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         app.cooker.stop();
         if let Some(progress) = app.cooker.progress.take()
             && app.session.dirty
+            && app.cooker.epoch == app.session.cook_epoch
             && !app.cooker.stopped_by_user
             && !app.cooker.suspended
         {
             // Retain displayed pixels and discard queued obsolete results with the receiver
             let scope = (progress.document, progress.graph, progress.size);
             let held = app.cooker.held_pictures.get_or_insert_with(Default::default);
-            if held.scope != scope {
+            if held.scope != scope || held.epoch != app.cooker.epoch {
                 held.nodes.clear();
             }
+            held.epoch = app.cooker.epoch;
             held.scope = scope;
             held.nodes.extend(progress.pictures);
         }
     }
-    if app
-        .cooker
-        .held_pictures
-        .as_ref()
-        .is_some_and(|held| !app.session.graph().is_ok_and(|graph| held.scope == (app.session.document_id, app.session.graph, graph.parent_size_px())))
-    {
+    if app.cooker.held_pictures.as_ref().is_some_and(|held| {
+        held.epoch != app.session.cook_epoch
+            || !app.session.graph().is_ok_and(|graph| held.scope == (app.session.document_id, app.session.graph, graph.parent_size_px()))
+    }) {
         app.cooker.held_pictures = None;
     }
     #[cfg(target_arch = "wasm32")]
@@ -296,7 +296,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let previous_ms = s.cooked.node_times();
     let (total, size) = s.graph().map_or((0, [0; 2]), |graph| (graph.nodes.len(), graph.parent_size_px()));
     if let Some(held) = &mut app.cooker.held_pictures {
-        if held.scope == (s.document_id, gi, size) {
+        if held.epoch == epoch && held.scope == (s.document_id, gi, size) {
             held.nodes.retain(|id, _| visible.contains(id));
         } else {
             app.cooker.held_pictures = None;
@@ -387,7 +387,7 @@ fn cook_here(app: &mut MaterialCraftApp) {
 
 #[cfg(target_arch = "wasm32")]
 fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    // Leave part of a 60 Hz frame for drawing and input. A single CPU kernel finishes before the next checkpoint.
+    // Leave part of a 60 Hz frame for drawing and input. Pixel processors also yield within each row.
     const SLICE_MS: f64 = 8.0;
     let session = &mut app.session;
     let package = session.pkg.clone();
@@ -432,6 +432,7 @@ mod picture_tests {
         package.graphs.push(graph);
         let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), Default::default());
         app.session.cook();
+        app.cooker.epoch = app.session.cook_epoch;
         let original = app.session.cooked.nodes[&node].clone();
         let arrived = NodeResult { key: original.key.wrapping_add(1), ..original.clone() };
         let (late, incoming) = std::sync::mpsc::channel();

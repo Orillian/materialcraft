@@ -101,6 +101,8 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
     assert!(!app.session.dirty && !app.cooker.busy());
     assert_eq!(held_preview_status(&app), Some(crate::i18n::tr("Rendering canceled")));
     assert!(!preview_ready(&app), "the retained value must not be offered for capture");
+    app.session.selection = vec![owner];
+    assert!(crate::toolbar::readout(&app).contains("Selected node: CPU"));
 
     drive(&mut app, &ctx);
     assert!(!app.cooker.busy());
@@ -163,7 +165,10 @@ fn finished_pictures_show_before_siblings_and_stale_pictures_never_replace_the_p
         pictures: Default::default(),
     });
     app.session.selection = vec![id];
+    let previous = app.session.cooked.nodes.remove(&id).unwrap();
     assert!(crate::toolbar::readout(&app).contains("Selected node: Awaiting result"));
+    app.session.cooked.nodes.insert(id, previous);
+    assert!(crate::toolbar::readout(&app).contains("Selected node: CPU"));
     send.send((id, updated.clone())).unwrap();
     drive(&mut app, &egui::Context::default());
     assert_eq!(display_node(&app, id).unwrap().key, updated.key);

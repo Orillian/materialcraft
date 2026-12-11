@@ -154,7 +154,7 @@ fn switch_property_probes_share_instance_digests_with_the_pixel_cook() {
     let mut package = Package::new("Nested switch");
     package.graphs.extend([parent, leaf]);
     let options = Options { only: Some(vec![blend]), ..Options::new(&no_res) };
-    let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[0], &[], Default::default());
+    let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[0], &[], Default::default(), Default::default());
     assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, &options, &calls)).is_some());
     let hashed = calls.digests.lock().unwrap().bodies_hashed;
     assert!(hashed > 0);
@@ -162,4 +162,38 @@ fn switch_property_probes_share_instance_digests_with_the_pixel_cook() {
     let cooked = pollster::block_on(calls.drive(crate::graph_execution::cook_graph(&package, 0, &options, &cache, &calls), &cache));
     assert!(cooked.nodes[&blend].error.is_none());
     assert_eq!(calls.digests.lock().unwrap().bodies_hashed, hashed);
+}
+
+#[test]
+fn nested_fractional_switches_share_property_frames_with_later_probes() {
+    let mut package = Package::new("Nested");
+    const LEVELS: usize = 100;
+    for level in 0..LEVELS {
+        let (mut graph, input) = instancing(&format!("G{level}"), &format!("G{}", level + 1));
+        let output = graph.nodes.last().unwrap().id;
+        if level + 1 == LEVELS {
+            graph.node_mut(input).unwrap().def = "uniform".into();
+        }
+        let solid = graph.add_node("uniform", [0.0; 2]);
+        let blend = graph.add_node("blend", [0.0; 2]);
+        graph.node_mut(solid).unwrap().params.insert("color_mode".into(), Value::Bool(false));
+        let params = &mut graph.node_mut(blend).unwrap().params;
+        params.insert("mode".into(), Value::Enum(7));
+        params.insert("opacity".into(), Value::Float(0.5));
+        graph.connect(input, "output", blend, "foreground").unwrap();
+        graph.connect(solid, "output", blend, "background").unwrap();
+        graph.connect(blend, "output", output, "input").unwrap();
+        package.graphs.push(graph);
+    }
+    let root = package.graphs[0].nodes[1].id;
+    let history = Mutex::new(Cache::new(0));
+    let mut options = Options::new(&no_res);
+    let expected = cook(&package, 0, &options, &history);
+    options.only = Some(vec![root]);
+    let properties = Arc::new(crate::switch_plan::PropertyCache::default());
+    let result = pollster::block_on(crate::graph_calls::cook_with_digests(&package, 0, &options, &history, None, Default::default(), properties.clone()));
+    assert!(result.nodes.values().all(|n| n.error.is_none()));
+    assert_eq!(result.image(root, 0).unwrap(), expected.image(root, 0).unwrap());
+    assert!(properties.frames.load(std::sync::atomic::Ordering::Relaxed) <= 3 * LEVELS);
+    assert!(history.lock().unwrap().is_empty());
 }

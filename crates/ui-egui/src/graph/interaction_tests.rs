@@ -831,7 +831,7 @@ fn a_function_links_menu_stays_open() {
 #[test]
 fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
     let mut frames = Frames::new(new_session());
-    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [1000.0, 700.0], zoom: 1.0 };
+    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [1000.0, 700.0], zoom: 1.0, ..Default::default() };
     frames.run(Vec::new(), Modifiers::NONE);
     let center = crate::annotation::camera(&frames.app).center;
     assert!(center.x > 500.0 && center.y > 500.0, "the view is away from the origin: {center:?}");
@@ -1393,4 +1393,20 @@ fn a_node_added_from_the_canvas_menu_lands_where_the_menu_was_opened() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn tiny_zoom_marquee_picks_nodes_where_they_are_drawn() {
+    let mut frames = Frames::new(new_session());
+    let id = NodeId(frames.app.run("graph.node.add", json!({"def":"uniform","at":[1e9,1e9]})).unwrap()["id"].as_u64().unwrap());
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [0.0; 2], zoom: 2.0f32.powi(-24), ..Default::default() };
+    frames.app.run("graph.select", json!({"ids":[]}));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let target = frames.center(id);
+    assert!(frames.app.graph.view.contains(target));
+    drag(&mut frames, target - vec2(12.0, 12.0), target + vec2(12.0, 12.0));
+    assert_eq!(frames.app.session.selection, [id]);
 }

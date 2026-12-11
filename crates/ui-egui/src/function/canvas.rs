@@ -71,6 +71,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let snap = app.ui.prefs.snap_to_grid;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
+    let viewport = ui.available_rect_before_wrap();
     let pixels_per_point = ui.ctx().pixels_per_point();
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the menu.
@@ -161,6 +162,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let source = crate::graph::CanvasNodes(ids.len());
     let annotation = layers.selected;
     let start_view = editor.view;
+    let swept = app.graph.screen_marquee(ui.ctx(), editor.view.zoom, editor.selection.iter().copied().map(graph_id), Some(&editor.selected_wires));
     let wire_selection = &mut editor.selected_wires;
     let mut shown = None;
     // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
@@ -169,7 +171,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         shown = Some(with_env(
             ui,
             |scope| {
-                scope.values.set(crate::state::graph_zoom(pixels_per_point));
+                scope.values.set(crate::state::graph_zoom(pixels_per_point, viewport));
             },
             |ui| {
                 Canvas::new(crate::i18n::tr("Function Graph"))
@@ -308,6 +310,10 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let (screen_rects, ports, wires) = publish_geometry(&graph.nodes, &ids, &rects, &live, &view);
     let annotation_rects = annotations::screen_rects(&response.annotation_rects);
     app.graph.publish(response.collection.response.rect, screen_rects, ports, wires, annotation_rects);
+    if let Some((selected, wires)) = swept {
+        editor.selection = selected.into_iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
+        editor.selected_wires = wires;
+    }
     search::show(app, ui, SearchEditor::Function(editor));
     super::context_menu::show(app, editor, ui, &response);
     finish(app, editor);

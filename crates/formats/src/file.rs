@@ -40,14 +40,14 @@ impl StagedFile {
 
         // A private directory protects staged files while they inherit destination permissions and ACLs
         #[cfg(unix)]
-        let private_dir = {
+        let (private_dir, mut file) = {
             use std::os::unix::fs::PermissionsExt;
             let dir = builder.permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(parent).map_err(error)?;
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
-            dir
+            // Ordinary exclusive creation applies the caller's umask and the directory's default ACL.
+            let file = builder.make_in(dir.path(), |path| std::fs::File::create_new(path)).map_err(error)?;
+            (dir, file)
         };
-        #[cfg(unix)]
-        let parent = private_dir.path();
+        #[cfg(not(unix))]
         let mut file = builder.tempfile_in(parent).map_err(error)?;
         file.write_all(bytes).and_then(|_| file.as_file().sync_all()).map_err(error)?;
         Ok(Self {

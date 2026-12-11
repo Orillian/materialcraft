@@ -50,22 +50,24 @@ pub(super) struct BlurDevice {
 }
 
 impl BlurDevice {
-    pub fn open(force: bool) -> Option<Self> {
-        let instance = filter_instance()?;
+    pub fn open(force: bool) -> Result<Self, super::filter_device_state::SetupFailure> {
+        use super::filter_device_state::SetupFailure;
+        let instance = filter_instance().ok_or(SetupFailure::Unavailable)?;
         let timestamps = std::env::var_os("MATERIALCRAFT_COMPUTE_TIMESTAMPS").is_some_and(|value| value == "1");
         let optional_features = if timestamps { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
         let opened =
             craft_gpu_device::open(&instance, None, &Preference::Auto, &Request { label: Some("MaterialCraft blur"), optional_features, ..Default::default() })
-                .ok()?;
+                .map_err(|e| if matches!(e, craft_gpu_device::OpenError::NoDevice(_)) { SetupFailure::Retry } else { SetupFailure::Unavailable })?;
         Self::from_opened(opened, force)
     }
 
-    pub(super) fn from_opened(opened: Opened, force: bool) -> Option<Self> {
+    pub(super) fn from_opened(opened: Opened, force: bool) -> Result<Self, super::filter_device_state::SetupFailure> {
+        use super::filter_device_state::SetupFailure;
         let backend = opened.candidate.backend;
         if !(backend == wgpu::Backend::Vulkan || cfg!(windows) && backend == wgpu::Backend::Dx12)
             || (!force && opened.candidate.device_type == wgpu::DeviceType::Cpu)
         {
-            return None;
+            return Err(SetupFailure::Unavailable);
         }
 
         let device = &opened.device;
@@ -75,7 +77,7 @@ impl BlurDevice {
             || limits.max_compute_workgroup_size_x.min(limits.max_compute_workgroup_size_y) < WORKGROUP_SIDE
             || limits.max_storage_buffer_binding_size < (1 << 16) * size_of::<f32>() as u64
         {
-            return None;
+            return Err(SetupFailure::Unavailable);
         }
 
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -108,15 +110,16 @@ impl BlurDevice {
             compilation_options: Default::default(),
             cache: None,
         });
-        if opened.health.fault().is_some() {
-            return None;
+        if let Some(fault) = opened.health.fault() {
+            return Err(if fault.is_lost() || fault.is_out_of_memory() { SetupFailure::Retry } else { SetupFailure::Unavailable });
         }
 
         // The float returned by division on the CPU is part of the stored-channel contract
         let levels: Vec<f32> = (0..=u16::MAX).map(|level| f32::from(level) / f32::from(u16::MAX)).collect();
-        let normalized = super::initialized_buffer(device, "Normalized channel values", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&levels))?;
+        let normalized = super::initialized_buffer(device, "Normalized channel values", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&levels))
+            .ok_or(SetupFailure::Retry)?;
         let name = format!("{:?} / {}", opened.candidate.backend, opened.candidate.name);
-        Some(Self {
+        Ok(Self {
             opened,
             name,
             pipeline,
@@ -226,7 +229,8 @@ impl BlurDevice {
             encoder.copy_buffer_to_buffer(previous, 0, &pyramid, 0, bytes);
         } else {
             input_upload_bytes = bytes;
-            self.opened.queue.write_buffer_with(&pyramid, 0, wgpu::BufferSize::new(bytes)?)?.copy_from_slice(bytemuck::cast_slice(image.data()));
+            let upload = super::initialized_buffer(device, "Blur input upload", Usage::COPY_SRC, bytemuck::cast_slice(image.data()))?;
+            encoder.copy_buffer_to_buffer(&upload, 0, &pyramid, 0, bytes);
         }
 
         let stride = (limits.min_uniform_buffer_offset_alignment as usize).max(32);

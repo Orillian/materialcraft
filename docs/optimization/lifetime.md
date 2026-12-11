@@ -4,7 +4,7 @@ Closing the last project left the entire configured 128 MiB cook history alive. 
 
 ## Closing and reopening a project
 
-The confined MCP process closes its startup sample, opens the 12-node mixed project, exports its two 2048² channels, and makes 48 distinct edits to Directional Blur at a 512² preview size. It undoes every edit, redoes every edit, closes the last package and reopens the original file. The historical CPU build predates the budget control. The two refactored builds used the same 128 MiB setting. The replay compares every exported PNG with the original CPU reference. [Replay and assertions](session_lifetime.py)
+For the recorded measurements, the confined MCP process closed its startup sample, opened the 12-node mixed project, exported its two 2048² channels, and made 48 distinct edits to Directional Blur at a 512² preview size. It undid every edit, redid every edit, closed the last package and reopened the original file. The current replay disables the historical preview limit and cooks those edits at the authored 2048² size. Compare memory measurements only at matching edit resolutions. The historical CPU build predates the budget control. The two refactored builds used the same 128 MiB setting. The replay compares every exported PNG with the original CPU reference. [Replay and assertions](session_lifetime.py)
 
 | Settled resource | Previous build, before close | Previous build, empty workspace | Revised build, before close | Revised build, empty workspace | Revised build, reopened and exported |
 | --- | ---: | ---: | ---: | ---: | ---: |

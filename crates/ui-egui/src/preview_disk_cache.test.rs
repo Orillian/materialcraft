@@ -437,9 +437,12 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     let keys = GRAPHS.map(|graph| LibraryThumb::Graph { package: PACKAGE.into(), graph: graph.into() });
     let mut thumbs = Thumbs::default();
     thumbs.enable_persistence(Default::default());
+    let render_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let show_tiles = |library: &Arc<NodeLibrary>| {
         let requested = Cell::new(0);
-        let source = CountedSource(thumbs.library_source(library), &requested);
+        let mut source = thumbs.library_source(library);
+        source.render_count = Some(render_count.clone());
+        let source = CountedSource(source, &requested);
         let mut deltas = Vec::new();
         for _ in 0..10 {
             let mut ready = Vec::new();
@@ -517,7 +520,9 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
             assert_eq!(changed_textures, expected, "the displayed texture revisions must track the rendered pixels");
         }
         previous = Some((revisions, outputs));
-        renders.push(count.get());
+        let native = render_count.swap(0, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(native, count.get(), "native tile cooks at stage {stage}");
+        renders.push(native);
     }
     if restart {
         assert_eq!(renders, [0], "a new process must reuse all three cached tiles after the sidecar edits");

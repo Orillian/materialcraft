@@ -42,11 +42,17 @@ impl<'text> SbsReader<'text, '_> {
         pkg: &mut Package,
         graphs: &mut Vec<(String, XmlNode<'a, 'text>)>,
         linked: &dyn Fn(&str) -> Option<Vec<u8>>,
-    ) {
+    ) -> crate::Result<()> {
+        // Full paths are retained by the document. Charge their expanded bytes before constructing them.
+        let mut path_bytes = craft_sbs::MAX_SBS_BYTES;
         let mut pending = vec![(folder.to_string(), content)];
         while let Some((folder, content)) = pending.pop() {
             for item in content.children().filter(|child| child.is_element()) {
                 let identifier = child_value(item, "identifier").unwrap_or("").trim().to_string();
+                let length = folder.len().saturating_add(usize::from(!folder.is_empty())).saturating_add(identifier.len());
+                path_bytes = path_bytes
+                    .checked_sub(length as u64)
+                    .ok_or_else(|| crate::FormatError::BadPackage("expanded item paths exceed the document byte budget".into()))?;
                 let path = if folder.is_empty() { identifier.clone() } else { format!("{folder}/{identifier}") };
 
                 match item.tag_name().name() {
@@ -78,6 +84,7 @@ impl<'text> SbsReader<'text, '_> {
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn read_resource(&mut self, item: XmlNode, identifier: &str, path: &str, pkg: &mut Package, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> String {

@@ -257,7 +257,7 @@ the read).
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
 
-In `graph.cook` and `session.inspect`, each node reports `backend` as `cpu`, `gpu` or `cache`.
+`graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
 The editor status bar shows that route for the selected node. While an updated result is pending,
 the selection reads “Awaiting result”. The graph progress shows completed GPU operations,
 including work in nested graphs. The last compute readout shows the graph total after completion.
@@ -266,10 +266,10 @@ across the entire traversal, including nested graph instances. An unchanged cook
 The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
 The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes` and `readbackBytes` for those
 evaluations. A shared input already on the device counts once per operation that consumes it.
+`outputs_export` reports `gpuOperations` and `gpuDispatches` for the full-resolution cook that supplied its written maps.
 A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload
 and readback bytes, and the number of sampling-window uploads. `setupMs` counts synchronous device
-setup for that node. Repeated large warps can open the device on a background thread while evaluating
-on the CPU. `encodeMs` runs through host preparation, and `submitToHostMs`
+setup for that node. In automatic mode the first eligible warp uses the CPU. A subsequent eligible cook opens the device on its cook worker. `encodeMs` runs through host preparation, and `submitToHostMs`
 ends when the stored pixels are available on the host. Set `MATERIALCRAFT_COMPUTE_TIMESTAMPS=1`
 before launch to collect `devicePassMs` on adapters supporting timestamp queries. Other routes
 return `gpu: null`. A graph instance reports its own host orchestration. Cook its source graph
