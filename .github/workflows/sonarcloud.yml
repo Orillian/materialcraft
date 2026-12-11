@@ -16,4 +16,7 @@ concurrency:
 jobs:
   sonarcloud:
     uses: storytold/craft-common-actions/.github/workflows/sonarcloud.yml@main
+    with:
+      python-coverage-source: docs/optimization
+      python-coverage-script: docs/optimization/test_replay_tools.py
     secrets: inherit
