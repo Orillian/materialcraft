@@ -24,6 +24,55 @@ fn separately_wrapped_float_images_share_the_capacity_charge_and_fingerprint() {
 }
 
 #[test]
+fn a_byte_plane_stays_native_in_history_and_external_float_views_count_against_its_budget() {
+    // The released pin stores bytes as floats. With packed-capable craft-texture the inherent
+    // constructor and storage counter select real U8 storage. The explicit float path is the oracle on both.
+    trait FloatFixture {
+        fn from_unorm8(w: u32, h: u32, kind: Kind, codes: Vec<u8>, limits: &craft_texture::Limits) -> Result<Image, craft_texture::ImageError>;
+        fn storage_bytes(&self) -> usize;
+    }
+    impl FloatFixture for Image {
+        fn from_unorm8(w: u32, h: u32, kind: Kind, codes: Vec<u8>, limits: &craft_texture::Limits) -> Result<Image, craft_texture::ImageError> {
+            let values = codes.into_iter().map(|v| f32::from(v) / 255.0).collect::<Vec<_>>();
+            Ok(Image::from_data(w, h, kind, values, limits)?.with_integer_sampling(true))
+        }
+        fn storage_bytes(&self) -> usize {
+            self.shared_data().capacity() * size_of::<f32>()
+        }
+    }
+
+    let limits = craft_texture::Limits::default();
+    let codes: Vec<_> = (0..512 * 512).map(|i| (i % 251) as u8).collect();
+    let image = Image::from_unorm8(512, 512, Kind::Gray, codes.clone(), &limits).unwrap();
+    let float = <Image as FloatFixture>::from_unorm8(512, 512, Kind::Gray, codes, &limits).unwrap();
+    let native = image.storage_bytes();
+    let budget = FloatFixture::storage_bytes(&float);
+    let history = std::sync::Mutex::new(Cache::new(budget));
+
+    assert_eq!(crate::cache_key::image_key(&image, &history), crate::cache_key::image_key(&float, &history));
+    {
+        let mut cache = history.lock().unwrap();
+        for key in [1, 2] {
+            cache.put(key, Arc::new(vec![NodeOutput::Image(image.clone())]), None);
+        }
+        assert_eq!(cache.len(), 2);
+        assert_eq!(image.storage_bytes(), native);
+        assert_eq!(cache.bytes(), native);
+    }
+
+    assert_eq!(image.data(), float.data());
+    let expanded = image.storage_bytes();
+    assert_eq!(history.lock().unwrap().bytes(), expanded);
+    let mut package = materialcraft_core::Package::new("History");
+    package.graphs.push(materialcraft_core::Graph::new("Empty"));
+    crate::cook(&package, 0, &crate::Options::new(&|_| None), &history);
+
+    let cache = history.into_inner().unwrap();
+    assert_eq!(cache.is_empty(), expanded > budget);
+    assert_eq!(cache.bytes(), if expanded > budget { 0 } else { expanded });
+}
+
+#[test]
 fn oversized_results_are_not_retained_or_allowed_to_flush_useful_entries() {
     let mut cache = Cache::new(64);
     cache.put(1, output(4), None);
