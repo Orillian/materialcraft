@@ -108,15 +108,26 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
     assert!(!app.cooker.busy());
     app.session.dirty = true;
     drive(&mut app, &ctx);
-    for _ in 0..2000 {
+    // Wait for the recook by its state, with the same generous 60-second deadline as
+    // wait_and_drive in cook.test.rs: a loaded runner may take longer than the old
+    // 2000 x 5 ms (10 s) budget, which made this test fail on main (23b1356c).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        drive(&mut app, &ctx);
         if !app.cooker.busy() {
             break;
         }
+        assert!(std::time::Instant::now() < deadline, "the background recook did not finish within 60 s");
         std::thread::sleep(std::time::Duration::from_millis(5));
-        drive(&mut app, &ctx);
     }
 
-    assert!(preview_ready(&app));
+    assert!(
+        preview_ready(&app),
+        "the recook ended but the preview is not ready (dirty={}, cancelled_preview_epoch={:?}, cook_epoch={})",
+        app.session.dirty,
+        app.cooker.cancelled_preview_epoch,
+        app.session.cook_epoch
+    );
     assert_eq!(intensity(&app), Value::Float(0.8));
 }
 
