@@ -536,7 +536,7 @@ foreach ($variant in 'before', 'after', 'after', 'before') {
 
 ### Pair the two drafts locally
 
-Start with the application checkout on draft #400. The patch redirects its shared crates to a sibling checkout of craft-libs #7139 at `f63253b74bbbdcaf8c6f6d92762929689a6ea31d`. The native observer passes a frame timer to the graph and its nodes. The paired build uses egui `c4550042e06a4bb43b2c453464b21e247e295dff`. Its lockfile has SHA-256 `2850a31c961804d3a684f03300b65cba7a57e7fa3e59e3004ca925d9fc381430` with LF line endings. Use the historical recipe to reproduce the Windows figures above. [Local pairing patch](windows-local-pair.patch) · [Recipe for the published Windows measurements](https://github.com/storytold/materialcraft/blob/86c5345f847cc01de3e268d815d75b3ac07ba51c/docs/optimization/windows.md#pair-the-two-drafts-locally)
+Start with the application checkout on draft #400. The patch redirects its shared crates to a sibling checkout of craft-libs #7139 at `5171991726682fba1015f87d30c3d0b152082208`. The native observer passes a frame timer to the graph and its nodes. The paired build uses egui `c4550042e06a4bb43b2c453464b21e247e295dff`. Its lockfile has SHA-256 `2850a31c961804d3a684f03300b65cba7a57e7fa3e59e3004ca925d9fc381430` with LF line endings. Use the historical recipe to reproduce the Windows figures above. [Local pairing patch](windows-local-pair.patch) · [Recipe for the published Windows measurements](https://github.com/storytold/materialcraft/blob/86c5345f847cc01de3e268d815d75b3ac07ba51c/docs/optimization/windows.md#pair-the-two-drafts-locally)
 
 ```powershell
 $comparison = Join-Path $evidence 'paired-source'
@@ -544,7 +544,7 @@ New-Item -ItemType Directory -Force $comparison | Out-Null
 $appPair = Join-Path $comparison 'MaterialCraft'
 git -C $root worktree add --detach $appPair HEAD
 git -C $libsRepository fetch https://github.com/storytold/craft-libs.git refs/pull/7139/head
-git -C $libsRepository worktree add --detach (Join-Path $comparison 'craft-libs') f63253b74bbbdcaf8c6f6d92762929689a6ea31d
+git -C $libsRepository worktree add --detach (Join-Path $comparison 'craft-libs') 5171991726682fba1015f87d30c3d0b152082208
 git -C $appPair apply --check --unidiff-zero "$root/docs/optimization/windows-local-pair.patch"
 git -C $appPair apply --unidiff-zero "$root/docs/optimization/windows-local-pair.patch"
 Push-Location $appPair
@@ -563,6 +563,21 @@ foreach ($measurePhases in '0', '1') {
 $env:MC_GRAPH_PHASES = $null
 Pop-Location
 ```
+
+### Linux measurements after the Windows review
+
+Two synchronized 2048² grayscale blur branches ran through the normal node dispatch on an RTX 3070 with Vulkan. After warm-up, one of the two branches took the CPU route in each of five runs at the previous application head. Waiting for the busy GPU for large filters put both branches on the GPU in all five runs. Median time to finish the pair went from 496 ms to 69 ms. Small jobs still take the CPU route when the device is busy. A blur now uploads one settings buffer per job and binds its mip levels by offset.
+
+The shared `gray_filters` example at 1024² uploaded 4 MiB of U16 inputs, allocated 6 MiB of scratch and read back a 4 MiB U8 normal in one transfer. The preceding shared head used 8, 12 and 16 MiB respectively. Both versions corrected the same 1,680 boundary pixels. Warm reuse uploaded zero bytes in both. The timing samples varied, including slower warm runs with packing. The repeatable gain here is fewer bytes transferred and retained. Five cold statistics scans of a 4096² RGBA float image on this Linux host had a median of 147 ms before and 9.8 ms after parallel reduction, with the same four channel means.
+
+Headless Chromium ran the MaterialCraft editor with 800 connected graph instances, each with 12 inputs and 12 outputs, on a 1280 × 800 canvas. The table measures CPU time for 16 warm editor frames in a release WebAssembly build. It includes the accessibility mirror update and excludes GPU presentation. Disabling AccessKit was a test control. Normal routing keeps accessibility enabled.
+
+| Graph view | Elements in the accessibility mirror | Median / p95 with accessibility | Median / p95 with the test control |
+| --- | ---: | ---: | ---: |
+| Normal zoom (1:1) | 876 | 122 / 212 ms | 136 / 386 ms |
+| Fit all 800 nodes | 21,364 | 622 / 1,793 ms | 196 / 944 ms |
+
+At normal zoom the samples did not establish a measurable accessibility overhead. At fit-all the median increased by 426 ms with accessibility enabled, even after the mirror began reconciling only changed parents. The next shared-runtime investigation should profile the cost of rebuilding unchanged node and port semantics while preserving keyboard navigation and screen-reader access.
 
 ### Crash fixes reviewed after the Windows run
 

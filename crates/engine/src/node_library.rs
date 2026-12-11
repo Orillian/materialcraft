@@ -19,7 +19,7 @@ use library_placement::LibraryPlacement;
 use materialcraft_core::{Package, PatternNodeKind};
 use materialcraft_formats::sbs::{LayoutItem, library};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The library tree in display order: top-level categories and their sub-categories. The UI adds
 /// Favorites above it
@@ -120,21 +120,20 @@ pub struct NodeLibrary {
     pub(crate) preview_revisions: crate::preview_fingerprint::PreviewRevisions,
 }
 
-static SHARED: Mutex<Option<Arc<NodeLibrary>>> = Mutex::new(None);
+mod shared_library;
+use shared_library::SharedLibrary;
+
+static SHARED: std::sync::LazyLock<SharedLibrary> = std::sync::LazyLock::new(SharedLibrary::default);
 
 impl NodeLibrary {
     /// The process's library, loaded on first use
     pub fn shared() -> Arc<NodeLibrary> {
-        let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        shared.get_or_insert_with(|| Arc::new(Self::load(&library::files()))).clone()
+        SHARED.get(false, |_| Self::load(&library::files()))
     }
 
     /// Read the library folder again (after packages were added or changed on disk)
     pub fn reload() -> Arc<NodeLibrary> {
-        let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let library = Arc::new(Self::load_with_previous(&library::files(), shared.as_deref()));
-        *shared = Some(library.clone());
-        library
+        SHARED.get(true, |previous| Self::load_with_previous(&library::files(), previous))
     }
 
     /// Load the supplied library paths in their declared order.

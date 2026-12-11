@@ -30,7 +30,7 @@ pub fn offset_dimensions(parent: [u32; 2], underflow: [i32; 2], offset: [i32; 2]
 /// Resolve relative dimensions and report which axes requested more than the largest texture.
 pub fn offset_dimensions_with_clipping(parent: [u32; 2], underflow: [i32; 2], offset: [i32; 2]) -> ([u32; 2], [i32; 2], [bool; 2]) {
     let maximum = f64::from(1u32 << crate::MAX_SIZE_LOG2);
-    let shift: [i32; 2] = std::array::from_fn(|axis| underflow[axis].saturating_add(offset[axis].clamp(-12, 13)));
+    let shift: [i32; 2] = std::array::from_fn(|axis| underflow[axis].saturating_add(clamp_offset(offset[axis])));
     let requested: [f64; 2] = std::array::from_fn(|axis| (f64::from(parent[axis]) * 2f64.powi(shift[axis])).round());
 
     // Internal images may be one texel; the editor minimum would break size functions
@@ -39,4 +39,10 @@ pub fn offset_dimensions_with_clipping(parent: [u32; 2], underflow: [i32; 2], of
         std::array::from_fn(|axis| if parent[axis].is_power_of_two() { shift[axis].saturating_add(parent[axis].ilog2() as i32).min(0) } else { 0 });
 
     (size, size_underflow, requested.map(|side| side > maximum))
+}
+
+pub(crate) fn clamp_offset(offset: i32) -> i32 {
+    // Authored relative changes range from twelve octaves down to the largest texture exponent
+    const MIN_RELATIVE_OFFSET: i32 = -12;
+    offset.clamp(MIN_RELATIVE_OFFSET, crate::MAX_SIZE_LOG2 as i32)
 }

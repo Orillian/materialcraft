@@ -51,6 +51,26 @@ fn cooks_and_caches() {
 }
 
 #[test]
+fn a_superseding_edit_reuses_nodes_that_finished_before_cancellation() {
+    use std::sync::atomic::AtomicBool;
+
+    let (mut package, source, blur, output) = sample();
+    let cache = Mutex::new(Cache::default());
+    let stop = AtomicBool::new(false);
+    let observer = CookObserver { focus: None, previous_ms: Default::default(), finished: &|id, _| stop.store(id == source, Ordering::Relaxed) };
+    let options = Options { cancel: Some(&stop), observer: Some(&observer), ..Options::new(&no_res) };
+    let cancelled = cook(&package, 0, &options, &cache);
+    assert!(cancelled.cancelled && cancelled.nodes.contains_key(&source));
+
+    package.graphs[0].node_mut(blur).unwrap().params.insert("intensity".into(), Value::Float(5.0));
+    let options = Options::new(&no_res);
+    let retry = cook(&package, 0, &options, &cache);
+    assert!(retry.nodes[&source].cached && !retry.nodes[&blur].cached);
+    let fresh = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+    assert_eq!(retry.image(output, 0).unwrap().data(), fresh.image(output, 0).unwrap().data());
+}
+
+#[test]
 fn matching_fixed_and_relative_images_share_pixels_and_keep_their_own_resize_behavior() {
     let (mut package, source, _, _) = sample();
     let cache = Mutex::new(Cache::default());

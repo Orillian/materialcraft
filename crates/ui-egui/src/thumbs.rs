@@ -25,7 +25,26 @@ pub struct Thumbs {
 /// A cooked graph image as an egui thumbnail, in its stored display space.
 pub fn color_image(img: &Image, side: u32) -> ColorImage {
     let (side, _) = materialcraft_engine::image::clamp_size(side, side);
+    const MAX_TAPS_PER_AXIS: u32 = 4;
     if img.width().is_multiple_of(side) && img.height().is_multiple_of(side) {
+        let footprint = [img.width() / side, img.height() / side];
+        if footprint.iter().any(|&width| width > MAX_TAPS_PER_AXIS) {
+            let [nx, ny] = footprint.map(|width| width.min(MAX_TAPS_PER_AXIS));
+            let weight = 1.0 / (nx * ny) as f32;
+            return thumb_image(PixelSize::new(side, side), side, |x, y| {
+                let mut sum = [0.0; 4];
+                for j in 0..ny {
+                    for i in 0..nx {
+                        let u = ((x * nx + i) as f32 + 0.5) / (side * nx) as f32;
+                        let v = ((y * ny + j) as f32 + 0.5) / (side * ny) as f32;
+                        for (channel, sample) in sum.iter_mut().zip(img.sample(u, v, true)) {
+                            *channel += sample;
+                        }
+                    }
+                }
+                sum.map(|value| crate::graph_pixels::stored_byte(value * weight))
+            });
+        }
         // Integer reductions use the texture's area average, including fine details between texel centres
         let small = img.resize(side, side, true);
         return ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true));
@@ -325,6 +344,17 @@ fn render_native(id: &str, side: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_node_faces_keep_fine_alternating_detail_and_alpha() {
+        let image = Image::generate(256, 128, Kind::Color, |x, y| {
+            let value = ((x + y) % 2) as f32;
+            [value, value, value, 0.5]
+        });
+        let average = Image::filled(8, 8, Kind::Color, [0.5; 4]);
+
+        assert_eq!(color_image(&image, 8), color_image(&average, 8));
+    }
 
     #[test]
     fn node_faces_preserve_filtered_pixels_and_alpha_at_each_thumbnail_size() {

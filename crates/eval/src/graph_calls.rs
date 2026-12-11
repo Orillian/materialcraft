@@ -115,8 +115,19 @@ pub fn cook(package: &Package, index: usize, options: &Options, cache: &Mutex<Ca
 
 /// Cook on the caller's executor. A slice yields between nodes and nested instances.
 pub async fn cook_with_slices(package: &Package, index: usize, options: &Options<'_>, cache: &Mutex<Cache>, slice_ms: Option<f64>) -> Cooked {
+    cook_with_digests(package, index, options, cache, slice_ms, Default::default()).await
+}
+
+pub(crate) async fn cook_with_digests(
+    package: &Package,
+    index: usize,
+    options: &Options<'_>,
+    cache: &Mutex<Cache>,
+    slice_ms: Option<f64>,
+    digests: Arc<Mutex<crate::graph_digests::GraphDigests>>,
+) -> Cooked {
     let Some(graph) = package.graphs.get(index) else { return Cooked::default() };
-    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack, Default::default());
+    let mut calls = GraphCalls::for_graph(graph, &options.graph_stack, digests);
     calls.slice_ms = slice_ms;
     if let Some(slice) = slice_ms {
         calls.deadline.set(crate::now_ms() + slice);

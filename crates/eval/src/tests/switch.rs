@@ -140,3 +140,26 @@ fn a_resident_result_reuses_unchanged_work_and_distinguishes_swapped_inputs() {
     assert!(requested.image(warp, 0).is_some());
     assert_eq!(device.0.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn switch_property_probes_share_instance_digests_with_the_pixel_cook() {
+    let mut leaf = Graph::new("Leaf");
+    let source = leaf.add_node("uniform", [0.0; 2]);
+    let output = leaf.add_node("output", [0.0; 2]);
+    leaf.connect(source, "output", output, "input").unwrap();
+    let (mut parent, instance) = instancing("Parent", &leaf.name);
+    let blend = parent.add_node("blend", [0.0; 2]);
+    parent.node_mut(blend).unwrap().params.insert("mode".into(), Value::Enum(7));
+    parent.connect(instance, "output", blend, "foreground").unwrap();
+    let mut package = Package::new("Nested switch");
+    package.graphs.extend([parent, leaf]);
+    let options = Options { only: Some(vec![blend]), ..Options::new(&no_res) };
+    let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[0], &[], Default::default());
+    assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, &options, &calls)).is_some());
+    let hashed = calls.digests.lock().unwrap().bodies_hashed;
+    assert!(hashed > 0);
+    let cache = Mutex::new(Cache::default());
+    let cooked = pollster::block_on(calls.drive(crate::graph_execution::cook_graph(&package, 0, &options, &cache, &calls), &cache));
+    assert!(cooked.nodes[&blend].error.is_none());
+    assert_eq!(calls.digests.lock().unwrap().bodies_hashed, hashed);
+}

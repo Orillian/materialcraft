@@ -114,8 +114,26 @@ impl NativeFilters {
         cancel: Option<&AtomicBool>,
         submit: impl FnOnce(&mut BlurDevice, &dyn Fn() -> bool) -> Option<(Image, BlurExecution)>,
     ) -> Option<(Image, BlurExecution)> {
-        let mut slot = self.device.try_lock().ok()?;
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+        let mut slot = loop {
+            if cancelled() {
+                return None;
+            }
+
+            match self.device.try_lock() {
+                Ok(slot) => break slot,
+                Err(std::sync::TryLockError::WouldBlock) if pixels >= WARM_PIXELS => {
+                    if cancel.is_none() {
+                        break self.device.lock().ok()?;
+                    }
+
+                    // Let a superseded branch leave while another submission waits on the GPU
+                    const CANCEL_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2);
+                    std::thread::sleep(CANCEL_CHECK_INTERVAL);
+                }
+                Err(_) => return None,
+            }
+        };
         let too_small = if slot.cold() { cold_work < COLD_PIXEL_PASSES } else { pixels < WARM_PIXELS };
         if cancelled() || (!self.force && too_small) {
             return None;

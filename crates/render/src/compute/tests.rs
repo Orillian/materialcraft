@@ -327,3 +327,26 @@ fn oversized_dispatch_declines_before_allocation_and_the_device_accepts_the_next
     assert!(device.filters(&[&image(512), &map], &warp, &map, &|| false).is_none());
     assert!(device.filters(&[&map, &map], &warp, &map, &|| false).is_some());
 }
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn eligible_sibling_blurs_both_use_the_warm_device() {
+    let executor = NativeFilters { force: true, device: Mutex::default() };
+    let side = WARM_PIXELS.isqrt() as u32;
+    let input = Image::gray(side, side, |x, y| ((x ^ y) % 256) as f32 / 255.0).with_integer_sampling(true);
+    let filter = |reach| executor.execute(&input, &[BlurAxis { reach, horizontal: true, tile: true }], OutputFormat::U16, None).unwrap().0;
+    let expected = [filter(7.5), filter(12.5)];
+    let ready = std::sync::Barrier::new(2);
+
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            ready.wait();
+            filter(7.5)
+        });
+        ready.wait();
+        let second = filter(12.5);
+        (first.join().unwrap(), second)
+    });
+
+    assert_eq!([first.data(), second.data()], [expected[0].data(), expected[1].data()]);
+}

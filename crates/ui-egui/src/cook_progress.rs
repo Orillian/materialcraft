@@ -9,6 +9,9 @@ use std::{
     },
 };
 
+mod held_pictures;
+pub(crate) use held_pictures::HeldPictures;
+
 pub(crate) struct CookProgress {
     pub document: u64,
     pub graph: usize,

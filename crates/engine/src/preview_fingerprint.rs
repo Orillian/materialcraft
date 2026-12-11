@@ -9,11 +9,14 @@ use sha2::{Digest, Sha256};
 
 use crate::NodeLibrary;
 
+mod revision;
+use revision::Revision;
+
 const RESOURCE_HASH_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Only assets requested by a thumbnail store need a process-local texture revision.
 #[derive(Debug, Default)]
-pub(crate) struct PreviewRevisions(Mutex<BTreeMap<String, BTreeMap<String, u64>>>);
+pub(crate) struct PreviewRevisions(Mutex<BTreeMap<String, BTreeMap<String, Revision>>>);
 
 impl NodeLibrary {
     /// An immutable library keeps its texture revisions across ordinary document edits and switches.
@@ -21,13 +24,13 @@ impl NodeLibrary {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut seen = self.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(&revision) = seen.get(package).and_then(|graphs| graphs.get(graph)) {
-            return revision;
+            return revision.id;
         }
         if self.packages.get(package).and_then(|source| source.graph_by_name(graph)).is_none() {
             return 0;
         }
         let revision = NEXT.fetch_add(1, Ordering::Relaxed);
-        seen.entry(package.to_owned()).or_default().insert(graph.to_owned(), revision);
+        seen.entry(package.to_owned()).or_default().insert(graph.to_owned(), Revision { id: revision, fingerprint: None });
         revision
     }
 
@@ -46,8 +49,15 @@ impl NodeLibrary {
         if !all_shared {
             requested.retain(|package, graphs| {
                 if !self.preview_sources_shared(previous, package) {
-                    graphs.retain(|graph, _| {
-                        self.preview_fingerprint(package, graph, &cancel).is_some_and(|key| previous.preview_fingerprint(package, graph, &cancel) == Some(key))
+                    graphs.retain(|graph, revision| {
+                        let current = || self.compute_fingerprint(package, graph, &cancel);
+                        let old = || revision.fingerprint.or_else(|| previous.compute_fingerprint(package, graph, &cancel));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (new, prior) = rayon::join(current, old);
+                        #[cfg(target_arch = "wasm32")]
+                        let (new, prior) = (current(), old());
+                        revision.fingerprint = new;
+                        new.is_some() && new == prior
                     });
                 }
                 !graphs.is_empty()
@@ -83,6 +93,16 @@ impl NodeLibrary {
     /// Hash the reachable preview graphs and referenced bitmap bytes. The disk store also keys
     /// the renderer and size. A dynamic resource or an incomplete material uses the wider source key.
     pub fn preview_fingerprint(&self, package: &str, graph: &str, cancel: &AtomicBool) -> Option<[u8; 32]> {
+        let key = self.compute_fingerprint(package, graph, cancel)?;
+
+        // Keep the thumbnail worker's digest so reload only hashes the new revision
+        if let Some(entry) = self.preview_revisions.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(package).and_then(|graphs| graphs.get_mut(graph)) {
+            entry.fingerprint = Some(key);
+        }
+        Some(key)
+    }
+
+    fn compute_fingerprint(&self, package: &str, graph: &str, cancel: &AtomicBool) -> Option<[u8; 32]> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }

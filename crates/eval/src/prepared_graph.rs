@@ -71,7 +71,7 @@ impl<'a> PreparedGraph<'a> {
             base.size = self.parent_base.size;
             base.size_underflow = self.parent_base.size_underflow;
             base.scales_with_parent = self.parent_base.scales_with_parent;
-            base.clipped_size = self.parent_base.clipped_size;
+            base.parent_extent = self.parent_base.parent_extent;
             base.dynamic_size = self.parent_base.dynamic_size;
             base.bound_size = self.parent_base.bound_size;
         }

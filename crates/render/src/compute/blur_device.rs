@@ -82,9 +82,27 @@ impl BlurDevice {
             label: Some("MaterialCraft blur"),
             source: wgpu::ShaderSource::Wgsl(concat!(include_str!("blur.wgsl"), include_str!("normalized.wgsl")).into()),
         });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Blur passes"),
+            entries: &std::array::from_fn::<_, 5, _>(|i| wgpu::BindGroupLayoutEntry {
+                binding: i as u32,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: if i == 0 { wgpu::BufferBindingType::Uniform } else { wgpu::BufferBindingType::Storage { read_only: i >= 3 } },
+                    has_dynamic_offset: i == 0,
+                    min_binding_size: None,
+                },
+                count: None,
+            }),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Blur passes"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("MaterialCraft blur"),
-            layout: None,
+            layout: Some(&pipeline_layout),
             module: &module,
             entry_point: Some("blur"),
             compilation_options: Default::default(),
@@ -98,7 +116,6 @@ impl BlurDevice {
         let levels: Vec<f32> = (0..=u16::MAX).map(|level| f32::from(level) / f32::from(u16::MAX)).collect();
         let normalized = super::initialized_buffer(device, "Normalized channel values", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&levels))?;
         let name = format!("{:?} / {}", opened.candidate.backend, opened.candidate.name);
-        let layout = pipeline.get_bind_group_layout(0);
         Some(Self {
             opened,
             name,
@@ -212,6 +229,28 @@ impl BlurDevice {
             self.opened.queue.write_buffer_with(&pyramid, 0, wgpu::BufferSize::new(bytes)?)?.copy_from_slice(bytemuck::cast_slice(image.data()));
         }
 
+        let stride = (limits.min_uniform_buffer_offset_alignment as usize).max(32);
+        let count: usize = passes.iter().map(|axis| max_level(axis) as usize + 1).sum();
+        let size = stride.checked_mul(count)?;
+        if size as u64 > limits.max_buffer_size.min(u64::from(u32::MAX)) {
+            return None;
+        }
+        let mut settings = vec![0u8; size];
+        let levels = |axis: &BlurAxis| (1..=max_level(axis)).chain(std::iter::once(0));
+        for (slot, (axis, level)) in settings.chunks_exact_mut(stride).zip(passes.iter().flat_map(|axis| levels(axis).map(move |level| (axis, level)))) {
+            let words = [
+                width,
+                height,
+                image.channels() as u32,
+                u32::from(axis.horizontal),
+                level,
+                u32::from(level != 0),
+                maximum,
+                (0.5 / (0.5 + axis.reach)).to_bits(),
+            ];
+            slot[..32].copy_from_slice(bytemuck::cast_slice(&words));
+        }
+        let uniform = super::initialized_buffer(device, "Blur settings", Usage::UNIFORM, &settings)?;
         for (index, axis) in passes.iter().enumerate() {
             if cancelled() {
                 return None;
@@ -223,25 +262,22 @@ impl BlurDevice {
             let (windows, uploaded) = self.windows.get(device, *axis, length)?;
             window_uploads += u32::from(uploaded);
 
+            let data = [&pyramid, &output, &windows, &self.normalized];
+            let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Blur axis"),
+                layout: &self.layout,
+                entries: &std::array::from_fn::<_, 5, _>(|i| wgpu::BindGroupEntry {
+                    binding: i as u32,
+                    resource: if i == 0 {
+                        wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &uniform, offset: 0, size: wgpu::BufferSize::new(32) })
+                    } else {
+                        data[i - 1].as_entire_binding()
+                    },
+                }),
+            });
+
             // Separate dispatches publish each mip before the next reads it
-            for level in (1..=max_level(axis)).chain(std::iter::once(0)) {
-                let settings = [
-                    width,
-                    height,
-                    image.channels() as u32,
-                    u32::from(axis.horizontal),
-                    level,
-                    u32::from(level != 0),
-                    maximum,
-                    (0.5 / (0.5 + axis.reach)).to_bits(),
-                ];
-                let uniform = super::initialized_buffer(device, "Blur pass", Usage::UNIFORM, bytemuck::cast_slice(&settings))?;
-                let buffers = [&uniform, &pyramid, &output, &windows, &self.normalized];
-                let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Blur pass"),
-                    layout: &self.layout,
-                    entries: &std::array::from_fn::<_, 5, _>(|i| wgpu::BindGroupEntry { binding: i as u32, resource: buffers[i].as_entire_binding() }),
-                });
+            for level in levels(axis) {
                 let beginning = (index == 0 && level == 1).then_some(0);
                 let end = (index + 1 == passes.len() && level == 0).then_some(1);
                 let timestamp_writes = queries.as_ref().filter(|_| beginning.is_some() || end.is_some()).map(|query_set| wgpu::ComputePassTimestampWrites {
@@ -251,7 +287,7 @@ impl BlurDevice {
                 });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Blur"), timestamp_writes });
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &bindings, &[]);
+                pass.set_bind_group(0, &bindings, &[dispatches * stride as u32]);
                 let (w, h) = if axis.horizontal { (width >> level, height) } else { (width, height >> level) };
                 dispatches += 1;
                 pass.dispatch_workgroups(w.div_ceil(WORKGROUP_SIDE), h.div_ceil(WORKGROUP_SIDE), 1);

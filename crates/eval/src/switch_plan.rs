@@ -40,7 +40,7 @@ fn image_only(registry: &Package, package: &Package, graph: &Graph) -> bool {
     true
 }
 
-pub(crate) async fn properties(package: &Package, graph_index: usize, options: &Options<'_>, slice_ms: Option<f64>) -> Option<Cooked> {
+pub(crate) async fn properties(package: &Package, graph_index: usize, options: &Options<'_>, calls: &crate::graph_calls::GraphCalls<'_>) -> Option<Cooked> {
     let graph = package.graphs.get(graph_index)?;
     if options.only.is_none()
         || options.max_size == Some(1)
@@ -69,7 +69,7 @@ pub(crate) async fn properties(package: &Package, graph_index: usize, options: &
     // A local cache shares repeated instances while keeping scratch planes out of the document cache
     const PROPERTY_CACHE_BYTES: usize = 1 << 20;
     let cache = Mutex::new(Cache::new(PROPERTY_CACHE_BYTES));
-    let cooked = Box::pin(crate::cook_with_slices(package, graph_index, &probe, &cache, slice_ms)).await;
+    let cooked = Box::pin(crate::graph_calls::cook_with_digests(package, graph_index, &probe, &cache, calls.slice_ms, calls.digests.clone())).await;
     (!cooked.cancelled && cooked.nodes.values().all(|result| result.error.is_none())).then_some(cooked)
 }
 

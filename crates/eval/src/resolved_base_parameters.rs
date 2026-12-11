@@ -1,4 +1,4 @@
-use materialcraft_core::{BaseParameter, BaseParameters, Graph, OutputFormat, ParameterInheritance, Value};
+use materialcraft_core::{BaseParameter, BaseParameters, Graph, OutputFormat, ParameterInheritance, ParentExtent, Value};
 use materialcraft_nodes::function::compile_with_literal_inputs;
 use std::collections::BTreeMap;
 
@@ -9,9 +9,9 @@ pub struct ResolvedBaseParameters {
     /// A cached picture can be scaled with Parent Size while its replacement cooks
     #[serde(skip)]
     pub scales_with_parent: bool,
-    /// Axes clipped during relative size inheritance keep their last known extent until the next cook
+    /// Relative sizing of this port across changes to the document parent
     #[serde(skip)]
-    pub clipped_size: [bool; 2],
+    pub parent_extent: ParentExtent,
     /// This texture inherits or evaluates a size controlled by a runtime parameter.
     #[serde(skip)]
     pub dynamic_size: bool,
@@ -39,22 +39,16 @@ fn resolve_seed(mode: ParameterInheritance, offset: i32, parent: u32) -> u32 {
     mode.resolve(0, None, parent).wrapping_add(offset as u32)
 }
 
-// A clipped ancestor's pixels no longer reveal its requested relative size
-fn inherited_clipping(inherited: [bool; 2], clipped: [bool; 2]) -> [bool; 2] {
-    std::array::from_fn(|axis| inherited[axis] || clipped[axis])
-}
-
 impl ResolvedBaseParameters {
     pub(crate) fn graph(graph: &Graph, options: &crate::Options<'_>) -> Self {
         let parent = options.parent_base;
         let parent_ratio = options.parent_pixel_ratio.or_else(|| parent.map(|base| base.pixel_ratio));
         let dimensions = parent.map(|base| (base.size, base.size_underflow));
-        let (size, size_underflow, clipped) = graph.resolved_output_size_with_clipping(dimensions, None);
-        let inherited = parent.filter(|_| graph.absolute_output_size.is_none()).map_or([false; 2], |base| base.clipped_size);
+        let (size, size_underflow) = graph.resolved_output_size(dimensions, None);
 
         Self {
             size,
-            clipped_size: inherited_clipping(inherited, clipped),
+            parent_extent: parent.map(|base| base.parent_extent).unwrap_or_default().shifted(graph.output_size_setting().1),
             scales_with_parent: graph.absolute_output_size.is_none()
                 && graph.output_size_function.is_none()
                 && parent.is_none_or(|base| base.scales_with_parent),
@@ -112,11 +106,9 @@ impl ResolvedBaseParameters {
         let context = Self { size, size_underflow, ..*self };
         let (value, dynamic, bound) = context.graph_function_value(BaseParameter::OutputSize, function, options, variables)?;
         let Value::Int2(offset) = value else { return Err("graph output size requires an integer pair".into()) };
-        let (size, underflow, clipped) = graph.resolved_output_size_with_clipping(parent, Some(offset));
+        let (size, underflow) = graph.resolved_output_size(parent, Some(offset));
         self.size = size;
         self.size_underflow = underflow;
-        let inherited = options.parent_base.filter(|_| graph.absolute_output_size.is_none()).map_or([false; 2], |base| base.clipped_size);
-        self.clipped_size = inherited_clipping(inherited, clipped);
         self.dynamic_size |= dynamic;
         self.bound_size |= bound;
         Ok(())
@@ -137,12 +129,12 @@ impl ResolvedBaseParameters {
         let dimensions = |base: Self| (base.size, base.size_underflow);
         let size_mode = BaseParameter::OutputSize.inheritance(base);
         let (size_base, underflow) = size_mode.resolve(([1; 2], [0; 2]), input.map(dimensions), dimensions(parent));
-        let (size, size_underflow, clipped) = materialcraft_core::offset_dimensions_with_clipping(size_base, underflow, base.size);
+        let (size, size_underflow) = materialcraft_core::offset_dimensions(size_base, underflow, base.size);
 
         let inherited_pixel_size = base.pixel_size_mode.resolve([1.0; 2], input.map(|base| base.pixel_size), parent.pixel_size);
         Self {
             size,
-            clipped_size: inherited_clipping(size_mode.resolve([false; 2], input.map(|base| base.clipped_size), parent.clipped_size), clipped),
+            parent_extent: size_mode.resolve(ParentExtent::default(), input.map(|base| base.parent_extent), parent.parent_extent).shifted(base.size),
             scales_with_parent: size_mode.resolve(false, input.map(|base| base.scales_with_parent), parent.scales_with_parent),
             size_underflow,
             dynamic_size: size_mode.resolve(false, input.map(|base| base.dynamic_size), parent.dynamic_size),

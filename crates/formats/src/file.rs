@@ -25,6 +25,8 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
 pub struct StagedFile {
     destination: std::path::PathBuf,
     temporary: tempfile::TempPath,
+    #[cfg(unix)]
+    _private_dir: tempfile::TempDir,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,12 +35,43 @@ impl StagedFile {
         use std::io::Write;
         let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
         let error = |e: std::io::Error| FormatError::Io(format!("{}: {e}", path.display()));
-        let mut file = tempfile::Builder::new().prefix(".materialcraft-").tempfile_in(parent).map_err(error)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".materialcraft-");
+
+        // A private directory protects staged files while they inherit destination permissions and ACLs
+        #[cfg(unix)]
+        let private_dir = {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = builder.permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(parent).map_err(error)?;
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+            dir
+        };
+        #[cfg(unix)]
+        let parent = private_dir.path();
+        let mut file = builder.tempfile_in(parent).map_err(error)?;
         file.write_all(bytes).and_then(|_| file.as_file().sync_all()).map_err(error)?;
-        Ok(Self { destination: path.to_owned(), temporary: file.into_temp_path() })
+        Ok(Self {
+            destination: path.to_owned(),
+            temporary: file.into_temp_path(),
+            #[cfg(unix)]
+            _private_dir: private_dir,
+        })
     }
 
     pub fn publish(self, replace: bool) -> Result<()> {
+        #[cfg(unix)]
+        if replace {
+            use std::os::unix::fs::PermissionsExt;
+            let error = |e: std::io::Error| FormatError::Io(format!("{}: {e}", self.destination.display()));
+            match std::fs::symlink_metadata(&self.destination) {
+                Ok(existing) if existing.is_file() => {
+                    let mode = existing.permissions().mode() & 0o777;
+                    std::fs::set_permissions(&self.temporary, std::fs::Permissions::from_mode(mode)).map_err(error)?;
+                }
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
+                _ => {}
+            }
+        }
         let result = if replace { self.temporary.persist(&self.destination) } else { self.temporary.persist_noclobber(&self.destination) };
         result.map_err(|error| FormatError::Io(format!("{}: {}", self.destination.display(), error.error)))
     }
@@ -49,16 +82,22 @@ mod tests {
     use super::{StagedFile, write_atomic};
 
     #[test]
-    fn batch_outputs_stay_private_until_and_after_publication() -> std::io::Result<()> {
+    fn batch_outputs_stay_private_until_publication_and_respect_final_permissions() -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("output");
-        for replace in [false, true] {
+        let reference = dir.path().join("ordinary-file");
+        std::fs::write(&reference, b"")?;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777);
+        for existing_mode in [None, Some(0o600), Some(0o640)] {
+            if let Some(mode) = existing_mode {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            }
             let staged = StagedFile::write(&path, b"material").map_err(std::io::Error::other)?;
-            assert_eq!(std::fs::metadata(&staged.temporary)?.permissions().mode() & 0o077, 0);
-            staged.publish(replace).map_err(std::io::Error::other)?;
-            assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o077, 0);
+            assert_eq!(mode(staged.temporary.parent().unwrap())? & 0o077, 0);
+            staged.publish(existing_mode.is_some()).map_err(std::io::Error::other)?;
+            assert_eq!(mode(&path)?, existing_mode.unwrap_or(mode(&reference)?));
             assert_eq!(std::fs::read(&path)?, b"material");
         }
         Ok(())

@@ -35,7 +35,7 @@ pub(crate) async fn cook_graph<'a>(
     let mut prepared = PreparedGraph::new(package, graph, options, &variables);
     let mut device_graph = None;
     if let Some(roots) = &options.only
-        && let Some(properties) = crate::switch_plan::properties(package, graph_index, options, calls.slice_ms).await
+        && let Some(properties) = crate::switch_plan::properties(package, graph_index, options, calls).await
     {
         crate::switch_plan::apply(&mut prepared, &properties);
         if !prepared.inactive.is_empty() {
@@ -127,7 +127,7 @@ pub(crate) async fn cook_graph<'a>(
         }
     }
 
-    if cache_enabled && !cooked.cancelled {
+    if cache_enabled {
         let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for id in &prepared.order {
             if let Some(result) = cooked.nodes.get(id)

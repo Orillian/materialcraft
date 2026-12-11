@@ -76,7 +76,7 @@ pub(crate) async fn cook_node<'a>(
         });
         input_keys.push(source.as_ref().map_or(0, |(_, key, base)| {
             // Instance ports can inherit their displayed extent from any of the caller's inputs
-            if node.def == "graph_instance" { hash_of(&(key, base.scales_with_parent, base.clipped_size)) } else { *key }
+            if node.def == "graph_instance" { hash_of(&(key, base.scales_with_parent.then_some(base.parent_extent))) } else { *key }
         }));
         let output = source.map(|source| source.0);
 
@@ -135,7 +135,7 @@ pub(crate) async fn cook_node<'a>(
             size: source.size,
             size_underflow: source.size_underflow,
             scales_with_parent: source.scales_with_parent,
-            clipped_size: source.clipped_size,
+            parent_extent: source.parent_extent,
             dynamic_size: source.dynamic_size,
             bound_size: source.bound_size,
             pixel_size: source.pixel_size,
@@ -282,7 +282,7 @@ pub(crate) async fn cook_node<'a>(
             (
                 base.dynamic_size,
                 base.bound_size,
-                matches!(node.def.as_str(), "graph_instance" | "fx_map" | "pixel_processor").then_some((base.scales_with_parent, base.clipped_size)),
+                matches!(node.def.as_str(), "graph_instance" | "fx_map" | "pixel_processor").then_some(base.scales_with_parent.then_some(base.parent_extent)),
             ),
             base.format,
             base.tiling,
