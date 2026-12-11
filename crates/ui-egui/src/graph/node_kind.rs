@@ -160,7 +160,8 @@ impl MaterialKind {
             let result = crate::cook::display_node(app, id)?;
             let image = result.outputs.first()?.as_image()?;
             let key = NodeThumb { cook: result.key, port: 0 };
-            let state = app.thumbs.nodes(ctx).state(ctx, &NodeFace { image }, &key, &ThumbRequest::for_cell(NODE_W, ctx.pixels_per_point()), Priority::VISIBLE);
+            let face = NodeFace { image, cook_running: app.cooker.running() };
+            let state = app.thumbs.nodes(ctx).state(ctx, &face, &key, &ThumbRequest::for_cell(NODE_W, ctx.pixels_per_point()), Priority::VISIBLE);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }

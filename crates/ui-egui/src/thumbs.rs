@@ -44,6 +44,27 @@ mod preview_cache_settings;
 #[path = "preview_disk_cache.rs"]
 mod preview_disk_cache;
 
+/// Use the parallel resizer when the graph has no live cook. During a cook, use
+/// direct sampling for non-integral reductions so node faces need not wait for the pixel workers.
+/// Integral reductions still use area averaging in either case.
+fn node_face_image(img: &Image, side: u32, cook_running: bool) -> ColorImage {
+    if cook_running {
+        return color_image(img, side);
+    }
+    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
+    let small = img.resize(side, side, true);
+    ColorImage::from_rgba_unmultiplied([side as usize; 2], &crate::graph_pixels::rgba8(&small, true))
+}
+
+#[cfg(test)]
+#[test]
+fn node_face_has_the_same_pixels_during_and_after_a_cook() {
+    let image = Image::gray(2048, 2048, |x, y| ((x + y) % 256) as f32 / 255.0);
+    for side in [64, 96] {
+        assert_eq!(node_face_image(&image, side, false), node_face_image(&image, side, true));
+    }
+}
+
 /// The key of a node output's picture: the cook hash and the output port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeThumb {
@@ -57,6 +78,8 @@ pub struct NodeThumb {
 pub struct NodeFace<'a> {
     /// The cooked output.
     pub image: &'a Image,
+    /// A preview cook may occupy the shared pixel workers.
+    pub cook_running: bool,
 }
 
 impl ThumbSource<NodeThumb> for NodeFace<'_> {
@@ -66,7 +89,7 @@ impl ThumbSource<NodeThumb> for NodeFace<'_> {
     }
 
     fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
-        ThumbRender::Ready(color_image(self.image, request.side))
+        ThumbRender::Ready(node_face_image(self.image, request.side, self.cook_running))
     }
 }
 
