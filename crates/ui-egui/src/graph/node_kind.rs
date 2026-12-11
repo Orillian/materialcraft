@@ -3,7 +3,7 @@
 use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
-    primitives::{Draw, IconSpec, Priority, TextRun, ThumbRequest, Thumbnails},
+    primitives::{Draw, IconSpec, TextRun, Thumbnails},
     style::{Corners, DataColor, StyleCx, SurfaceKind},
 };
 use materialcraft_engine::{
@@ -162,7 +162,7 @@ impl MaterialKind {
             let image = result.outputs.first()?.as_image()?;
             let key = NodeThumb { cook: result.key, port: 0 };
             let face = NodeFace { image, cook_running: app.cooker.running() };
-            let state = store.state(ctx, &face, &key, &ThumbRequest::for_cell(NODE_W, ctx.pixels_per_point()), Priority::VISIBLE);
+            let state = face.state(ctx, store, &key);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }

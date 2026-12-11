@@ -7,35 +7,49 @@ use materialcraft_engine::image::Image;
 
 use crate::graph_pixels::stored_byte;
 
+/// The card stretches its texture at paint time. A small source needs only its own texels.
+pub(super) fn native_size(image: &Image) -> ColorImage {
+    let size = [image.width() as usize, image.height() as usize];
+    let mut pixels = Vec::with_capacity(size[0] * size[1]);
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let [r, g, b, a] = image.get(i64::from(x), i64::from(y), false).map(stored_byte);
+            pixels.push(Color32::from_rgba_unmultiplied(r, g, b, a));
+        }
+    }
+    ColorImage::new(size, pixels)
+}
+
 /// The graph image in its stored display space, stretched to a square face.
 pub fn color_image(image: &Image, side: u32) -> ColorImage {
-    render(image, side, &|| false).unwrap_or_default()
+    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
+    let (width, height) = (image.width(), image.height());
+    // Magnification uses the same wrapped bilinear samples as the graph preview
+    if width.min(height) < side && width.max(height) < side.saturating_mul(2) {
+        let scale = 1.0 / side as f32;
+        return thumb_image(PixelSize::new(side, side), side, |x, y| image.sample((x as f32 + 0.5) * scale, (y as f32 + 0.5) * scale, true).map(stored_byte));
+    }
+    reduce(image, [side; 2], &|| false).unwrap_or_default()
 }
 
 pub(super) fn render(image: &Image, side: u32, cancelled: &dyn Fn() -> bool) -> Option<ColorImage> {
+    reduce(image, [image.width().min(side), image.height().min(side)], cancelled)
+}
+
+fn reduce(image: &Image, [cols, rows]: [u32; 2], cancelled: &dyn Fn() -> bool) -> Option<ColorImage> {
     if cancelled() {
         return None;
     }
 
-    let (side, _) = materialcraft_engine::image::clamp_size(side, side);
     let (width, height) = (image.width(), image.height());
-
-    // Magnification uses the same wrapped bilinear samples as the graph preview
-    if width.min(height) < side && width.max(height) < side.saturating_mul(2) {
-        let scale = 1.0 / side as f32;
-        return Some(thumb_image(PixelSize::new(side, side), side, |x, y| {
-            image.sample((x as f32 + 0.5) * scale, (y as f32 + 0.5) * scale, true).map(stored_byte)
-        }));
-    }
-
-    let horizontal: Vec<_> = (0..side).map(|x| weights(x, width, side)).collect();
+    let horizontal: Vec<_> = (0..cols).map(|x| weights(x, width, cols)).collect();
     let floats = materialcraft_engine::eval::resident_floats(image);
     let channels = image.channels();
     let mut columns = vec![0.0; width as usize * channels];
-    let mut pixels = Vec::with_capacity(side as usize * side as usize);
-    for y in 0..side {
+    let mut pixels = Vec::with_capacity(cols as usize * rows as usize);
+    for y in 0..rows {
         columns.fill(0.0);
-        for (sy, weight) in weights(y, height, side) {
+        for (sy, weight) in weights(y, height, rows) {
             if cancelled() {
                 return None;
             }
@@ -66,7 +80,7 @@ pub(super) fn render(image: &Image, side: u32, cancelled: &dyn Fn() -> bool) -> 
             pixels.push(if image.is_gray() { Color32::from_gray(r) } else { Color32::from_rgba_unmultiplied(r, g, b, a) });
         }
     }
-    Some(ColorImage::new([side as usize; 2], pixels))
+    Some(ColorImage::new([cols as usize, rows as usize], pixels))
 }
 
 fn weights(at: u32, length: u32, side: u32) -> Vec<(usize, f64)> {

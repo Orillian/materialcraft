@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft_host::queue::Cancel;
-use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft_ui::primitives::{
+    LoadFailure, LoadedPicture, Priority, Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
+};
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
 use materialcraft_engine::NodeLibrary;
@@ -24,6 +26,9 @@ pub struct Thumbs {
 #[path = "node_thumbnail.rs"]
 mod node_thumbnail;
 pub use node_thumbnail::color_image;
+
+/// The largest texture uploaded for a node card, shared across graph zoom and display scale.
+const NODE_FACE_SIDE: u32 = 96;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "preview_cache_settings.rs"]
@@ -49,6 +54,12 @@ pub struct NodeFace<'a> {
     pub cook_running: bool,
 }
 
+impl NodeFace<'_> {
+    pub(crate) fn state(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb) -> TextureState {
+        store.state(ctx, self, key, &ThumbRequest::for_cell(NODE_FACE_SIDE as f32, 1.0), Priority::VISIBLE)
+    }
+}
+
 impl ThumbSource<NodeThumb> for NodeFace<'_> {
     // The key is the cook hash of the pixels, so one key never changes picture
     fn revision(&self, _key: &NodeThumb, _request: &ThumbRequest) -> Revision {
@@ -56,16 +67,20 @@ impl ThumbSource<NodeThumb> for NodeFace<'_> {
     }
 
     fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
-        let side = request.side;
-        let source_pixels = u64::from(self.image.width()) * u64::from(self.image.height());
-        let face_pixels = u64::from(side) * u64::from(side);
-        if source_pixels <= face_pixels && !self.cook_running {
-            return ThumbRender::Ready(color_image(self.image, side));
+        let side = request.side.clamp(1, NODE_FACE_SIDE);
+        let fits = self.image.width().max(self.image.height()) <= side;
+        if fits && !self.cook_running {
+            return ThumbRender::Ready(node_thumbnail::native_size(self.image));
         }
 
         let image = self.image.clone();
         ThumbRender::Later(Box::new(move |cancel| {
-            Ok(node_thumbnail::render(&image, side, &|| cancel.is_cancelled()).map_or(LoadedPicture::Blank, LoadedPicture::Image))
+            let picture = if fits {
+                (!cancel.is_cancelled()).then(|| node_thumbnail::native_size(&image))
+            } else {
+                node_thumbnail::render(&image, side, &|| cancel.is_cancelled())
+            };
+            Ok(picture.map_or(LoadedPicture::Blank, LoadedPicture::Image))
         }))
     }
 }
@@ -204,7 +219,7 @@ fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture
 impl Thumbs {
     /// The store of node output pictures, kept in the context.
     pub fn nodes(&self, ctx: &egui::Context) -> Thumbnails<NodeThumb> {
-        let options = ThumbnailOptions::new().max_side(96).lanes(usize::from(!cfg!(target_arch = "wasm32")));
+        let options = ThumbnailOptions::new().max_side(NODE_FACE_SIDE).lanes(usize::from(!cfg!(target_arch = "wasm32")));
         #[cfg(not(target_arch = "wasm32"))]
         let options = options.jobs(craft_host::default_jobs());
         Thumbnails::in_context(ctx, "materialcraft-node-thumbs", options)
@@ -343,6 +358,43 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn card_reuses_one_small_texture_across_display_scales_and_releases_the_source() {
+        let ctx = egui::Context::default();
+        let store = Thumbs::default().nodes(&ctx);
+        let request = |image: &Image, cook| {
+            let mut state = TextureState::Missing;
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                state = NodeFace { image, cook_running: false }.state(ui.ctx(), &store, &NodeThumb { cook, port: 0 });
+            });
+            state
+        };
+
+        let image = Image::gray(512, 512, |x, _| (x % 2) as f32);
+        let allocation = Arc::downgrade(image.shared_data());
+        ctx.set_pixels_per_point(0.625);
+        assert!(matches!(request(&image, 1), TextureState::Loading { .. }));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let texture = loop {
+            if let TextureState::Ready(texture) = request(&image, 1) {
+                break texture;
+            }
+            assert!(std::time::Instant::now() < deadline, "queued thumbnail did not reach the card");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+
+        assert_eq!([texture.size.width, texture.size.height], [NODE_FACE_SIDE; 2]);
+        ctx.set_pixels_per_point(2.0);
+        assert_eq!(request(&image, 1), TextureState::Ready(texture));
+        drop(image);
+        assert!(allocation.upgrade().is_none());
+
+        let changed = Image::filled(2, 3, Kind::Gray, [0.75; 4]);
+        let TextureState::Ready(next) = request(&changed, 2) else { panic!("missing small replacement") };
+        assert_eq!([next.size.width, next.size.height], [changed.width(), changed.height()]);
+    }
+
+    #[test]
     fn fresh_large_faces_use_the_queue_and_keep_fine_detail_at_the_normal_cap() {
         let key = NodeThumb { cook: 1, port: 0 };
         let request = ThumbRequest::for_cell(96.0, 1.0);
@@ -360,6 +412,14 @@ mod tests {
             let mean = picture.pixels.iter().map(|p| f64::from(p.r())).sum::<f64>() / picture.pixels.len() as f64;
             assert!((mean - 255.0 / 64.0).abs() < 0.5, "stripe phase {phase} averaged {mean}");
         }
+
+        let strip = Image::gray(4096, 2, |_, y| y as f32);
+        let face = NodeFace { image: &strip, cook_running: false };
+        let ThumbRender::Later(job) = face.render(&key, &ThumbRequest::for_cell(4096.0, 1.0)) else { panic!("missing reduction") };
+        let LoadedPicture::Image(picture) = job(&Cancel::new()).unwrap() else { panic!("missing strip") };
+        assert_eq!(picture.size, [NODE_FACE_SIDE as usize, 2]);
+        let (top, bottom) = picture.pixels.split_at(picture.size[0]);
+        assert!(top.iter().all(|p| p.r() == 0) && bottom.iter().all(|p| p.r() == 255));
     }
 
     #[test]

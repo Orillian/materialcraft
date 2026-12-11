@@ -4,6 +4,10 @@ A node could stop moving while the pointer continued across the canvas, then jum
 
 ## Editor measurements
 
+A material node card keeps one texture per cooked output and port, shared across zoom levels and display scales. Each axis is capped at 96 texels, so a 4096 × 2 strip uploads a 96 × 2 texture. On a cache miss the native thumbnail queue averages the source, including partial texels at the edges of each sample, and releases it. Drawing the card then uses the cached texture. Full-resolution preview and export keep their own evaluation-cache lifetime.
+
+In nine cold native store requests for a 4096² grayscale plane, the median request took 0.032 ms and the 96² picture became available in 6.4 ms including frame polling. Changing the display scale from 0.625 to 2 reused the same texture in 0.0005 ms. On the 2048² test image with a one-texel stripe every 64 columns, both tested stripe offsets averaged 4/255 at 96². Before the fix they averaged 0 and 70.67/255.
+
 The replay opened the same two-branch 2048 × 2048 material in locked Linux release builds. In each trial it sent a primary press and 48 pointer moves through eframe input, then released and panned for 32 moves. Timings cover input handling, app logic, egui passes and CPU tessellation. They exclude compositor presentation. The measured machine was a Ryzen 9 5950X with eight Rayon workers. Three before/after pairs alternated order. Both builds in the CPU comparison used the original 512-pixel editing setting to isolate interaction changes.
 
 | Whole-editor event | Before, median | Drag and panel fixes, median | Before, p95 | With fixes, p95 |
