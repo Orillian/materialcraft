@@ -1397,7 +1397,12 @@ fn a_node_added_from_the_canvas_menu_lands_where_the_menu_was_opened() {
 
 #[test]
 fn tiny_zoom_marquee_picks_nodes_where_they_are_drawn() {
-    let mut frames = Frames::new(new_session());
+    let mut session = new_session();
+    let mut next = materialcraft_engine::core::Graph::new("Widely spaced");
+    next.add_node("uniform", [-1e11; 2]);
+    next.add_node("uniform", [1e11; 2]);
+    session.pkg.graphs.push(next);
+    let mut frames = Frames::new(session);
     let id = NodeId(frames.app.run("graph.node.add", json!({"def":"uniform","at":[1e9,1e9]})).unwrap()["id"].as_u64().unwrap());
     for _ in 0..3 {
         frames.run(Vec::new(), Modifiers::NONE);
@@ -1407,6 +1412,27 @@ fn tiny_zoom_marquee_picks_nodes_where_they_are_drawn() {
     frames.run(Vec::new(), Modifiers::NONE);
     let target = frames.center(id);
     assert!(frames.app.graph.view.contains(target));
+    let start = target - vec2(16.0, 16.0);
+    frames.run(vec![Event::PointerMoved(start)], Modifiers::NONE);
+    frames.run(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(vec![Event::PointerMoved(start + vec2(8.0, 8.0))], Modifiers::NONE);
+    let before_escape = frames.app.session.selection.clone();
+    frames.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    let cancelled = frames.app.session.selection.clone();
+    frames.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(vec![Event::PointerMoved(target + vec2(16.0, 16.0))], Modifiers::NONE);
+    assert!(!cancelled.contains(&id), "the marquee has not reached the node at Escape: {before_escape:?} -> {cancelled:?}");
+    assert_eq!(frames.app.session.selection, cancelled, "further movement of the cancelled press cannot change the selection");
+    frames.run(vec![Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
     drag(&mut frames, target - vec2(12.0, 12.0), target + vec2(12.0, 12.0));
     assert_eq!(frames.app.session.selection, [id]);
+
+    frames.run(vec![Event::PointerMoved(start)], Modifiers::SHIFT);
+    frames.run(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::SHIFT }], Modifiers::SHIFT);
+    frames.run(vec![Event::PointerMoved(start + vec2(8.0, 8.0))], Modifiers::SHIFT);
+    frames.app.run("graph.open", json!({"graph":1})).unwrap();
+    frames.run(Vec::new(), Modifiers::SHIFT);
+    assert!(frames.app.ui.graph_camera.zoom < f32::EPSILON);
+    frames.run(vec![Event::PointerMoved(target)], Modifiers::SHIFT);
+    assert!(frames.app.session.selection.is_empty(), "a held marquee cannot restore the previous graph's selection");
 }

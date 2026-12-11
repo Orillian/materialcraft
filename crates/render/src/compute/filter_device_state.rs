@@ -31,14 +31,30 @@ impl FilterDeviceState {
 
     pub fn reap(&mut self) -> bool {
         let Self::Draining { device, retry } = self else { return true };
-        if !catch_unwind(AssertUnwindSafe(|| device.opened.device.poll(wgpu::PollType::Poll))).is_ok_and(|r| r.is_ok_and(|s| s.is_queue_empty())) {
-            return false;
+        let opened = &device.opened;
+        if !opened.health.device_lost() {
+            let poll = catch_unwind(AssertUnwindSafe(|| opened.device.poll(wgpu::PollType::Poll)));
+            match poll {
+                Ok(Ok(status)) if status.is_queue_empty() => {}
+                Err(_) => opened.health.record_device_loss("the backend failed while polling the retired queue".into()),
+                _ if opened.health.device_lost() => {}
+                _ => return false,
+            }
         }
         *self = if *retry { Self::Cold } else { Self::Unavailable };
         true
     }
 
     pub fn acquire(&mut self, force: bool, warp: bool) -> Option<(&mut BlurDevice, f64)> {
+        self.acquire_with(force, warp, BlurDevice::open)
+    }
+
+    pub(super) fn acquire_with(
+        &mut self,
+        force: bool,
+        warp: bool,
+        open: impl FnOnce(bool) -> Result<BlurDevice, SetupFailure>,
+    ) -> Option<(&mut BlurDevice, f64)> {
         if warp && !force && matches!(self, Self::Cold) {
             // A single warp costs less on CPU than opening a compute device
             *self = Self::WarpSeen;
@@ -48,7 +64,7 @@ impl FilterDeviceState {
         let mut setup_ms = 0.0;
         if self.cold() {
             let start = Instant::now();
-            *self = match BlurDevice::open(force) {
+            *self = match open(force) {
                 Ok(device) => Self::Ready(Box::new(device)),
                 Err(SetupFailure::Retry) => Self::Cold,
                 Err(SetupFailure::Unavailable) => Self::Unavailable,

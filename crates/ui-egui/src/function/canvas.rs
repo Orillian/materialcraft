@@ -161,7 +161,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let source = crate::graph::CanvasNodes(ids.len());
     let annotation = layers.selected;
-    let start_view = editor.view;
+    let start_view = crate::state::graph_view(editor.view);
     let swept = app.graph.screen_marquee(ui.ctx(), editor.view.zoom, editor.selection.iter().copied().map(graph_id), Some(&editor.selected_wires));
     let wire_selection = &mut editor.selected_wires;
     let mut shown = None;
@@ -220,7 +220,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         finish(app, editor);
         return;
     };
-    editor.view = shown.output.view.unwrap_or(editor.view);
+    editor.view = crate::state::graph_view(shown.output.view.unwrap_or(start_view));
     let Some(Some((response, view))) = shown.inner else {
         finish(app, editor);
         return;

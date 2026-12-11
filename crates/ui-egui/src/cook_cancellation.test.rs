@@ -169,6 +169,13 @@ fn finished_pictures_show_before_siblings_and_stale_pictures_never_replace_the_p
     assert!(crate::toolbar::readout(&app).contains("Selected node: Awaiting result"));
     app.session.cooked.nodes.insert(id, previous);
     assert!(crate::toolbar::readout(&app).contains("Selected node: CPU"));
+    app.session.cooked.nodes.get_mut(&id).unwrap().cached = true;
+    app.cooker.progress.as_mut().unwrap().screen = Some((id, updated.clone()));
+    app.ui.image_camera.fit = true;
+    assert!(crate::toolbar::readout(&app).contains("Selected node: CPU"), "the current draft supplied the shown pixels");
+    app.ui.image_camera.fit = false;
+    assert!(crate::toolbar::readout(&app).contains("Selected node: Cache"), "manual zoom retains the accepted image at equal size");
+    app.cooker.progress.as_mut().unwrap().screen = None;
     send.send((id, updated.clone())).unwrap();
     drive(&mut app, &egui::Context::default());
     assert_eq!(display_node(&app, id).unwrap().key, updated.key);

@@ -14,10 +14,15 @@ pub struct GraphCamera {
 }
 
 const MAX_ZOOM: f32 = 4.0;
+
+// Leave rounding room for f32 multiplication and addition in the inverse row transform
+const ROW_LIMIT: f32 = f32::MAX.next_down().next_down();
+
 fn minimum_scale(rect: egui::Rect) -> f32 {
-    // Row layout inverts the transform in f32, including viewport corners and translation.
-    let extent = half_size(rect).max_elem().max(1.0) * 2.0;
-    (extent / f32::MAX).next_up()
+    // Row layout's inverse scales screen-space corners before translating them
+    let extent =
+        if rect.is_finite() && rect.is_positive() { rect.min.to_vec2().abs().max(rect.max.to_vec2().abs()).max(rect.size()).max_elem().max(1.0) } else { 1.0 };
+    (extent / ROW_LIMIT).next_up()
 }
 
 // The shared canvas steps along a ladder for keyboard zoom. Extend it down to the
@@ -40,15 +45,36 @@ pub fn graph_zoom(pixels_per_point: f32, rect: egui::Rect) -> ZoomScheme {
 /// Project the origin before converting to screen precision so that very distant
 /// graph coordinates stay finite at small scales. Graph canvases are upright.
 pub(crate) fn graph_transform(view: &CanvasView) -> craft_behavior::CanvasTransform {
-    let zoom = (view.zoom as f32).max(minimum_scale(view.rect));
+    let zoom = view.zoom as f32;
     let half = half_size(view.rect);
     let scale = f64::from(zoom);
-    // Inverse hit testing translates the viewport into row coordinates. Leave space for both
-    // corners and one rounding step when a pan reaches the numerical limit.
-    let bound = ((f64::from(f32::MAX) * scale - 2.0 * f64::from(half.max_elem())).min(f64::from(f32::MAX)) as f32).next_down().max(0.0);
-    let component = |half: f32, center: f64| (f64::from(half) - center * scale).clamp(-f64::from(bound), f64::from(bound)) as f32;
+    let component = |half: f32, center: f64| (f64::from(half) - center * scale) as f32;
     let offset = egui::vec2(component(half.x, view.center.x), component(half.y, view.center.y));
     craft_behavior::CanvasTransform::new(zoom, offset)
+}
+
+/// Keep the common view representable for both the canvas and its f32 row-layout inverse.
+pub(crate) fn graph_view(mut view: CanvasView) -> CanvasView {
+    view.zoom = f64::from((view.zoom as f32).max(minimum_scale(view.rect)).min(MAX_ZOOM));
+    if !view.rect.is_positive() || !view.rect.is_finite() {
+        return view;
+    }
+
+    let limit = f64::from(ROW_LIMIT);
+    let scale = view.zoom;
+    let constrain = |center: f64, origin: f32, half: f32| {
+        let (origin, half) = (f64::from(origin), f64::from(half));
+
+        // The row rectangle's inverse corners are center + origin ± half / scale
+        // Its inverse translation is center + origin - (origin + half) / scale
+        let middle = (origin + half) / scale - origin;
+        let lower = (-limit - origin + half / scale).max(middle - limit).max((half - limit) / scale);
+        let upper = (limit - origin - half / scale).min(middle + limit).min((half + limit) / scale);
+        center.clamp(lower, upper)
+    };
+    let half = half_size(view.rect);
+    view.center = Point::new(constrain(view.center.x, view.rect.min.x, half.x), constrain(view.center.y, view.rect.min.y, half.y));
+    view
 }
 
 impl GraphCamera {
@@ -84,14 +110,16 @@ impl GraphCamera {
             }
         };
         let center = Point::new(at(0, half.x), at(1, half.y));
-        CanvasView::new(rect, center, zoom)
+        graph_view(CanvasView::new(rect, center, zoom))
     }
 
     pub fn from_view(view: &CanvasView) -> GraphCamera {
-        let zoom = view.zoom as f32;
-        if !(zoom.is_finite() && zoom > 0.0) {
+        if !view.zoom.is_finite() || view.zoom <= 0.0 {
             return GraphCamera::default();
         }
+
+        let view = graph_view(*view);
+        let zoom = view.zoom as f32;
         let half = half_size(view.rect);
         let center = [view.center.x, view.center.y];
         let halves = [half.x, half.y];
@@ -124,6 +152,15 @@ mod tests {
         let camera = GraphCamera { pan: [0.0; 2], zoom: f32::from_bits(1), center_anchor: None };
         let transform = graph_transform(&camera.view(rect));
         assert!((rect.width() / transform.scale).is_finite());
+        for scale in [minimum_scale(rect), 2.0 * minimum_scale(rect)] {
+            for center in [Point::ORIGIN, Point::new(1.0e38, -1.0e38)] {
+                let view = graph_view(CanvasView::new(rect, center, f64::from(scale)));
+                let transform = graph_transform(&view);
+                assert_eq!(rect.min + transform.offset, view.to_screen(Point::ORIGIN));
+                let inverse = egui::emath::TSTransform::new(rect.min.to_vec2() * (1.0 - transform.scale) + transform.offset, transform.scale).inverse();
+                assert!((inverse * rect).is_finite());
+            }
+        }
         assert!(!GraphCamera { pan: [1e40, 0.0], zoom: 1.0, center_anchor: None }.projects());
     }
 }

@@ -85,13 +85,21 @@ fn an_isolated_warp_stays_on_cpu_and_the_next_demand_finishes_device_selection()
     assert!(state.acquire(false, true).is_none());
     assert!(matches!(state, FilterDeviceState::WarpSeen));
 
+    assert!(state.acquire_with(false, true, |_| Err(filter_device_state::SetupFailure::Retry)).is_none());
+    assert!(matches!(state, FilterDeviceState::Cold));
+    assert!(state.acquire_with(false, true, |_| panic!("the first isolated warp stays on CPU")).is_none());
+    assert!(matches!(state, FilterDeviceState::WarpSeen));
     let available = state.acquire(false, true).is_some();
-    assert!(matches!(state, FilterDeviceState::Ready(_) | FilterDeviceState::Unavailable));
-    let reused = state.acquire(false, false);
-    assert_eq!(reused.is_some(), available);
-    if let Some((_, setup_ms)) = reused {
-        assert_eq!(setup_ms, 0.0);
+    if matches!(state, FilterDeviceState::Cold) {
+        assert!(!available);
+        assert!(state.acquire_with(false, false, |_| Err(filter_device_state::SetupFailure::Unavailable)).is_none());
+        assert!(matches!(state, FilterDeviceState::Unavailable));
+    } else {
+        assert!(matches!(state, FilterDeviceState::Ready(_) | FilterDeviceState::Unavailable));
     }
+    let reused = state.acquire_with(false, false, |_| panic!("a selected device or known absence is reused"));
+    assert_eq!(reused.is_some(), available);
+    assert!(reused.is_none_or(|(_, ms)| ms == 0.0));
 }
 
 #[test]

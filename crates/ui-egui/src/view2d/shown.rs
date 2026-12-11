@@ -1,6 +1,7 @@
 use materialcraft_engine::core::{NodeId, OutputFormat};
 use materialcraft_engine::image::Image;
 
+use super::picture_source::{PictureSource, picture};
 use crate::MaterialCraftApp;
 
 /// The image the 2D view shows this frame
@@ -22,20 +23,7 @@ pub(super) struct Shown {
 impl Shown {
     pub(super) fn current(app: &MaterialCraftApp) -> Option<Shown> {
         let (node, port) = app.session.view2d_target()?;
-        let progress = crate::cook::progress(app);
-        let exact = progress.and_then(|p| p.pictures.get(&node));
-        let screen = progress.and_then(|p| p.screen.as_ref()).filter(|(id, result)| {
-            if *id != node {
-                return false;
-            }
-            // A manual zoom also gains from a new draft when the previous render had fewer texels
-            app.ui.image_camera.fit
-                || result.outputs.get(port).and_then(|o| o.as_image()).zip(app.session.cooked.image(node, port)).is_some_and(|(draft, old)| {
-                    draft.width() >= old.width() && draft.height() >= old.height() && (draft.width() > old.width() || draft.height() > old.height())
-                })
-        });
-        let held = crate::cook::held_picture(app, node);
-        let result = exact.or_else(|| screen.map(|(_, result)| result)).or(held).or_else(|| app.session.cooked.nodes.get(&node))?;
+        let (result, source) = picture(app, node, port)?;
         let get = |port: usize| result.outputs.get(port)?.as_image().map(|image| (port, image));
         let (port, image) = get(port).or_else(|| get(0))?;
         let base = result.output_base(port)?;
@@ -50,11 +38,11 @@ impl Shown {
 
         let parent = app.session.graph().ok()?.parent_size_px();
         let pixels = [image.width(), image.height()];
-        let (size, refining_to) = if exact.is_some() {
+        let (size, refining_to) = if source == PictureSource::Exact {
             (pixels, None)
-        } else if screen.is_some() {
+        } else if source == PictureSource::Draft {
             (base.size, Some(parent))
-        } else if held.is_some() {
+        } else if source == PictureSource::Held {
             (pixels, Some(parent))
         } else if app.session.cooked.parent_size.is_some_and(|previous| previous != parent) {
             let extent = if base.scales_with_parent { base.parent_extent.at(parent) } else { pixels };
@@ -62,7 +50,7 @@ impl Shown {
         } else {
             (pixels, None)
         };
-        Some(Shown { node, image: image.clone(), size, key, levels, bits: format.bits(), refining_to, draft: exact.is_none() && screen.is_some() })
+        Some(Shown { node, image: image.clone(), size, key, levels, bits: format.bits(), refining_to, draft: source == PictureSource::Draft })
     }
 
     /// Bits per channel a histogram of this image counts in by default

@@ -43,6 +43,9 @@ impl StagedFile {
         let (private_dir, mut file) = {
             use std::os::unix::fs::PermissionsExt;
             let dir = builder.permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(parent).map_err(error)?;
+            if dir.path().metadata().map_err(error)?.permissions().mode() & 0o777 != 0o700 {
+                std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).map_err(error)?;
+            }
             // Ordinary exclusive creation applies the caller's umask and the directory's default ACL.
             let file = builder.make_in(dir.path(), |path| std::fs::File::create_new(path)).map_err(error)?;
             (dir, file)
@@ -86,6 +89,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir()?;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
         let path = dir.path().join("output");
         let reference = dir.path().join("ordinary-file");
         std::fs::write(&reference, b"")?;
@@ -97,7 +101,11 @@ mod tests {
             let staged = StagedFile::write(&path, b"material").map_err(std::io::Error::other)?;
             assert_eq!(mode(staged.temporary.parent().unwrap())? & 0o077, 0);
             staged.publish(existing_mode.is_some()).map_err(std::io::Error::other)?;
-            assert_eq!(mode(&path)?, existing_mode.unwrap_or(mode(&reference)?));
+            let published = mode(&path)?;
+            assert_eq!(published, existing_mode.unwrap_or(mode(&reference)?));
+            if published & 0o400 == 0 {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(published | 0o400))?;
+            }
             assert_eq!(std::fs::read(&path)?, b"material");
         }
         Ok(())

@@ -11,6 +11,7 @@ mod histogram_selection;
 mod image_source;
 mod information_panel;
 mod output_choice;
+mod picture_source;
 mod pixel_readout;
 mod shown;
 mod top_toolbar;
@@ -35,6 +36,7 @@ use crate::commands::VIEW2D_SCOPE;
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 pub(crate) use bottom_toolbar::CHANNELS;
+pub(crate) use picture_source::displayed_node;
 use shown::Shown;
 pub use view2d_state::View2dState;
 

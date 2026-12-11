@@ -161,7 +161,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let annotation = layers.selected;
-    let start_view = editor.view;
+    let start_view = crate::state::graph_view(editor.view);
     let kind_refs: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
     let swept = app.graph.screen_marquee(ui.ctx(), editor.view.zoom, editor.selection.iter().copied().map(graph_id), Some(&editor.selected_wires));
     let wire_selection = &mut editor.selected_wires;
@@ -214,7 +214,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
         ));
     });
     let Some(shown) = shown else { return };
-    editor.view = shown.output.view.unwrap_or(editor.view);
+    editor.view = crate::state::graph_view(shown.output.view.unwrap_or(start_view));
     let Some(Some((response, view))) = shown.inner else { return };
 
     let mut selection = given;

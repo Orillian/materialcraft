@@ -10,7 +10,7 @@ pub fn resolve_instances(function: &mut FunctionGraph, local: &Package, sources:
 }
 
 type Key = (usize, usize);
-type Resolved = (Arc<FunctionGraph>, u32);
+type Resolved = Result<(Arc<FunctionGraph>, u32), String>;
 type Bodies = BTreeMap<Key, Resolved>;
 type CyclicBodies = BTreeMap<(Key, Vec<Key>), Resolved>;
 
@@ -97,21 +97,23 @@ fn resolve(
 
             node.inputs = instance.inputs.iter().map(|port| previous.get(&port.identifier).copied().flatten()).collect();
 
-            let (body, type_code) = if let Some(resolved) = bodies.get(&key) {
+            let resolved = if let Some(resolved) = bodies.get(&key) {
                 resolved.clone()
             } else if let Some(resolved) = (!cyclic.is_empty()).then(|| cyclic.get(&(key, active.iter().copied().collect()))).flatten() {
                 has_cycle = true;
                 resolved.clone()
             } else {
+                let Some(output) = super::output_node(body).map(|node| node.id) else {
+                    let error = format!("{}: no output node defined", instance.graph);
+                    bodies.insert(key, Err(error.clone()));
+                    return Err(error);
+                };
                 let mut body = body.clone();
                 active.insert(key);
                 let nested_cycle = super::with_call_stack(|| resolve(&mut body, source, sources, active, bodies, cyclic));
                 has_cycle |= nested_cycle;
                 active.remove(&key);
-                let output = super::output_node(&body).ok_or_else(|| format!("{}: no output node defined", instance.graph))?;
-                let types = super::node_types(&body)?;
-                let type_code = types.get(&output.id).copied().unwrap_or(256);
-                let resolved = (Arc::new(body), type_code);
+                let resolved = super::node_types(&body).map(|types| (Arc::new(body), types.get(&output).copied().unwrap_or(256)));
                 // A partial body depends on which caller is currently on the stack
                 if !nested_cycle {
                     bodies.insert(key, resolved.clone());
@@ -120,6 +122,7 @@ fn resolve(
                 }
                 resolved
             };
+            let (body, type_code) = resolved?;
             instance.outputs = vec![GraphPort { identifier: "output".into(), type_code }];
             node.type_code = type_code;
             if conflicting_input {
@@ -131,4 +134,43 @@ fn resolve(
         node.source = Some(resolved);
     }
     has_cycle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use materialcraft_core::{Graph, GraphInstance, Value};
+
+    #[test]
+    fn an_unfinished_body_reports_its_error_without_expanding_its_children() {
+        let call = |name: &str| {
+            let mut f = FunctionGraph::default();
+            f.output = Some(f.add("instance", &[], None));
+            f.nodes[0].instance = Some(GraphInstance {
+                label: String::new(),
+                package: String::new(),
+                graph: name.into(),
+                inputs: vec![],
+                outputs: vec![],
+                defaults: BTreeMap::new(),
+            });
+            f
+        };
+        let mut child = Graph::new("Leaf");
+        child.function = Some(FunctionGraph::constant(Value::Float(1.0)));
+        let mut unfinished = Graph::new("Incomplete");
+        let mut nested = call("Leaf");
+        nested.output = None;
+        unfinished.function = Some(nested);
+        let mut package = Package::new("Editing");
+        package.graphs.extend([child, unfinished]);
+        let sources = BTreeMap::new();
+        let mut resolver = InstanceResolver::new(&package, &sources);
+        for _ in 0..2 {
+            let mut root = call("Incomplete");
+            resolver.resolve(&mut root);
+            assert!(root.nodes[0].source.as_ref().unwrap().as_ref().unwrap_err().contains("no output"));
+            assert_eq!(resolver.bodies.len(), 1, "the unused Leaf is never resolved");
+        }
+    }
 }

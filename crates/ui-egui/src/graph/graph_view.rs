@@ -43,6 +43,8 @@ pub struct GraphView {
     pub(crate) node_move: Option<Vec2>,
     primary_origin: Option<Pos2>,
     marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
+    /// Ignore framework sweeps from a cancelled overview press until the button is released.
+    marquee_cancelled: bool,
     /// The backdrop resize preview: the frame and its rect
     pub(crate) resizing: Option<(u64, Rect)>,
     /// View commands for the canvas's next pass
@@ -93,10 +95,27 @@ impl GraphView {
     }
 
     fn remember_primary(&mut self, ctx: &egui::Context) {
+        // The runtime routes Escape before egui receives the remaining input
+        let escaped = self.primary_origin.is_some() && !craft_ui::runtime::keys::escape_places(ctx).is_empty();
         ctx.input(|input| {
+            if escaped
+                || !input.focused
+                || input.raw.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }
+                            | egui::Event::WindowFocused(false)
+                            | egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. }
+                    )
+                })
+            {
+                self.cancel_marquee();
+                return;
+            }
             for event in &input.events {
                 if let egui::Event::PointerButton { button: egui::PointerButton::Primary, pos, pressed, .. } = event {
                     if *pressed {
+                        self.marquee_cancelled = false;
                         self.primary_origin = Some(*pos);
                     } else {
                         self.primary_origin = None;
@@ -105,6 +124,7 @@ impl GraphView {
             }
             if !input.pointer.primary_down() {
                 self.primary_origin = None;
+                self.marquee_cancelled = false;
             }
         });
     }
@@ -119,6 +139,9 @@ impl GraphView {
         wires: Option<&Selection<u64>>,
     ) -> Option<(Vec<NodeId>, Selection<u64>)> {
         self.remember_primary(ctx);
+        if self.marquee_cancelled && zoom < f64::from(f32::EPSILON) {
+            return Some((nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()));
+        }
         let Some(origin) = self.primary_origin.filter(|_| zoom < f64::from(f32::EPSILON)) else {
             self.marquee_seed = None;
             return None;
@@ -184,8 +207,14 @@ impl GraphView {
         self.pins = pins;
     }
 
+    fn cancel_marquee(&mut self) {
+        self.marquee_cancelled |= self.marquee_seed.take().is_some();
+        self.primary_origin = None;
+    }
+
     pub(crate) fn cancel_drag(&mut self) {
         self.node_move = None;
+        self.cancel_marquee();
         self.moving = None;
         self.resizing = None;
         self.search = None;
@@ -222,6 +251,7 @@ impl Default for GraphView {
             node_move: None,
             primary_origin: None,
             marquee_seed: None,
+            marquee_cancelled: false,
             resizing: None,
             pending_views: Vec::new(),
         }
