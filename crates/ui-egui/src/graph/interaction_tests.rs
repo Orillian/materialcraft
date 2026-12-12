@@ -1228,6 +1228,7 @@ fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
     frames.run(Vec::new(), Modifiers::NONE);
     let at = frames.app.graph.view.center();
     right_click(&mut frames, at);
+    assert!(has_menu_row(&frames, "Rebuild node thumbnails"));
     assert!(!has_menu_row(&frames, "Cut selection"), "the context menu has no Cut row");
     let top = |name: &str| frames.rect_of(egui::accesskit::Role::MenuItem, name).top();
     assert!(top("Select all") < top("Previous pin"), "Previous pin follows Select all");

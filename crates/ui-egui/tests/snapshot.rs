@@ -939,7 +939,9 @@ fn graph_context_menu_has_flat_node_list() {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 8);
-    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Brightness")).click_secondary();
+
+    // Image preview commands require a node with an image output
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Blur")).click_secondary();
     settle(&mut harness, 3);
     let directory = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
     if let Some(directory) = &directory {
