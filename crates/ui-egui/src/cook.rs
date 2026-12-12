@@ -387,7 +387,7 @@ fn cook_here(app: &mut MaterialCraftApp) {
 
 #[cfg(target_arch = "wasm32")]
 fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    // Leave part of a 60 Hz frame for drawing and input. Pixel processors also yield within each row.
+    // Leave part of a 60 Hz frame for drawing and input. Pixel processors and directional warps also yield within rows.
     const SLICE_MS: f64 = 8.0;
     let session = &mut app.session;
     let package = session.pkg.clone();

@@ -773,6 +773,7 @@ impl MaterialCraftApp {
         {
             web_files::dropped(self, &files);
         }
+        self.thumbs.finish_node_frame(ui.ctx());
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);
         crate::edit_commit::pending_text_drawn(self, ui.ctx());

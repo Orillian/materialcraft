@@ -13,11 +13,7 @@ use materialcraft_engine::{
 use std::cell::OnceCell;
 use std::sync::Arc;
 
-use crate::{
-    MaterialCraftApp,
-    graph::node_colors::NodeColors,
-    thumbs::{NodeFace, NodeThumb},
-};
+use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb};
 
 /// The side of a node card: every card of every graph type is this square.
 pub(crate) const NODE_W: f32 = 100.0;
@@ -161,8 +157,7 @@ impl MaterialKind {
             let result = crate::cook::display_node(app, id)?;
             let image = result.outputs.first()?.as_image()?;
             let key = NodeThumb { cook: result.key, port: 0 };
-            let face = NodeFace { image };
-            let state = face.state(ctx, store, &key);
+            let state = app.thumbs.node_face(ctx, store, &key, image);
             state.shown().map(|texture| (texture.id, texture.uv()))
         });
     }

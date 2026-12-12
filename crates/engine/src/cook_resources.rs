@@ -32,8 +32,12 @@ impl Session {
     /// A caller supplies its lazy compute factory. A bare engine session is CPU-only.
     pub fn install_blur_factory(&mut self, factory: fn() -> Option<Arc<dyn BlurExecutor>>) {
         self.blur_factory = Some(factory);
-        if self.cook_resources.gpu_filters && self.blur_executor.is_none() {
-            self.blur_executor = factory();
+        self.acquire_cook_executor();
+    }
+
+    pub(crate) fn acquire_cook_executor(&mut self) {
+        if self.document_open && self.cook_resources.gpu_filters && self.blur_executor.is_none() {
+            self.blur_executor = self.blur_factory.and_then(|factory| factory());
         }
     }
 
@@ -42,9 +46,7 @@ impl Session {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner).set_limit(0);
         self.cache = Arc::new(Mutex::new(materialcraft_eval::Cache::new((self.cook_resources.cache_mib as usize) << 20)));
         *self.inspection_means.get_mut().unwrap_or_else(PoisonError::into_inner) = Default::default();
-        if let Some(factory) = self.blur_factory {
-            self.blur_executor = if self.cook_resources.gpu_filters { factory() } else { None };
-        }
+        self.blur_executor = None;
     }
 }
 
@@ -72,15 +74,18 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
     if let Some(value) = values.get("gpuFilters") {
         prefs.gpu_filters = value.as_bool().ok_or_else(|| bad("session.resources", "gpuFilters must be a boolean"))?;
     }
-    if prefs.gpu_filters != session.cook_resources.gpu_filters {
-        // Existing workers own their executor until completion. Disabling releases the session's device.
-        session.blur_executor = if prefs.gpu_filters { session.blur_factory.and_then(|factory| factory()) } else { None };
+    let previous = std::mem::replace(&mut session.cook_resources, prefs);
+    if prefs.gpu_filters != previous.gpu_filters {
+        if prefs.gpu_filters {
+            session.acquire_cook_executor();
+        } else {
+            session.blur_executor = None;
+        }
     }
-    let mut cache = session.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if prefs.cache_mib != session.cook_resources.cache_mib {
+    let mut cache = session.cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if prefs.cache_mib != previous.cache_mib {
         cache.set_limit((prefs.cache_mib as usize) << 20);
     }
-    session.cook_resources = prefs;
     Ok(json!({"cacheMib": prefs.cache_mib, "gpuFilters": prefs.gpu_filters, "retainedBytes": cache.bytes(), "entries": cache.len()}))
 }
 
@@ -110,6 +115,31 @@ mod tests {
         session.open_package(package, None).unwrap();
         session.cook();
         assert!(session.cache.lock().unwrap().bytes() > 0);
+    }
+
+    #[test]
+    fn the_last_close_releases_the_executor_until_another_package_opens() {
+        use crate::image::Image;
+        use materialcraft_core::OutputFormat;
+        use materialcraft_nodes::atomic::{BlurAxis, BlurExecution};
+        struct Device;
+        impl BlurExecutor for Device {
+            fn execute(&self, _: &Image, _: &[BlurAxis], _: OutputFormat, _: Option<&std::sync::atomic::AtomicBool>) -> Option<(Image, BlurExecution)> {
+                None
+            }
+        }
+        let mut session = crate::sample_session();
+        session.install_blur_factory(|| Some(Arc::new(Device)));
+        let device = Arc::downgrade(session.blur_executor.as_ref().unwrap());
+        let package = session.pkg.clone();
+        crate::execute(&mut session, "package.close", &json!({"discard": true})).unwrap();
+        assert!(device.upgrade().is_none());
+        for enabled in [false, true] {
+            crate::execute(&mut session, "session.resources", &json!({"gpuFilters": enabled})).unwrap();
+            assert!(session.blur_executor.is_none());
+        }
+        session.open_package(package, None).unwrap();
+        assert!(session.blur_executor.is_some());
     }
 
     #[test]

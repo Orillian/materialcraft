@@ -21,6 +21,7 @@ pub struct Thumbs {
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheMaintenance>,
     clear_epoch: u64,
+    last_pending_face: std::cell::Cell<Option<u64>>,
 }
 
 #[path = "node_thumbnail.rs"]
@@ -29,6 +30,7 @@ pub use node_thumbnail::color_image;
 
 /// The largest texture uploaded for a node card, shared across graph zoom and display scale.
 const NODE_FACE_SIDE: u32 = 96;
+const NODE_THUMB_STORE: &str = "materialcraft-node-thumbs";
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "preview_cache_settings.rs"]
@@ -215,7 +217,32 @@ impl Thumbs {
         let options = ThumbnailOptions::new().max_side(NODE_FACE_SIDE).lanes(usize::from(!cfg!(target_arch = "wasm32")));
         #[cfg(not(target_arch = "wasm32"))]
         let options = options.jobs(craft_host::default_jobs());
-        Thumbnails::in_context(ctx, "materialcraft-node-thumbs", options)
+        Thumbnails::in_context(ctx, NODE_THUMB_STORE, options)
+    }
+
+    pub(crate) fn node_face(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb, image: &Image) -> TextureState {
+        let state = NodeFace { image }.state(ctx, store, key);
+        if matches!(state, TextureState::Loading { .. }) {
+            self.last_pending_face.set(Some(ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)));
+        }
+        state
+    }
+
+    /// The loader keeps requests from the preceding frame. Even a hidden graph needs one
+    /// more frame to prune abandoned reductions and release their source images.
+    pub(crate) fn finish_node_frame(&self, ctx: &egui::Context) {
+        let Some(last) = self.last_pending_face.get() else { return };
+        match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {
+            0 => {}
+            1 => ctx.request_repaint(),
+            _ => {
+                // Asking for an absent key services the pinned loader without submitting a render.
+                // Real ports index an output Vec and can never have this index.
+                let loader = craft_ui::primitives::TextureLoader::in_context(ctx, NODE_THUMB_STORE, Default::default());
+                let _ = loader.ask(ctx, &NodeThumb { cook: 0, port: usize::MAX }, Revision::new(0), Priority::VISIBLE);
+                self.last_pending_face.set(None);
+            }
+        }
     }
 
     /// The store of the library's pictures, kept in the context: one render at a time, so the foreground cook keeps
@@ -389,6 +416,28 @@ mod tests {
         let (TextureState::Ready(next), upload) = request(&changed, 2) else { panic!("missing small replacement") };
         assert_eq!(upload, Some([changed.width() as usize, changed.height() as usize]));
         assert_eq!([next.size.width, next.size.height], [changed.width(), changed.height()]);
+    }
+
+    #[test]
+    fn a_graph_that_stops_drawing_releases_queued_planes_without_another_card_request() {
+        let ctx = egui::Context::default();
+        let thumbs = Thumbs::default();
+        // Leave the reduction queued until a later frame so the test controls the exact teardown.
+        let store = Thumbnails::in_context(&ctx, NODE_THUMB_STORE, ThumbnailOptions::new().lanes(0));
+        let image = Image::filled(512, 512, Kind::Gray, [0.5; 4]);
+        let weak = Arc::downgrade(image.shared_data());
+        let key = NodeThumb { cook: 17, port: 0 };
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            assert!(matches!(thumbs.node_face(ui.ctx(), &store, &key, &image), TextureState::Loading { .. }));
+            thumbs.finish_node_frame(ui.ctx());
+        });
+        drop(image);
+        assert!(weak.upgrade().is_some());
+        for _ in 0..3 {
+            let _ = ctx.run_ui(Default::default(), |ui| thumbs.finish_node_frame(ui.ctx()));
+        }
+        assert!(weak.upgrade().is_none());
+        assert!(store.waited(&ctx, &key).is_none());
     }
 
     #[test]

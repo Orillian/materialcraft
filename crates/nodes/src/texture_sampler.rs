@@ -218,7 +218,7 @@ pub(super) struct NormalizedGray {
 }
 
 impl NormalizedGray {
-    pub(super) fn new(image: &Image, destination: [u32; 2]) -> Option<Self> {
+    fn packable(image: &Image, destination: [u32; 2]) -> Option<&[f32]> {
         const MAX_PACKED_BYTES: u64 = 32 << 20;
         let pixels = u64::from(image.width()) * u64::from(image.height());
         if pixels > u64::from(destination[0]) * u64::from(destination[1]) || pixels * 2 > MAX_PACKED_BYTES {
@@ -226,11 +226,39 @@ impl NormalizedGray {
         }
         let values = image.gray_data()?;
         let (width, height) = (image.width(), image.height());
-        if !image.integer_sampling() || !width.is_power_of_two() || !height.is_power_of_two() || values.iter().any(|v| v.is_nan()) {
+        if !image.integer_sampling() || !width.is_power_of_two() || !height.is_power_of_two() {
             return None;
         }
-        let levels = values.iter().map(|value| (value.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
-        Some(Self { width, height, levels })
+        Some(values)
+    }
+
+    pub(super) fn new(image: &Image, destination: [u32; 2]) -> Option<Self> {
+        let values = Self::packable(image, destination)?;
+        if values.iter().any(|v| v.is_nan()) {
+            return None;
+        }
+        let levels = values.iter().map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
+        Some(Self { width: image.width(), height: image.height(), levels })
+    }
+
+    pub(super) async fn new_sliced<F: std::future::Future<Output = bool>>(
+        image: &Image,
+        destination: [u32; 2],
+        proceed: &mut impl FnMut() -> F,
+    ) -> Result<Option<Self>, String> {
+        let Some(values) = Self::packable(image, destination) else { return Ok(None) };
+        let mut levels = Vec::new();
+        levels.try_reserve_exact(values.len()).map_err(|e| e.to_string())?;
+        for block in values.chunks(4096) {
+            if !proceed().await {
+                return Err("cook cancelled".into());
+            }
+            if block.iter().any(|v| v.is_nan()) {
+                return Ok(None);
+            }
+            levels.extend(block.iter().map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16));
+        }
+        Ok(Some(Self { width: image.width(), height: image.height(), levels }))
     }
 
     pub(super) fn sample(&self, uv: [f32; 2], tiling: [bool; 2]) -> f32 {

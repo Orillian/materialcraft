@@ -164,7 +164,7 @@ pub const CATALOG: &[Row] = &[
     it("Tools", "Compute graph", "graph.cook", None),
     it("Tools", "Snap to grid", "ui.graph.snapToGrid", None),
     it("Tools", "Compute nodes thumbnails", "ui.graph.computeThumbnails", None),
-    it("Tools", "Clear nodes thumbnails", "ui.graph.clearThumbnails", Some("F5")),
+    it("Tools", "Rebuild node thumbnails", "ui.graph.clearThumbnails", Some("F5")),
     it("Tools", "Previous pin", "ui.graph.previousPin", Some("Shift+F2")),
     it("Tools", "Next pin", "ui.graph.nextPin", Some("F2")),
     it("Tools", "View outputs in 3D view", "ui.graph.viewOutputs", None),

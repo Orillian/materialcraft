@@ -43,7 +43,7 @@ impl StagedFile {
         let (private_dir, mut file) = {
             use std::os::unix::fs::PermissionsExt;
             let dir = builder.permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(parent).map_err(error)?;
-            if dir.path().metadata().map_err(error)?.permissions().mode() & 0o777 != 0o700 {
+            if dir.path().metadata().map_err(error)?.permissions().mode() & 0o700 != 0o700 {
                 std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).map_err(error)?;
             }
             // Ordinary exclusive creation applies the caller's umask and the directory's default ACL.
@@ -76,8 +76,44 @@ impl StagedFile {
             }
         }
         let result = if replace { self.temporary.persist(&self.destination) } else { self.temporary.persist_noclobber(&self.destination) };
-        result.map_err(|error| FormatError::Io(format!("{}: {}", self.destination.display(), error.error)))
+        match result {
+            Ok(()) => Ok(()),
+            #[cfg(unix)]
+            Err(e) if !replace && matches!(e.error.kind(), std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied) => {
+                copy_staged_exclusive(&e.path, &self.destination).map_err(|e| FormatError::Io(format!("{}: {e}", self.destination.display())))
+            }
+            Err(e) => Err(FormatError::Io(format!("{}: {}", self.destination.display(), e.error))),
+        }
     }
+}
+
+/// Reopen just the file being published, even for a batch larger than the descriptor limit.
+#[cfg(unix)]
+fn copy_staged_exclusive(staged: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = staged.metadata()?.permissions();
+    if permissions.mode() & 0o400 == 0 {
+        // A restrictive umask may have removed owner read. Only the private staging file changes.
+        permissions.set_mode(permissions.mode() | 0o400);
+        std::fs::set_permissions(staged, permissions)?;
+    }
+    copy_exclusive(destination, &mut std::fs::File::open(staged)?)
+}
+
+/// Filesystems without hard links can still create a new output exclusively. Only the
+/// handle created here receives bytes, including when another exporter wins the race.
+#[cfg(unix)]
+fn copy_exclusive(path: &std::path::Path, source: &mut impl std::io::Read) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mut file = std::fs::File::create_new(path)?;
+    let result = std::io::copy(source, &mut file).and_then(|_| file.sync_all());
+    if result.is_err()
+        && let (Ok(written), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(path))
+        && (written.dev(), written.ino()) == (current.dev(), current.ino())
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 #[cfg(all(test, unix))]
@@ -108,6 +144,26 @@ mod tests {
             }
             assert_eq!(std::fs::read(&path)?, b"material");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn exclusive_copy_keeps_an_existing_file_and_removes_a_failed_new_output() -> std::io::Result<()> {
+        use std::io::{self, Read};
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("interrupted source"))
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("texture");
+        assert!(super::copy_exclusive(&path, &mut b"partial".as_slice().chain(Broken)).is_err());
+        assert!(!path.exists());
+        super::copy_exclusive(&path, &mut b"first".as_slice())?;
+        let collision = super::copy_exclusive(&path, &mut b"second".as_slice()).unwrap_err();
+        assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(path)?, b"first");
         Ok(())
     }
 

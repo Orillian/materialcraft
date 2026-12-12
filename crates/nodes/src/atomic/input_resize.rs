@@ -81,22 +81,10 @@ fn resized_texture(context: &CookContext, port: usize, mode: InputResize) -> Opt
     let target = craft_texture::clamp_size(context.w, context.h);
     let size = (image.width(), image.height());
     // A sampled filter can take its final taps directly from an input up to one level larger on either axis.
-    let direct =
-        mode == InputResize::Sampled && (target.0..=target.0.saturating_mul(2)).contains(&size.0) && (target.1..=target.1.saturating_mul(2)).contains(&size.1);
-    if size == target || direct {
+    if size == target || mode == InputResize::Sampled && direct_sample(size, target) {
         return Some((image, source));
     }
-    let storage = if mode == InputResize::Copy {
-        context.format
-    } else {
-        use OutputFormat::*;
-        match (source, context.format) {
-            (F32, _) | (_, F32) => F32,
-            (F16, _) | (_, F16) => F16,
-            (U8, U8) => U8,
-            _ => U16,
-        }
-    };
+    let storage = if mode == InputResize::Copy { context.format } else { working_format(source, context.format) };
     loop {
         let current = (image.width(), image.height());
         let (w, h) = crate::texture_sampler::next_filter_size(current, target);
@@ -112,5 +100,19 @@ fn resized_texture(context: &CookContext, port: usize, mode: InputResize) -> Opt
             return Some((image, storage));
         }
         source = storage;
+    }
+}
+
+pub(super) fn direct_sample(size: (u32, u32), target: (u32, u32)) -> bool {
+    (target.0..=target.0.saturating_mul(2)).contains(&size.0) && (target.1..=target.1.saturating_mul(2)).contains(&size.1)
+}
+
+pub(super) fn working_format(source: OutputFormat, destination: OutputFormat) -> OutputFormat {
+    use OutputFormat::*;
+    match (source, destination) {
+        (F32, _) | (_, F32) => F32,
+        (F16, _) | (_, F16) => F16,
+        (U8, U8) => U8,
+        _ => U16,
     }
 }

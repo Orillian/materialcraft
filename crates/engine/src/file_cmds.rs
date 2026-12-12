@@ -138,11 +138,16 @@ fn new_package(s: &mut Session, p: &J) -> Result<J> {
 
 /// Replace the active document explicitly, resetting its history and views
 pub fn replace_package(session: &mut Session, package: Package, path: Option<String>) {
+    reset_package(session, package, path);
+    session.document_open = true;
+    session.acquire_cook_executor();
+}
+
+pub(crate) fn reset_package(session: &mut Session, package: Package, path: Option<String>) {
     // Reloaded archive dependencies must replace cached snapshots before links are refreshed
     session.linked_sources.extend(package.dependencies.clone());
     session.pkg = package;
     session.library_installed();
-    session.document_open = true;
     session.path = path;
     session.recovery_origin = None;
     session.graph = 0;

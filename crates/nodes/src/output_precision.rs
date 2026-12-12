@@ -55,7 +55,7 @@ pub fn apply(image: Image, format: OutputFormat) -> Image {
     with_pixels(image, integer, |pixel| *pixel = store_normalized(*pixel, fraction, maximum))
 }
 
-fn integer_sampling(format: OutputFormat) -> bool {
+pub(crate) fn integer_sampling(format: OutputFormat) -> bool {
     matches!(format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
 }
 

@@ -2734,3 +2734,42 @@ fn a_single_wide_pixel_processor_yields_before_finishing_its_row() {
     assert!(result.nodes[&node].error.is_none(), "{:?}", result.nodes[&node].error);
     assert_eq!(result.image(node, 0), sync.image(node, 0));
 }
+
+#[test]
+fn a_wide_directional_warp_yields_and_can_be_replaced_mid_node() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Waker};
+    let mut graph = Graph::new("Warp");
+    graph.size = [12, 0];
+    let warp = graph.add_node("directional_warp", [0.0; 2]);
+    let mut package = Package::new("Warp");
+    package.graphs.push(graph);
+    let cancel = AtomicBool::new(false);
+    let mut options = Options::new(&no_res);
+    options.cancel = Some(&cancel);
+    let history = Mutex::new(Cache::new(0));
+    let sync = cook(&package, 0, &options, &history);
+    let mut cx = Context::from_waker(Waker::noop());
+    for supersede in [true, false] {
+        cancel.store(false, Ordering::Relaxed);
+        let mut future = std::pin::pin!(cook_with_slices(&package, 0, &options, &history, Some(0.0)));
+        let mut yields = 0;
+        let cooked = loop {
+            match std::future::Future::poll(future.as_mut(), &mut cx) {
+                Poll::Pending => {
+                    yields += 1;
+                    if supersede && yields == 4 {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                Poll::Ready(cooked) => break cooked,
+            }
+        };
+        assert!(yields >= 4, "a single 4096-pixel row must yield within the warp");
+        if supersede {
+            assert!(cooked.nodes.get(&warp).is_none_or(|n| n.error.is_some()));
+        } else {
+            assert_eq!(cooked.image(warp, 0).unwrap(), sync.image(warp, 0).unwrap());
+        }
+    }
+}

@@ -447,15 +447,18 @@ pub(crate) async fn cook_node<'a>(
         {
             Ok(vec![output])
         } else {
-            let result = if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
+            let proceed = || async {
+                calls.checkpoint().await;
+                !options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            };
+            let sliced_warp = node.def == "directional_warp" && calls.sliced() && options.blur_executor.is_none();
+            let result = if sliced_warp {
+                materialcraft_nodes::atomic::directional_warp_sliced(&context, proceed).await
+            } else if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
                 let drawing = if node.def == "fx_map" {
                     materialcraft_nodes::pattern::cook_with_image_dependencies(&context, &base_level_only, bound_image)
-                } else if calls.slice_ms.is_some() {
-                    materialcraft_nodes::function::pixel_processor_sliced(&context, || async {
-                        calls.checkpoint().await;
-                        !options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
-                    })
-                    .await
+                } else if calls.sliced() {
+                    materialcraft_nodes::function::pixel_processor_sliced(&context, proceed).await
                 } else {
                     materialcraft_nodes::function::pixel_processor_with_dependencies(&context)
                 };
@@ -517,7 +520,7 @@ pub(crate) async fn cook_node<'a>(
                     .into_iter()
                     .map(|image| {
                         // Bridges retain their source pixels; filters store their declared precision
-                        let image = if gpu.is_some() || matches!(node.def.as_str(), "output" | "dot") {
+                        let image = if sliced_warp || gpu.is_some() || matches!(node.def.as_str(), "output" | "dot") {
                             image
                         } else {
                             crate::output_precision::apply(image, base.format)

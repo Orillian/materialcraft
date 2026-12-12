@@ -956,7 +956,7 @@ fn graph_context_menu_has_flat_node_list() {
         "Reset and view in 3D view",
         "View output in 2D view",
         "Compute nodes thumbnails",
-        "Clear nodes thumbnails",
+        "Rebuild node thumbnails",
         "Save package",
         "Paste without link",
         "Previous pin",

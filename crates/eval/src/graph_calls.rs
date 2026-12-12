@@ -67,12 +67,11 @@ impl GraphCalls<'_> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn sliced(&self) -> bool {
         self.slice_ms.is_some()
     }
 
-    /// Return control to the host between nodes after its frame budget expires.
+    /// Return control to the host at a node or kernel checkpoint once its frame budget expires.
     pub(crate) async fn checkpoint(&self) {
         let Some(slice) = self.slice_ms else { return };
         if crate::now_ms() < self.deadline.get() {
