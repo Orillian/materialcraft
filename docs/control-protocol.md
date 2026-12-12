@@ -4,7 +4,7 @@
 
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
-1. **MCP** ([Set up MCP](#set-up-mcp)): plain `materialcraft-cli mcp` drives the open window
+1. **MCP** ([Setting up an MCP client](#setting-up-an-mcp-client)): plain `materialcraft-cli mcp` drives the open window
    while Edit › Preferences › AI Agents › Let AI agents use this window is on; `mcp --headless` is an
    in-process session, files only below `--automation-read-root` / `--automation-write-root` (also
    spelled `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
@@ -37,7 +37,7 @@ SBS saves, Save As and archive packaging use `formatVersion` to declare the file
 a three-part numeric release header use schema `1.1.0.202401`. Other imported format revisions
 carry through subsequent saves.
 
-## Set up MCP
+## Setting up an MCP client
 
 Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
 `~/.cargo/bin`; `which materialcraft-cli`, or `where.exe` on Windows, shows the path), or build it with
@@ -121,6 +121,25 @@ document id operates on that package without switching the canvas. UI Undo/Redo 
 package whose graph is being inspected in Explorer, or the canvas package when no graph is
 being inspected.
 
+### Cook resources
+
+`session.resources {}` reports the cook-history limit in `cacheMib`, whether filters may use the
+GPU in `gpuFilters`, and the current history size in `retainedBytes` and `entries`. Provide either
+setting to update it. For example, `{"cacheMib":512,"gpuFilters":false}` gives CPU cooks a
+512 MiB history. The accepted range is 0–2048 MiB and the default is 256 MiB. Lowering the cap
+evicts the least recently used entries immediately. Zero disables reuse and clears history. The
+active preview still owns its displayed pixels. The cap applies to history separately from undo,
+codecs and driver allocations. Closing the last package releases cook history. The next package
+starts with the session's configured limit and GPU preference.
+
+The editor saves these controls under **Edit → Preferences → General → Cooker**. In the CLI and
+confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
+default. CLI batches, the editor and native servers automatically select eligible GPU filters and
+can reuse the device across cooks. Set `MATERIALCRAFT_COMPUTE=auto` to enable that selection for
+one command, `gpu` to prefer eligible filters even on smaller jobs, or `cpu` to force CPU cooking.
+An unavailable device falls back to the CPU. Disabling GPU filters releases the session's device when outstanding
+work finishes. Already computed, compatible outputs stay reusable. The browser uses CPU filters.
+
 ### Synthetic input
 
 The framework's input methods queue input for the window and reply `null` once the app has
@@ -186,7 +205,7 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 
 `ui.set` keys: `preferencesPage`, `cookHold` (holds cooking and thumbnails), `view3d
 {sceneBrowser, tool, displayToolsHidden, selected, inspected}`. `ui.inspect` adds `wires`,
-`nodeSearch`, `view3d`, `view2dImage`, `view3dPicture`, `preferencesPage`, `cookHold`,
+`nodeSearch`, `view3d`, `view2dImage`, `view3dPicture`, `cookProgress` (parent dimensions, completed and total nodes during a native editor cook), `preferencesPage`, `cookHold`,
 `librarySelected`, `explorerRows`, `drag` and `hookErrors` (requests no panel served, drained by
 the read).
 
@@ -239,7 +258,25 @@ the read).
 | `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
 | `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
 | `library.reload` | `{}`: read the SBS library folder again |
-| `graph.cook` | `{full?, graph?: index}`: cook now and return per-node timings and errors; another material graph of the package cooks at full size into the cache |
+| `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
+
+`graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
+The editor status bar shows that route for the selected node. While an updated result is pending,
+the selection reads “Awaiting result”. The graph progress shows completed GPU operations,
+including work in nested graphs. The last compute readout shows the graph total after completion.
+The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
+across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
+The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
+The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes` and `readbackBytes` for those
+evaluations. A shared input already on the device counts once per operation that consumes it.
+`outputs_export` reports `gpuOperations` and `gpuDispatches` for the full-resolution cook that supplied its written maps.
+A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload
+and readback bytes, and the number of sampling-window uploads. `setupMs` counts synchronous device
+setup for that node. In automatic mode the first eligible warp uses the CPU. A subsequent eligible cook opens the device on its cook worker. `encodeMs` runs through host preparation, and `submitToHostMs`
+ends when the stored pixels are available on the host. Set `MATERIALCRAFT_COMPUTE_TIMESTAMPS=1`
+before launch to collect `devicePassMs` on adapters supporting timestamp queries. Other routes
+return `gpu: null`. A graph instance reports its own host orchestration. Cook its source graph
+to inspect the child nodes individually. A node's existing `error` field reports evaluation failures.
 
 ## Node library
 
@@ -373,7 +410,7 @@ Base function identifiers are `outputsize` (Integer2), `pixelsize` (Float2), and
 `graph.node.base {id, param, inheritance}` changes inheritance while keeping its function;
 add `value` to replace the function with a literal. Output size uses log2 dimensions in absolute
 mode and log2 offsets in relative modes. Its relative-mode function reads the inherited nominal
-`$size` and `$sizelog2`, before preview limits. Instances pass their resolved size to their child graph.
+`$size` and `$sizelog2`. Instances pass their resolved size to their child graph.
 Exposing or binding a parameter creates an editable, typed Get-node function. Literal edits and
 reset remove the old driver. Native parameters and instance inputs require their declared output
 type; color parameters use Float4 and enum parameters use Integer. Invalid functions remain editable
@@ -422,6 +459,7 @@ edit ends the group. Idle UI frames preserve explicitly requested automation gro
 windows. `ui.inspect.subgraph.target` identifies that Function target; its canvas rectangles and
 ports correspond to the same editor. Raw `command.run` calls retain their explicit command targets.
 
+Delete removes the selected nodes and links together in one undo step in the material, Function and FX-Map editors. For automation, `edit.delete` accepts `ids` and `wires` together. Each wire identifies its destination with `to` and `toPort`. `graph.wire.delete` deletes only the named links.
 
 Selection and clipboard commands (`graph.select`, `edit.selectAll`, `edit.copy`, `edit.cut`,
 `edit.paste`, `edit.duplicate`, `edit.delete`, their without-link/relink variants and upstream/downstream
@@ -480,7 +518,7 @@ The CLI's `--graph-path` selects a literal SBS path, including a numeric name, w
 
 The `materialx` profile writes `material.mtlx` with relative texture paths and an OpenPBR surface. Color textures default to sRGB PNG, data textures to linear 16-bit PNG, and out-of-range values to floating-point EXR. Both bake profiles write tangent-space Y+ normals. A directly connected Normal node supplies its evaluated convention, including through routing dots. Other normal sources default to Y+. Use `--normal-format directx` for a Y− source or `--normal-format opengl` for Y+. OpenPBR scalar and normal inputs require linear data. Height becomes signed EXR displacement in scene units using `(height - 0.5) × displacementScale`. The CLI accepts `--displacement-scale`. MaterialX texture filenames include a hash of the output name and bytes. Re-export writes the document last and keeps earlier texture versions, so a failed export leaves the previous material usable. Outputs without an OpenPBR connection are written alongside the document and listed in `unmapped`.
 
-The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
+The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. Omitting `depth` from a plain PNG export writes resolved U8 outputs at 8 bits and higher-precision outputs at 16 bits. An explicit depth applies to all selected outputs within the chosen format's limits. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
 
 | Command | Params |
 |---|---|
@@ -501,7 +539,7 @@ The named profiles choose their own file names and formats. Use `--format` and `
 
 ## Open-window sessions
 
-While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Set up MCP](#set-up-mcp)),
+While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Setting up an MCP client](#setting-up-an-mcp-client)),
 plain `mcp` (without `--headless`) sends tool calls to the open window, whose files are confined
 to the agent folders (`Documents/ArtCraft/Agents/MaterialCraft`; the CLI's roots do not change them);
 `agent_folders` names them. Only the person changes these settings. With the suite's `AI-MCP` flag
@@ -525,7 +563,7 @@ page also sets the folders and what happens while MaterialCraft is closed. In th
 
 `materialcraft-cli mcp` speaks MCP on stdin/stdout (stdout carries only protocol messages):
 
-- **Headless** (`--headless`, [Set up MCP](#set-up-mcp)): an in-process session on the atomic
+- **Headless** (`--headless`, [Setting up an MCP client](#setting-up-an-mcp-client)): an in-process session on the atomic
   sample, with files only below the roots (none without them).
 - **Open window** (plain `mcp`, [Open-window sessions](#open-window-sessions)): tool calls go to
   the open window while agents may use it, otherwise to a session without a window over the roots;

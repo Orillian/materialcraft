@@ -45,7 +45,7 @@ fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
 #[test]
 fn fit_can_show_an_image_wider_than_the_manual_zoom_limit() {
     let mut app = app(false);
-    app.session.preview_size = Some(GRAPH_SIZE);
+    app.session.graph_mut().unwrap().size = [GRAPH_SIZE.ilog2(); 2];
     app.session.cook();
     let graph = app.session.graph;
     app.session.pkg.graphs[graph].physical_size = [100.0, 1.0, 0.0];
@@ -204,10 +204,9 @@ fn the_zoom_lock_decides_what_a_new_image_size_does() {
         harness.run();
         let before = harness.state().ui.image_camera.zoom;
 
-        // Half the preview resolution halves the image
+        // Halving the parent dimensions halves the inherited image.
         let app = harness.state_mut();
-        app.ui.prefs.preview_size = GRAPH_SIZE / 2;
-        app.apply_prefs();
+        app.run("graph.size", json!({"width": GRAPH_SIZE / 2})).unwrap();
         app.session.cook();
         harness.run();
 
@@ -216,6 +215,112 @@ fn the_zoom_lock_decides_what_a_new_image_size_does() {
         let ratio = harness.state().ui.image_camera.zoom / before;
         assert!((ratio - expected_ratio).abs() < 1.0e-6, "maintain zoom {maintain_zoom}: the zoom changed by {ratio}");
     }
+}
+
+#[test]
+fn fit_tracks_the_view_during_a_parent_resize_when_zoom_is_unlocked() {
+    let mut h = harness(app(false));
+    h.state_mut().run("view.2d", json!({"maintainZoom": false})).unwrap();
+    let before = h.state().ui.image_camera;
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE * 2})).unwrap();
+    h.step();
+    let after = h.state().ui.image_camera;
+    assert!(before.fit && after.fit);
+    assert_eq!(after.zoom * 2.0, before.zoom);
+    assert_eq!(h.state().view2d.screenshot_pixels().unwrap().0, GRAPH_SIZE * 2);
+}
+
+#[test]
+fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixels_arrive() {
+    use egui_kittest::kittest::{By, NodeT};
+    use std::sync::Arc;
+
+    fn picture(h: &Harness<'_, MaterialCraftApp>, size: [usize; 2]) -> (egui::TextureId, Rect) {
+        let output = h.output();
+        let textures = h.ctx.tex_manager();
+        h.ctx
+            .tessellate(output.shapes.clone(), output.pixels_per_point)
+            .into_iter()
+            .filter_map(|primitive| {
+                let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive else { return None };
+                let matches = textures.read().meta(mesh.texture_id).is_some_and(|texture| texture.size == size);
+                matches.then(|| (mesh.texture_id, mesh.calc_bounds()))
+            })
+            .max_by(|(_, left), (_, right)| left.area().total_cmp(&right.area()))
+            .expect("the image texture is drawn")
+    }
+
+    use materialcraft_engine::core::{FunctionGraph, Value};
+    let mut app = app(true);
+    let noise = add(&mut app, json!({"def": "pixel_processor"}));
+    let mut function = FunctionGraph::default();
+    let one = function.add_constant(Value::Float(1.0));
+    function.output = Some(function.add("rand", &[one], None));
+    app.run("graph.node.param", json!({"id": noise, "param": "function", "value": Value::Function(Box::new(function))})).unwrap();
+    app.run("view.2d", json!({"node": noise})).unwrap();
+    app.session.cook();
+    let mut h = harness(app);
+    assert!(h.state().ui.image_camera.fit);
+    let zoom = h.state().ui.image_camera.zoom;
+    let source = Arc::clone(&h.state().view2d.shown.as_ref().unwrap().2);
+    assert!(source.as_chunks::<4>().0.windows(2).any(|pair| pair[0] != pair[1]));
+    let (_, before) = picture(&h, [GRAPH_SIZE as usize; 2]);
+    let ctx = h.ctx.clone();
+    let copy = |app: &mut MaterialCraftApp| materialcraft_ui_egui::control::handle(app, &ctx, "command.run", &json!({"id":"view.2d.copyImage"}));
+
+    for [width, height] in [[GRAPH_SIZE * 2; 2], [GRAPH_SIZE * 2, GRAPH_SIZE / 2], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]] {
+        h.state_mut().run("graph.size", json!({"width": width, "height": height})).unwrap();
+        h.step();
+
+        let (drawn, rect) = picture(&h, [width as usize, height as usize]);
+        assert_eq!(h.state().ui.image_camera.zoom, zoom);
+        assert_eq!(rect.size(), vec2(before.width() * width as f32 / GRAPH_SIZE as f32, before.height() * height as f32 / GRAPH_SIZE as f32));
+        assert_eq!(rect.center(), before.center());
+        let (w, hgt, pixels) = h.state().view2d.screenshot_pixels().unwrap();
+        assert_eq!([w, hgt], [width, height]);
+        for (x, y) in [(0, 0), (width / 2 + 1, height / 3), (width - 1, height - 1)] {
+            let (sx, sy) = ((2 * x + 1) * GRAPH_SIZE / (2 * width), (2 * y + 1) * GRAPH_SIZE / (2 * height));
+            let (i, j) = (4 * (y * width + x) as usize, 4 * (sy * GRAPH_SIZE + sx) as usize);
+            assert_eq!(pixels[i..i + 4], source[j..j + 4], "each resize samples the original pixels");
+        }
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+        let label = format!("{width} x {height} (");
+        assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
+        assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
+        assert!(h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+        assert_eq!(copy(h.state_mut())["ok"], false);
+        h.step();
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+        assert_eq!(picture(&h, [width as usize, height as usize]).0, drawn, "successive draws reuse the resized texture");
+    }
+
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering suspended")).is_some());
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
+    assert_eq!(copy(h.state_mut())["ok"], false);
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
+
+    // Returning to the already cooked size can resolve immediately, before the resized picture has been replaced
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE, "height": GRAPH_SIZE})).unwrap();
+    assert_eq!(copy(h.state_mut())["ok"], false);
+    h.step();
+    assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+    assert_eq!(copy(h.state_mut())["ok"], true);
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE / 2, "height": GRAPH_SIZE * 2})).unwrap();
+    h.step();
+    h.state_mut().session.cook();
+    assert_eq!(copy(h.state_mut())["ok"], false, "the old display buffer still precedes the exact frame");
+    h.step();
+
+    let (width, height, full) = h.state().view2d.shown.as_ref().unwrap();
+    assert_eq!([*width, *height], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]);
+    assert!(!Arc::ptr_eq(&source, full));
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
+    assert!(!h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+    assert_eq!(copy(h.state_mut())["ok"], true);
 }
 
 #[test]

@@ -94,7 +94,7 @@ fn instance_navigation_preserves_parent_view_and_material_across_renames() {
     app.session.graph_mut().unwrap().node_mut(owner).unwrap().params.insert("graph".into(), Value::Text("Child".into()));
     app.session.pkg.graphs.push(Graph::new("Child"));
     app.session.selection = vec![owner];
-    app.ui.graph_camera = crate::state::GraphCamera { pan: [123.0, -456.0], zoom: 1.5 };
+    app.ui.graph_camera = crate::state::GraphCamera { pan: [123.0, -456.0], zoom: 1.5, ..Default::default() };
     let camera = app.ui.graph_camera;
     let material = app.session.material_preview.clone();
     let context = egui::Context::default();
@@ -162,11 +162,48 @@ fn idle_ui_frames_preserve_explicit_automation_undo_groups() {
 }
 
 #[test]
+fn parent_dimensions_share_the_quick_node_row_and_reset_with_one_undo() {
+    use super::frames::Frames;
+    use egui::{Modifiers, accesskit::Role};
+
+    let mut frames = Frames::new(new_session());
+    let pick = |frames: &mut Frames, axis: &str, value: &str| {
+        let field = frames.rect_of(Role::ComboBox, axis);
+        frames.click(field.center(), Modifiers::NONE);
+        let option = frames.rect_of(Role::ListBoxOption, value);
+        frames.click(option.center(), Modifiers::NONE);
+    };
+    let size = |frames: &Frames| frames.app.session.graph().unwrap().size_px();
+    let lock = frames.rect_of(Role::Button, "Lock parent width and height");
+    let reset = frames.rect_of(Role::Button, "Reset parent size to 256 × 256");
+    let width = frames.rect_of(Role::ComboBox, "Parent width");
+    let height = frames.rect_of(Role::ComboBox, "Parent height");
+    let blur = frames.rect_of(Role::Button, "Blur");
+    assert!(width.right() <= lock.left() && lock.right() <= height.left() && height.right() <= reset.left());
+    assert!([width, lock, height, reset].iter().all(|rect| rect.y_range().contains(blur.center().y)));
+    assert!(frames.app.ui.parent_size_linked);
+    pick(&mut frames, "Parent height", "128");
+    assert_eq!(size(&frames), [128, 128]);
+    frames.click(lock.center(), Modifiers::NONE);
+    pick(&mut frames, "Parent width", "512");
+    assert_eq!(size(&frames), [512, 128]);
+    frames.click(reset.center(), Modifiers::NONE);
+    assert_eq!(size(&frames), [256, 256]);
+    frames.app.session.undo().unwrap();
+    assert_eq!(size(&frames), [512, 128]);
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.click(lock.center(), Modifiers::NONE);
+    assert_eq!(size(&frames), [512, 512]);
+}
+
+#[test]
 fn two_parent_size_picks_stay_two_undo_steps() {
     use super::frames::Frames;
     let mut frames = Frames::new(new_session());
     frames.app.run("graph.size", json!({"log2": [10, 10]})).unwrap();
     frames.run(Vec::new(), egui::Modifiers::NONE);
+    let lock = frames.rect_of(egui::accesskit::Role::Button, "Lock parent width and height");
+    frames.click(lock.center(), egui::Modifiers::NONE);
     let before = frames.app.session.history().len();
     let width = frames.rect_of(egui::accesskit::Role::ComboBox, "Parent width");
     frames.click(width.center(), egui::Modifiers::NONE);
@@ -203,7 +240,7 @@ fn undo_closes_an_embedded_editor_when_its_owning_graph_changes() {
 }
 
 #[test]
-fn rejected_duplicate_keeps_the_function_editor_selection() {
+fn large_duplicate_selects_the_new_nodes_and_rejected_paste_keeps_that_selection() {
     let mut app = MaterialCraftApp::headless(new_session(), UiState::default());
     app.run("file.new", json!({"kind": "function"})).unwrap();
     let mut graph = FunctionGraph::default();
@@ -216,8 +253,20 @@ fn rejected_duplicate_keeps_the_function_editor_selection() {
     menus::invoke(&mut app, &context, "edit.selectAll");
     let before = app.function_editor.as_ref().unwrap().selection.clone();
     menus::invoke(&mut app, &context, "edit.duplicate");
-    assert_eq!(app.function_editor.as_ref().unwrap().selection, before);
-    assert_eq!(app.session.graph().unwrap().function.as_ref().unwrap().nodes.len(), 2049);
+    let duplicated = app.function_editor.as_ref().unwrap().selection.clone();
+    assert_eq!(duplicated.len(), before.len());
+    assert!(duplicated.iter().min() > before.iter().max());
+    let nodes = 2 * before.len();
+    assert_eq!(app.session.graph().unwrap().function.as_ref().unwrap().nodes.len(), nodes);
+
+    menus::invoke(&mut app, &context, "edit.copy");
+    let Some(materialcraft_engine::EmbeddedClipboard::Function { nodes: copied, .. }) = &mut app.session.embedded_clipboard else {
+        panic!("expected function clipboard");
+    };
+    copied[1].id = copied[0].id;
+    menus::invoke(&mut app, &context, "edit.paste");
+    assert_eq!(app.function_editor.as_ref().unwrap().selection, duplicated);
+    assert_eq!(app.session.graph().unwrap().function.as_ref().unwrap().nodes.len(), nodes);
 }
 
 #[test]

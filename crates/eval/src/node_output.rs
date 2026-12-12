@@ -1,6 +1,5 @@
 use craft_texture::Image;
 use materialcraft_core::{OutputFormat, Value};
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeOutput {
@@ -39,14 +38,19 @@ impl NodeOutput {
         }
     }
 
-    pub(crate) fn memory_bytes(&self) -> usize {
-        let bytes = |image: &Image| image.data().len().saturating_mul(size_of::<f32>());
+    pub(crate) fn planes(&self) -> impl Iterator<Item = &Image> {
+        let second = match self {
+            Self::BoundBitmap { texture, .. } => Some(texture),
+            _ => None,
+        };
+        self.as_image().into_iter().chain(second)
+    }
+
+    pub(crate) fn value_bytes(&self) -> usize {
         match self {
-            Self::Image(image) | Self::BaseLevel(image) => bytes(image),
-            Self::BoundBitmap { stored, texture, .. } if Arc::ptr_eq(stored.shared_data(), texture.shared_data()) => bytes(stored),
-            Self::BoundBitmap { stored, texture, .. } => bytes(stored).saturating_add(bytes(texture)),
             Self::Value(Value::Text(text)) => size_of::<Value>().saturating_add(text.len()),
             Self::Value(_) => size_of::<Value>(),
+            _ => 0,
         }
     }
 }

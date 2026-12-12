@@ -77,6 +77,7 @@ pub struct MaterialCraftApp {
     pub(crate) overrides: Arc<craft_keymap::Overrides>,
     /// The menu bar the shell draws.
     pub(crate) menu: craft_tracked::Tracked<craft_menu::MenuBar>,
+    pub(crate) menu_inputs: Option<commands::MenuInputs>,
     /// The native menu bar (macOS).
     #[cfg(target_os = "macos")]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
@@ -111,6 +112,7 @@ pub struct MaterialCraftApp {
     pub cooker: cook::Cooker,
     /// Node output thumbnails and library previews
     pub thumbs: thumbs::Thumbs,
+    pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
     pub view3d: view3d::View3dState,
@@ -216,7 +218,7 @@ impl MaterialCraftApp {
         let mut app = MaterialCraftApp::headless(session, settings.get().clone());
         app.settings = settings;
         app.frame = options.frame;
-        app.ui.windows.home = app.ui.prefs.show_home;
+        app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
         if let Err(error) = installed {
             app.toast(crate::i18n::trf("The interface could not start completely: {error}", &[("error", &error)]), true);
         }
@@ -265,7 +267,8 @@ impl MaterialCraftApp {
 
     /// An app without eframe (offscreen snapshots and tests): no runtime and no `Context`; jobs run inline and the
     /// settings live in memory. A test installs the runtime on its own context with [`Self::install_headless_runtime`].
-    pub fn headless(session: Session, mut ui: UiState) -> MaterialCraftApp {
+    pub fn headless(mut session: Session, mut ui: UiState) -> MaterialCraftApp {
+        session.install_blur_factory(materialcraft_render::blur_executor);
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
         i18n::set_language(&ui.prefs.language);
@@ -288,6 +291,7 @@ impl MaterialCraftApp {
             catalog,
             overrides: Default::default(),
             menu: Default::default(),
+            menu_inputs: None,
             #[cfg(target_os = "macos")]
             native_menu: None,
             drop_refused: false,
@@ -306,6 +310,7 @@ impl MaterialCraftApp {
             autosave: Default::default(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
+            library_rows: None,
             graph: graph::GraphView::default(),
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
@@ -335,9 +340,7 @@ impl MaterialCraftApp {
             build_commit: String::new(),
             at_exit: None,
         };
-        let mut menu = std::mem::take(&mut app.menu);
-        commands::menu_bar(&app, crate::shell::modality::Modality::Free, &mut menu);
-        app.menu = menu;
+        commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
 
         // A session that has not touched its 3D view starts from the saved default
@@ -351,6 +354,11 @@ impl MaterialCraftApp {
 
     /// Push application preferences into the session
     pub fn apply_prefs(&mut self) {
+        self.ui.prefs.cook_resources.cache_mib = self.ui.prefs.cook_resources.cache_mib.min(materialcraft_engine::CookResources::MAX_CACHE_MIB);
+        let resources = self.ui.prefs.cook_resources;
+        if self.session.cook_resources != resources {
+            let _ = materialcraft_engine::execute(&mut self.session, "session.resources", &serde_json::json!(resources));
+        }
         self.ui.prefs.library_cache = self.ui.prefs.library_cache.sanitized();
         let library_cache = self.ui.prefs.library_cache;
         if self.session.library_cache_prefs != library_cache {
@@ -385,14 +393,6 @@ impl MaterialCraftApp {
         });
         if self.session.default_view3d != default_view {
             self.session.default_view3d = default_view;
-        }
-
-        let preview_size = match self.ui.prefs.preview_size {
-            0 => None,
-            size => Some(size.clamp(64, 8192)),
-        };
-        if self.session.preview_size != preview_size {
-            let _ = materialcraft_engine::execute(&mut self.session, "view.previewSize", &serde_json::json!({"size": preview_size.unwrap_or(0)}));
         }
 
         // A new `Arc` rebuilds the runtime's keymap, so only a change replaces it.
@@ -530,10 +530,10 @@ impl MaterialCraftApp {
     pub(crate) fn sync_preferences_after_command(&mut self, id: &str) {
         let prefs = &mut self.ui.prefs;
         match id {
-            "view.previewSize" => prefs.preview_size = self.session.preview_size.unwrap_or(0),
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
             "library.cache.configure" => prefs.library_cache = self.session.library_cache_prefs,
             "session.history" => prefs.history = self.session.history_prefs,
+            "session.resources" => prefs.cook_resources = self.session.cook_resources,
             "graph.grid.size" => prefs.grid_size = self.session.grid_size,
             _ => {}
         }
@@ -620,7 +620,8 @@ impl eframe::App for MaterialCraftApp {
 
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
-    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
             let mut states = std::mem::take(&mut self.command_states);
@@ -677,6 +678,10 @@ impl MaterialCraftApp {
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
             }
+            if self.material_export.quit_after_export && !self.material_export.busy() {
+                self.material_export.quit_after_export = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
 
         crate::edit_commit::step_pending_text(self);
@@ -715,9 +720,8 @@ impl MaterialCraftApp {
             }
             self.native_menu = Some(native);
         }
-        let mut menu = std::mem::take(&mut self.menu);
-        commands::menu_bar(self, crate::shell::modality::Modality::capture(self, ctx), &mut menu);
-        self.menu = menu;
+        let modality = crate::shell::modality::Modality::capture(self, ctx);
+        commands::menu_bar(self, modality);
 
         self.reconcile_editors();
         self.publish_clipboard(ctx);
@@ -756,8 +760,8 @@ impl MaterialCraftApp {
         let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
             craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
                 // The bars read session state that has no version of its own, so they run every pass.
-                .title_bar(|_: &MaterialCraftApp| None, |ui, _, app: &mut MaterialCraftApp| title_bar(app, ui))
-                .options_bar(show_toolbar, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
+                .title_bar(|app: &MaterialCraftApp| Some(app.menu.revision().count), |ui, _, app: &mut MaterialCraftApp| title_bar(app, ui))
+                .options_bar(show_toolbar, |_: &MaterialCraftApp| Some(0), |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
                 .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
                 .body(|ui, _, app: &mut MaterialCraftApp| docking::show(app, ui))
                 .show(ui, &mut *self);
@@ -769,6 +773,7 @@ impl MaterialCraftApp {
         {
             web_files::dropped(self, &files);
         }
+        self.thumbs.finish_node_frame(ui.ctx());
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);
         crate::edit_commit::pending_text_drawn(self, ui.ctx());

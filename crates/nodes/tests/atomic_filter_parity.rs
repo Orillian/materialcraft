@@ -922,3 +922,30 @@ fn rectangular_filters_scale_from_the_shorter_side() {
         assert_eq!(output.get_gray(i64::from(size[0] / 2), i64::from(size[1] / 2), false), 4.0, "{size:?}");
     }
 }
+
+#[test]
+fn sliced_directional_warp_preserves_resampling_and_stored_output() {
+    use std::{
+        future::{Future, ready},
+        task::{Context, Poll, Waker},
+    };
+    let definition = find("directional_warp").unwrap();
+    let params = resolve_params(definition, &BTreeMap::from([("angle".into(), Value::Float(0.23)), ("intensity".into(), Value::Float(20.5))]));
+    let vars = BTreeMap::new();
+    for (w, h, sw, sh, mw, mh, kind, integer, format) in [
+        (19, 7, 3, 29, 43, 2, Kind::Color, false, OutputFormat::F16),
+        (32, 16, 32, 16, 16, 8, Kind::Gray, true, OutputFormat::U16),
+        (7, 13, 14, 25, 9, 19, Kind::Color, true, OutputFormat::U8),
+    ] {
+        let source = Image::generate(sw, sh, kind, |x, y| [x as f32 / sw as f32, 0.5, y as f32 / sh as f32, 0.3]).with_integer_sampling(integer);
+        let map = Image::generate(mw, mh, Kind::Color, |x, y| [0.1, (x + y) as f32 / (mw + mh) as f32, 0.9, 1.0]);
+        let inputs = [Some(source), Some(map)];
+        let context =
+            CookContext { input_formats: &[], w, h, seed: 0, format, tile: false, inputs: &inputs, params: &params, resource: &|_| None, vars: &vars };
+        let expected = materialcraft_nodes::output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+        let mut cook = std::pin::pin!(materialcraft_nodes::atomic::directional_warp_sliced(&context, || ready(true)));
+        let Poll::Ready(Ok(actual)) = cook.as_mut().poll(&mut Context::from_waker(Waker::noop())) else { panic!("warp failed to finish") };
+        assert_eq!(actual[0], expected);
+        assert_eq!(actual[0].integer_sampling(), expected.integer_sampling());
+    }
+}

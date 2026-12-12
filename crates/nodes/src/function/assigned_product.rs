@@ -70,10 +70,29 @@ struct Uses {
     calls: BTreeMap<usize, Uses>,
 }
 
+impl Drop for Uses {
+    fn drop(&mut self) {
+        if !self.calls.is_empty() {
+            let mut pending: Vec<_> = std::mem::take(&mut self.calls).into_values().collect();
+            while let Some(mut child) = pending.pop() {
+                pending.extend(std::mem::take(&mut child.calls).into_values());
+            }
+        }
+    }
+}
+
 impl Uses {
     fn analyze(program: &Program, caller_reads: &dyn Fn(&str) -> u8) -> Self {
         let len = program.instructions.len();
-        let mut uses = Self { rounded: vec![0; len], live: vec![false; len], ordered: true, ..Self::default() };
+        let mut uses = Self {
+            reads: BTreeMap::new(),
+            writes: BTreeMap::new(),
+            rounded: vec![0; len],
+            live: vec![false; len],
+            ordered: true,
+            loops: false,
+            calls: BTreeMap::new(),
+        };
         if let (Some(mask), Some(live)) = (uses.rounded.get_mut(program.output), uses.live.get_mut(program.output)) {
             *mask = 15;
             *live = true;
@@ -90,8 +109,14 @@ impl Uses {
                 }
             };
             if let Some(call) = &op.call {
-                let child = Self::analyze(&call.program, &|name| {
-                    if call.defaults.contains_key(name) { 0 } else { caller_reads(name) | uses.reads.get(name).copied().unwrap_or(0) }
+                let child = super::with_call_stack(|| {
+                    Self::analyze(&call.program, &|name| {
+                        if call.defaults.contains_key(name) {
+                            0
+                        } else {
+                            super::with_call_stack(|| caller_reads(name)) | uses.reads.get(name).copied().unwrap_or(0)
+                        }
+                    })
                 });
                 for (name, register) in call.inputs.iter().zip(&op.inputs) {
                     mark(*register, child.reads.get(name).copied().unwrap_or(0));
@@ -179,7 +204,7 @@ impl Uses {
 fn has_assignment(program: &Program) -> bool {
     program.instructions.iter().any(|op| {
         (op.definition.id == "set" && op.inputs.first().and_then(|&i| program.instructions.get(i)).and_then(product).is_some())
-            || op.call.as_ref().is_some_and(|call| has_assignment(&call.program))
+            || op.call.as_ref().is_some_and(|call| super::with_call_stack(|| has_assignment(&call.program)))
     })
 }
 
@@ -249,7 +274,7 @@ fn install(program: &mut Program, uses: &Uses, observed: &ReadMasks, mut names: 
                     imported.insert(name.clone(), binding.import(&mut call.assigned_products));
                 }
             }
-            let returned = install(&mut call.program, child, observed, imported);
+            let returned = super::with_call_stack(|| install(&mut call.program, child, observed, imported));
             if uses.ordered {
                 names.retain(|name, _| !child.writes.contains_key(name) || call.defaults.contains_key(name));
                 // A free name assigned a caller's step can carry the same factors into a later call.

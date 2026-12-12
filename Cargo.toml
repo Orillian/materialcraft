@@ -63,6 +63,11 @@ materialcraft-render = { path = "crates/render" }
 materialcraft-automation = { path = "crates/automation" }
 materialcraft-ui-egui = { path = "crates/ui-egui" }
 
+# Native normalized blur compute uses the existing wgpu stack and suite device recovery
+craft-gpu-device = { git = "https://github.com/storytold/craft-libs", rev = "b8c299587211efa43d6dc7891924670b997d75ed", default-features = false }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
+bytemuck = "1"
+
 # external
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -71,6 +76,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10" # MIT OR Apache-2.0; stable content keys for persistent previews.
 glam = { version = "0.30", features = ["serde", "bytemuck"] }
 rayon = "1"
+stacker = "0.1.25"
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "tiff", "exr", "hdr", "bmp", "webp", "gif", "pnm"] }
 dds = { version = "0.2", default-features = false }

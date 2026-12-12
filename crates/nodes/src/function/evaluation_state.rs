@@ -19,6 +19,17 @@ pub struct EvaluationState {
     pub(crate) calls: BTreeMap<usize, EvaluationState>,
 }
 
+impl Drop for EvaluationState {
+    fn drop(&mut self) {
+        if !self.calls.is_empty() {
+            let mut pending: Vec<_> = std::mem::take(&mut self.calls).into_values().collect();
+            while let Some(mut child) = pending.pop() {
+                pending.extend(std::mem::take(&mut child.calls).into_values());
+            }
+        }
+    }
+}
+
 impl EvaluationState {
     pub(super) fn scalar_register(&self, index: usize) -> Option<f32> {
         match self.registers.get(index)? {

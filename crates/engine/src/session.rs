@@ -77,10 +77,9 @@ pub struct Session {
     /// Opening a material graph shows its outputs in the 3D view (Preferences ▸ Graph)
     pub view_outputs_on_open: bool,
     pub material_preview: crate::MaterialPreview,
+    pub(crate) material_bindings: Mutex<Option<crate::material_preview::MaterialBindings>>,
     pub(crate) cooked_graph: Option<usize>,
     pub(crate) material_cooked: std::collections::BTreeMap<usize, Cooked>,
-    /// Cap on node output size while editing (`None` = full size).
-    pub preview_size: Option<u32>,
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
     pub camera: CameraPrefs,
     pub history_prefs: crate::HistoryPrefs,
@@ -98,12 +97,16 @@ pub struct Session {
     pub explorer_clipboard: Option<crate::ExplorerClipboard>,
     /// The last cook of the open graph.
     pub cooked: Cooked,
+    pub(crate) inspection_means: Mutex<crate::inspection_means::InspectionMeans>,
     /// Set when the graph changed and needs cooking.
     pub dirty: bool,
     /// Synchronous cooks invalidate older worker results
     pub cook_epoch: u64,
     /// Cooked node outputs, shared with background cooks.
     pub cache: Arc<Mutex<Cache>>,
+    pub blur_executor: Option<Arc<dyn materialcraft_nodes::atomic::BlurExecutor>>,
+    pub cook_resources: crate::CookResources,
+    pub(crate) blur_factory: Option<crate::cook_resources::BlurFactory>,
     /// A mesh loaded for the 3D view (`scene: "custom"`): its file name and geometry.
     pub custom_mesh: Option<(String, Arc<materialcraft_geom::Mesh>)>,
     /// Changes on each successful mesh load, including loads under the same name
@@ -115,6 +118,8 @@ pub struct Session {
     pub(crate) history: crate::document_history::DocumentHistory,
     group: Option<(Snapshot, bool)>,
     decoded: Arc<Mutex<crate::decoded_images::DecodedImages>>,
+    // The live document decides which resources may remain cached after workers finish
+    owns_decoded_resources: bool,
     /// Counts document changes and undo/redo restores; not saved.
     revision: u64,
     /// Counts installs of the library or of linked sources.
@@ -176,6 +181,7 @@ impl Session {
             linked_sources: pkg.dependencies.clone(),
             library_sources,
             material_preview: crate::MaterialPreview::for_graph(&pkg, 0),
+            material_bindings: Mutex::default(),
             cooked_graph: None,
             material_cooked: std::collections::BTreeMap::new(),
             pkg,
@@ -189,7 +195,6 @@ impl Session {
             view3d: View3d::default(),
             default_view3d: None,
             view_outputs_on_open: true,
-            preview_size: Some(512),
             camera: CameraPrefs::default(),
             history_prefs: crate::HistoryPrefs::default(),
             grid_size: crate::graph_grid::GRID_SPACING,
@@ -202,8 +207,12 @@ impl Session {
             embedded_clipboard: None,
             explorer_clipboard: None,
             cooked: Cooked::default(),
+            inspection_means: Mutex::default(),
             dirty: true,
             cook_epoch: 0,
+            blur_executor: None,
+            blur_factory: None,
+            cook_resources: crate::CookResources::default(),
             cache: Arc::new(Mutex::new(Cache::default())),
             custom_mesh: None,
             custom_mesh_generation: 0,
@@ -213,6 +222,7 @@ impl Session {
             history: Default::default(),
             group: None,
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
+            owns_decoded_resources: true,
             revision: 0,
             library_generation: 0,
             library_entries: Mutex::new(None),
@@ -369,6 +379,8 @@ impl Session {
         self.dirty = s.dirty || self.cook_epoch != s.cook_epoch;
         if self.cook_epoch != s.cook_epoch {
             self.clear_preview_results();
+        } else {
+            self.select_cooked_graph();
         }
     }
 
@@ -468,27 +480,52 @@ impl Session {
                 .flat_map(|(file, package)| package.resources.iter().map(move |resource| (format!("{file}\0{}", resource.name), resource.bytes.clone()))),
         );
         let decoded = self.decoded.clone();
-
-        // Release decoded images of deleted or replaced resources
-        let hashes = resources.iter().map(|(_, bytes)| bytes.content_hash()).collect();
-        decoded.lock().unwrap_or_else(PoisonError::into_inner).retain_resources(&hashes);
+        self.retain_decoded_resources(resources.iter().map(|(_, bytes)| bytes.content_hash()));
         move |requested: &str| {
             let (name, space) = materialcraft_nodes::BitmapColorSpace::split_resource_key(requested);
             let (_, bytes) = resources.iter().find(|(name_candidate, _)| name_candidate == name)?;
             let key = (bytes.content_hash(), space);
-            if let Some(image) = decoded.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
-                return Some(image);
-            }
+            crate::decoded_images::DecodedImages::decode(&decoded, key, || materialcraft_formats::decode_with_color_space(bytes.as_slice(), space).ok())
+        }
+    }
 
-            let image = materialcraft_formats::decode_with_color_space(bytes.as_slice(), space).ok()?;
-            decoded.lock().unwrap_or_else(PoisonError::into_inner).insert(key, image.clone());
-            Some(image)
+    fn retain_decoded_resources(&self, hashes: impl Iterator<Item = u64>) {
+        if self.owns_decoded_resources {
+            let hashes = hashes.collect();
+            self.decoded.lock().unwrap_or_else(PoisonError::into_inner).retain_resources(hashes);
+        }
+    }
+
+    /// Capture the document at submission. Construct its export session on the worker.
+    pub fn export_snapshot(&self) -> impl FnOnce() -> Self + Send + 'static {
+        let packages = std::iter::once(&self.pkg).chain(self.pkg.dependencies.values().map(AsRef::as_ref));
+        self.retain_decoded_resources(packages.flat_map(|p| p.resources.iter().map(|r| r.bytes.content_hash())));
+        let package = self.pkg.clone();
+        let library = self.library.clone();
+        let graph = self.graph;
+        let environment = self.environment;
+        let resources = self.cook_resources;
+        let cache = self.cache.clone();
+        let decoded = self.decoded.clone();
+        let executor = self.blur_executor.clone();
+        move || {
+            let mut session = Self::with_library(package, library);
+            session.graph = graph;
+            session.environment = environment;
+            session.cook_resources = resources;
+            session.cache = cache;
+            session.decoded = decoded;
+            session.owns_decoded_resources = false;
+            session.blur_executor = executor;
+            session
         }
     }
 
     /// Forget every decoded resource image (the package was replaced).
     pub(crate) fn clear_decoded(&self) {
-        self.decoded.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        if self.owns_decoded_resources {
+            self.decoded.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
     }
 
     /// Background thumbnails need much less retention than the editable document.
@@ -524,12 +561,21 @@ impl Session {
             .collect()
     }
 
-    /// Cook the open graph now (at the preview size), on this thread.
+    pub(crate) fn evaluation_options<'a>(&'a self, decoder: &'a materialcraft_eval::ResourceDecoder<'a>) -> Options<'a> {
+        let mut options = Options::new(decoder);
+        options.blur_executor = self.blur_executor.as_deref();
+        options.environment = self.environment;
+        options
+    }
+
+    /// Cook the open graph at its authored size, on this thread.
     pub fn cook(&mut self) -> &Cooked {
         let dec = self.resource_decoder();
-        let mut opts = Options::new(&dec);
-        opts.environment = self.environment;
-        opts.max_size = self.preview_size;
+        let mut opts = self.evaluation_options(&dec);
+        let observer = materialcraft_eval::CookObserver { focus: None, previous_ms: self.cooked.node_times(), finished: &|_, _| {} };
+        if self.cooked_graph == Some(self.graph) && !observer.previous_ms.is_empty() {
+            opts.observer = Some(&observer);
+        }
         let cooked = crate::PreviewCook::with_previous(&self.pkg, self.graph, &self.material_preview.graphs(), &opts, &self.cache, &self.preview_sampling());
         self.accept_preview(cooked);
         self.dirty = false;
@@ -551,8 +597,7 @@ impl Session {
     /// Cook graph `gi` at full size, without touching the preview results.
     pub fn cook_full(&self, gi: usize) -> Cooked {
         let dec = self.resource_decoder();
-        let mut opts = Options::new(&dec);
-        opts.environment = self.environment;
+        let opts = self.evaluation_options(&dec);
         materialcraft_eval::cook(&self.pkg, gi, &opts, &self.cache)
     }
 
@@ -563,9 +608,13 @@ impl Session {
         }
     }
 
-    /// The image the 2D view shows: the chosen node's port, else the first output node, else the
-    /// last selected node.
+    /// The image at the pinned port, last selection or first graph output.
     pub fn view2d_image(&self) -> Option<(NodeId, &Image)> {
+        self.view2d_output().map(|(node, _, image)| (node, image))
+    }
+
+    /// The selected 2D source, even while its new pixels are still being computed.
+    pub fn view2d_target(&self) -> Option<(NodeId, usize)> {
         let g = self.graph().ok()?;
         let id = self
             .view2d
@@ -574,7 +623,13 @@ impl Session {
             .or_else(|| self.selection.last().copied())
             .or_else(|| g.nodes.iter().find(|n| n.def == "output").map(|n| n.id))?;
         let port = if Some(id) == self.view2d.node { self.view2d.port } else { 0 };
-        self.cooked.image(id, port).or_else(|| self.cooked.image(id, 0)).map(|i| (id, i))
+        Some((id, port))
+    }
+
+    /// Includes the port that supplied the pixels, including a fallback to port zero.
+    pub fn view2d_output(&self) -> Option<(NodeId, usize, &Image)> {
+        let (id, port) = self.view2d_target()?;
+        self.cooked.image(id, port).map(|image| (id, port, image)).or_else(|| self.cooked.image(id, 0).map(|image| (id, 0, image)))
     }
 
     /// Use new 3D camera preferences, pulling the orbit target back within a lowered pan limit.

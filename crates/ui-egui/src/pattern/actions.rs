@@ -18,6 +18,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str) -> Option<bool> {
     match command {
         "ui.graph.snapToGrid"
         | "graph.cook"
+        | "graph.align"
         | "edit.finish"
         | "graph.frame.add"
         | "graph.comment.add"
@@ -62,14 +63,17 @@ pub(super) fn invoke_editor(app: &mut MaterialCraftApp, editor: &mut PatternEdit
     if editor_enabled(app, editor, command) != Some(true) {
         return;
     }
-    if command.starts_with("graph.wire.") || (command == "edit.delete" && !editor.selected_wires.items.is_empty()) {
-        let command = if command == "edit.delete" { "graph.wire.delete" } else { command };
-        let target = Some(materialcraft_engine::SelectionTarget::Pattern(editor.node));
-        let refs = editor.selected_wire_refs(app);
-        crate::graph::wire_actions::edit(app, &refs, &mut editor.selected_wires, target, command);
-        if command == "graph.wire.delete" {
-            editor.selected_wires = craft_behavior::Selection::default();
+    let wires = editor.selected_wire_refs(app);
+    if matches!(command, "edit.delete" | "edit.deleteRelink") && !wires.is_empty() {
+        if crate::graph::wire_actions::delete_selection(app, command, editor.selection_parameters(command), &wires) {
+            editor.selection.clear();
+            editor.selected_wires = Default::default();
         }
+        return;
+    }
+    if command.starts_with("graph.wire.") {
+        let target = Some(materialcraft_engine::SelectionTarget::Pattern(editor.node));
+        crate::graph::wire_actions::edit(app, &wires, &mut editor.selected_wires, target, command);
         return;
     }
 
@@ -124,7 +128,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &PatternEditor, com
         return Some(true);
     }
     let target = materialcraft_engine::SelectionTarget::Pattern(editor.node);
-    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, &editor.selected_wire_refs(app), Some(&target)) {
+    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), Some(&target)) {
         return Some(enabled && editor.current(app).is_some());
     }
     materialcraft_engine::selection_commands::enabled_for(

@@ -42,18 +42,8 @@ pub(super) fn rows(app: &MaterialCraftApp, node: NodeId, at: egui::Pos2) -> Vec<
         craft_menu::Node::Separator,
         item("graph.createFromSelection", &format!("{} ({})", crate::i18n::tr("Create graph from selection"), app.session.selection.len()), Value::Null),
     ]);
-    let commands = [
-        ("Copy selection", "edit.copy"),
-        ("Delete selection", "edit.delete"),
-        ("Delete and relink", "edit.deleteRelink"),
-        ("Duplicate selection", "edit.duplicate"),
-        ("Duplicate selection without link", "edit.duplicateWithoutLinks"),
-        ("Select upstream nodes", "graph.selectUpstream"),
-        ("Select downstream nodes", "graph.selectDownstream"),
-        ("Disable selection", "graph.node.disable"),
-    ];
-    rows.extend(commands.into_iter().map(|(label, command)| item(command, label, Value::Null)));
-    if let Some(row) = super::wire_actions::swap_row(app, None) {
+    rows.extend(super::edit_menu::selected_rows());
+    if let Some(row) = super::wire_actions::swap_row(app, &app.graph.selected_wire_refs(), None) {
         rows.push(row);
     }
     rows

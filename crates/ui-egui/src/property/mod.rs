@@ -145,14 +145,54 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
         return;
     }
 
-    let node = crate::graph::node_selection::inspected(&app.session.selection, app.graph.inspected_node)
-        .and_then(|id| app.session.graph().ok()?.node(id).ok().cloned());
-    let salt = (app.session.graph, node.as_ref().map(|n| n.id));
-    inspect(app, ui, salt, |app, ui| match &node {
-        Some(n) => node::show(app, ui, n),
-        None => {
-            let target = materialcraft_engine::GraphTarget::active(&app.session);
-            graph::show(app, ui, target);
-        }
-    });
+    if let Some(id) = crate::graph::node_selection::inspected(&app.session.selection, app.graph.inspected_node)
+        && app.session.graph().is_ok_and(|graph| graph.node(id).is_ok())
+    {
+        let result = app.session.cooked.nodes.get(&id);
+        let view = NodeInspector {
+            document: app.session.document_id,
+            graph: app.session.graph,
+            node: id.0,
+            edit: app.session.revision(),
+            library: app.session.library_generation(),
+            modified: app.session.modified,
+            ready: crate::cook::preview_ready(app),
+            cooked: result.map(|result| (result.key, result.error.clone())),
+            linked_size: app.size_links.get(&(app.session.graph, id)).copied(),
+            language: app.ui.prefs.language.clone(),
+            live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
+            app,
+        };
+        craft_ui::contract::MemoView::new("node-properties", view, draw_node).show(ui);
+    } else {
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        inspect(app, ui, (app.session.graph, None::<materialcraft_engine::core::NodeId>), |app, ui| graph::show(app, ui, target));
+    }
+}
+
+/// The material node inspector reads the edited package, its saved state and the node's published cook.
+/// The shared view also tracks input, focus, overlays, command state, style and accessibility.
+#[derive(craft_ui::contract::MemoProps)]
+struct NodeInspector<'a> {
+    document: u64,
+    graph: usize,
+    node: u64,
+    edit: u64,
+    library: u64,
+    modified: bool,
+    ready: bool,
+    cooked: Option<(u64, Option<String>)>,
+    linked_size: Option<bool>,
+    language: String,
+    /// Scripted menu requests and pending text must visit their owning control on each pass.
+    live_edit: Option<u64>,
+    #[memo_props(covered_by = "edit", reason = "package edits, the displayed cook and inspector state are keyed above")]
+    app: &'a mut MaterialCraftApp,
+}
+
+fn draw_node(view: &mut NodeInspector<'_>, ui: &mut Ui) {
+    let id = materialcraft_engine::core::NodeId(view.node);
+    if let Some(node) = view.app.session.graph().ok().and_then(|graph| graph.node(id).ok()).cloned() {
+        inspect(view.app, ui, (view.graph, Some(id)), |app, ui| node::show(app, ui, &node));
+    }
 }

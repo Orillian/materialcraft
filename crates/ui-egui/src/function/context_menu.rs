@@ -15,10 +15,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: 
     if !editor.menu_open {
         return;
     }
-    let rows = match editor.menu_node {
+    let mut rows = match editor.menu_node {
         Some(id) => node_actions(app, editor, id),
         None => background_actions(app, editor),
     };
+    if let Some(keymap) = craft_ui::runtime::commands::keymap(ui.ctx()) {
+        // A contextual action can supply a graph or paste position. Its shortcut targets the current editor.
+        for row in &mut rows {
+            if let craft_menu::Node::Item(item) = row {
+                // The framework's focused Select All command also dispatches to the app's edit.selectAll.
+                let focused = match item.command.id.as_str() {
+                    "edit.selectAll" => "edit.select_all",
+                    id => id,
+                };
+                item.shortcut = keymap.shown_chord(&item.command).or_else(|| keymap.shown_chord(&craft_keymap::CommandRef::new(focused)));
+            }
+        }
+    }
     let anchor = editor.view.to_screen(craft_behavior::kurbo::Point::new(f64::from(editor.menu_at.x), f64::from(editor.menu_at.y)));
     let opener = &graph.collection.response;
     let menu = craft_ui::menu::Menu::context(tr("Function graph"), opener)
@@ -53,7 +66,16 @@ fn node_actions(app: &MaterialCraftApp, editor: &FunctionEditor, node: u32) -> V
         let row = edit_menu::row("ui.function.setOutput", "Set as output node", json!({"id":node}));
         rows.push(if enabled { row } else { row.enabled(false) });
     }
-    rows.extend(edit_menu::selection_rows(editor.selection_parameters("graph.createFromSelection")));
+    let command = "graph.createFromSelection";
+    let label = format!("{} ({})", tr("Create graph from selection"), editor.selection.len());
+    let extract = craft_menu::Item::new(craft_keymap::CommandRef::new(command), label);
+    rows.push(craft_menu::Node::Item(extract).enabled(super::actions::editor_enabled(app, editor, command).unwrap_or(false)));
+    rows.extend(edit_menu::selected_rows());
+    if let Some(target) = editor.command_target()
+        && let Some(row) = wire_actions::swap_row(app, &editor.selected_wire_refs(app), Some(&SelectionTarget::Function(target)))
+    {
+        rows.push(row);
+    }
     rows
 }
 
@@ -70,7 +92,7 @@ fn background_actions(app: &MaterialCraftApp, editor: &FunctionEditor) -> Vec<cr
     rows.push(edit_menu::row("ui.function.add", "Add Dot node", json!({"operation":"passthrough", "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid})));
     rows.push(edit_menu::row("file.save", "Save package", json!({})));
     rows.extend(edit_menu::selection_rows(editor.selection_parameters("edit.selectAll")));
-    if let Some(row) = wire_actions::swap_row(app, Some(SelectionTarget::Function(target))) {
+    if let Some(row) = wire_actions::swap_row(app, &editor.selected_wire_refs(app), Some(&SelectionTarget::Function(target))) {
         rows.push(row);
     }
     rows

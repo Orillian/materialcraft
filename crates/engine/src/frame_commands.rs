@@ -23,8 +23,10 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 fn rect_of(parameters: &J) -> Option<[f32; 4]> {
     let values = parameters.get("rect")?.as_array()?;
-    let value: Vec<f32> = values.iter().filter_map(J::as_f64).map(|value| value as f32).filter(|value| value.is_finite()).collect();
-    (value.len() == 4).then(|| [value[0].clamp(-1e7, 1e7), value[1].clamp(-1e7, 1e7), value[2].clamp(10.0, 1e6), value[3].clamp(10.0, 1e6)])
+    let [x, y, width, height] = values.as_slice() else { return None };
+    let [x, y, width, height] = [x.as_f64()? as f32, y.as_f64()? as f32, width.as_f64()? as f32, height.as_f64()? as f32];
+    let (width, height) = (width.max(10.0), height.max(10.0));
+    ((x + width).is_finite() && (y + height).is_finite()).then_some([x, y, width, height])
 }
 
 fn color_of(parameters: &J) -> Option<[f32; 4]> {

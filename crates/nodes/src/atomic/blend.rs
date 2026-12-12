@@ -1,7 +1,7 @@
 use super::ATOMIC;
 use super::input_resize::{InputResize, converted_color, resized_input};
 use crate::ops;
-use crate::ops::BLEND_MODES;
+use crate::ops::{BLEND_MODES, SWITCH_BLEND_MODE};
 use crate::{CookContext, CookResult, NodeDefinition, node};
 use craft_texture::{Image, Kind};
 use materialcraft_core::OutputFormat;
@@ -31,7 +31,7 @@ pub fn blend_selected_input(context: &CookContext) -> Option<usize> {
     }
     if opacity <= 0.0 {
         Some(1)
-    } else if opacity >= 1.0 && (mode == 7 || (mode == 0 && context.input(0).is_some_and(Image::is_gray))) {
+    } else if opacity >= 1.0 && (mode == SWITCH_BLEND_MODE || (mode == 0 && context.input(0).is_some_and(Image::is_gray))) {
         Some(0)
     } else {
         None
@@ -66,8 +66,19 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
     // Stored graphs can compute an opacity outside the slider range. Bound it before applying the mask.
     let opacity = if (0..=8).contains(&mode) { opacity.clamp(0.0, 1.0) } else { opacity };
     let selected = blend_selected_input(context);
-    if mode == 7
+    if mode == SWITCH_BLEND_MODE
         && let Some(image) = selected.and_then(|port| selected_float_color(context, port, dynamic_opacity))
+    {
+        return Ok(vec![image]);
+    }
+    if mode == SWITCH_BLEND_MODE
+        && let Some(slot) = selected
+        && matches!(context.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
+        && context.inputs.iter().take(2).flatten().all(|image| {
+            // In this domain the zero-weight input cannot introduce NaN or a signed zero.
+            image.is_gray() && image.integer_sampling() && image.data().iter().all(|v| v.to_bits() <= 1.0_f32.to_bits())
+        })
+        && let Some(image) = resized_input(context, slot, InputResize::Copy)
     {
         return Ok(vec![image]);
     }

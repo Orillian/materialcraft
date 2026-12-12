@@ -24,19 +24,20 @@ pub(super) struct PixelReadout {
 }
 
 impl PixelReadout {
-    /// The pixel `position` of `image`, held inside the image
-    pub(super) fn at(image: &Image, position: [u32; 2]) -> PixelReadout {
-        let position = [position[0].min(image.width().saturating_sub(1)), position[1].min(image.height().saturating_sub(1))];
-        let color = image.get(i64::from(position[0]), i64::from(position[1]), false);
-        let fraction = [position[0] as f32 / image.width().max(1) as f32, position[1] as f32 / image.height().max(1) as f32];
+    /// The displayed pixel and its source colour, including while a resized preview is showing
+    pub(super) fn at(image: &Image, size: [u32; 2], position: [u32; 2]) -> PixelReadout {
+        let position: [u32; 2] = std::array::from_fn(|axis| position[axis].min(size[axis].saturating_sub(1)));
+        let source = [image.width(), image.height()];
+        let [x, y] = std::array::from_fn(|axis| super::display::source_pixel(position[axis], source[axis], size[axis].max(1)));
+        let color = image.get(i64::from(x), i64::from(y), false);
+        let fraction = std::array::from_fn(|axis| position[axis] as f32 / size[axis].max(1) as f32);
 
         PixelReadout { position, fraction, color, hsv: hsv(color), gray: image.is_gray() }
     }
 
     /// The pixel under a position given as fractions of the image
-    pub(super) fn at_fraction(image: &Image, fraction: [f32; 2]) -> PixelReadout {
-        let pixel = |fraction: f32, side: u32| (fraction.clamp(0.0, 1.0) * side as f32) as u32;
-        Self::at(image, [pixel(fraction[0], image.width()), pixel(fraction[1], image.height())])
+    pub(super) fn position(size: [u32; 2], fraction: [f32; 2]) -> [u32; 2] {
+        std::array::from_fn(|axis| ((fraction[axis].clamp(0.0, 1.0) * size[axis] as f32) as u32).min(size[axis].saturating_sub(1)))
     }
 
     /// The opaque sample with the view's display encoding and channel choice
@@ -99,7 +100,7 @@ mod tests {
     fn a_pixel_lists_its_stored_values_position_and_hsv() {
         let image = Image::generate(4, 2, Kind::Color, |x, y| if (x, y) == (3, 1) { [1.0, 0.5, 0.0, 0.25] } else { [0.0; 4] });
 
-        let readout = PixelReadout::at(&image, [3, 1]);
+        let readout = PixelReadout::at(&image, [image.width(), image.height()], [3, 1]);
 
         assert_eq!(readout.color, [1.0, 0.5, 0.0, 0.25]);
         assert_eq!((readout.position, readout.fraction), ([3, 1], [0.75, 0.5]));
@@ -113,14 +114,14 @@ mod tests {
                 vec!["X:    3 / 0.750000", "Y:    1 / 0.500000"],
             ]
         );
-        assert_eq!(PixelReadout::at_fraction(&image, [0.8, 0.9]), readout);
+        assert_eq!(PixelReadout::at(&image, [4, 2], PixelReadout::position([4, 2], [0.8, 0.9])), readout);
     }
 
     #[test]
     fn a_float_image_lists_only_its_stored_values() {
         let image = Image::filled(1, 1, Kind::Gray, [2.5, 0.0, 0.0, 0.0]);
 
-        let [channels, hsv, position] = PixelReadout::at(&image, [9, 9]).columns(None);
+        let [channels, hsv, position] = PixelReadout::at(&image, [image.width(), image.height()], [9, 9]).columns(None);
 
         assert_eq!(channels, ["R:         2.500000", "G:         2.500000", "B:         2.500000", "A:         1.000000"]);
         assert_eq!(hsv[0], "H:   0 / 0.000000");
@@ -130,10 +131,10 @@ mod tests {
     #[test]
     fn the_swatch_shows_what_the_view_draws() {
         let gray = Image::filled(1, 1, Kind::Gray, [0.5, 0.0, 0.0, 0.0]);
-        assert_eq!(PixelReadout::at(&gray, [0, 0]).swatch(&View2d::default()), Color32::from_rgb(128, 128, 128));
+        assert_eq!(PixelReadout::at(&gray, [gray.width(), gray.height()], [0, 0]).swatch(&View2d::default()), Color32::from_rgb(128, 128, 128));
 
         let color = Image::filled(1, 1, Kind::Color, [0.5, 0.0, 1.0, 1.0]);
-        assert_eq!(PixelReadout::at(&color, [0, 0]).swatch(&View2d::default()), Color32::from_rgb(128, 0, 255));
+        assert_eq!(PixelReadout::at(&color, [color.width(), color.height()], [0, 0]).swatch(&View2d::default()), Color32::from_rgb(128, 0, 255));
     }
 
     #[test]
@@ -142,13 +143,17 @@ mod tests {
         let view = materialcraft_engine::View2d { srgb: false, ..materialcraft_engine::View2d::default() };
         let pixel = super::super::display::display_pixels(&image, &view);
 
-        assert_eq!(PixelReadout::at(&image, [0, 0]).swatch(&view), Color32::from_rgb(pixel[0], pixel[1], pixel[2]));
+        assert_eq!(PixelReadout::at(&image, [image.width(), image.height()], [0, 0]).swatch(&view), Color32::from_rgb(pixel[0], pixel[1], pixel[2]));
 
         let color = Image::filled(1, 1, Kind::Color, [0.5, 0.25, 0.75, 0.4]);
         for channel in ["rgba", "r", "g", "b", "a"] {
             let view = materialcraft_engine::View2d { channel: channel.into(), ..view.clone() };
             let pixel = super::super::display::display_pixels(&color, &view);
-            assert_eq!(PixelReadout::at(&color, [0, 0]).swatch(&view), Color32::from_rgb(pixel[0], pixel[1], pixel[2]), "{channel}");
+            assert_eq!(
+                PixelReadout::at(&color, [color.width(), color.height()], [0, 0]).swatch(&view),
+                Color32::from_rgb(pixel[0], pixel[1], pixel[2]),
+                "{channel}"
+            );
         }
     }
 }

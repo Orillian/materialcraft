@@ -1,4 +1,4 @@
-use crate::MaterialCraftApp;
+use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_theme::ControlSize;
 use craft_ui::{
@@ -10,7 +10,7 @@ use craft_ui::{
     pickers::Select,
     runtime::commands::CommandRef,
 };
-use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2};
+use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
 use serde_json::json;
 
 const ALIGN_MODES: [&str; 6] = ["left", "top", "hcenter", "vcenter", "hdistribute", "vdistribute"];
@@ -28,18 +28,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let mut frame_all = false;
     // Small controls: production's graph toolbars set their many icon buttons at a 24 px pitch
-    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).control_size(ControlSize::Sm).trailing(|ui, _| trailing(app, ui, function, pattern)).show(
-        ui,
-        |ui, _| {
-            let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
-            frame_all = frame.show(ui).clicked();
+    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).control_size(ControlSize::Sm).trailing(|ui, _| trailing(app, ui, pattern)).show(ui, |ui, _| {
+        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
+        frame_all = frame.show(ui).clicked();
 
-            let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
-            let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
-            let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
-            BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
-        },
-    );
+        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
+        let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
+        BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
+    });
     if frame_all {
         app.ui.frame_all = true;
     }
@@ -52,7 +49,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         } else {
             atomic_items()
         };
-        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm).show(ui, |ui, _| {
+        let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm);
+        let bar = if function || pattern { bar } else { bar.trailing(|ui, _| parent_size(app, ui)) };
+        bar.show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
                 group.iter().map(move |(def, text)| {
                     let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
@@ -78,7 +77,7 @@ fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> Vec<u64> 
     }
 }
 
-fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, function: bool, pattern: bool) {
+fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
     Row::new().show(ui, |ui, _| {
         if super::subgraph_navigation::can_return(app) {
             IconButton::command(craft_ui::primitives::IconSpec::svg(IconId::new("return_parent")), "ui.graph.parent")
@@ -90,18 +89,8 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, function: bool, patte
                 super::subgraph_navigation::back(app, steps);
             }
         }
-        if pattern {
-            if app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
-                Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
-            }
-        } else {
-            if !function {
-                parent_size(app, ui);
-            }
-            ToggleButton::new(crate::i18n::tr("Show node thumbnails"), Bind::bound(&mut app.ui.prefs.thumbnails))
-                .icon(craft_ui::primitives::IconSpec::svg(IconId::new("image")))
-                .icon_only()
-                .show(ui);
+        if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
+            Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
         }
     });
 }
@@ -111,13 +100,27 @@ fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     // A size read from a file may lie past the largest entry; it shows as the largest
     let [width, height] = graph.size.map(|level| level.min(MAX_SIZE_LOG2));
     let entries: Vec<_> = (MIN_SIZE_LOG2..=MAX_SIZE_LOG2).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
-    Text::new(crate::i18n::tr("Parent size:")).shade(Shade::Muted).show(ui);
-    let picked = Select::new(crate::i18n::tr("Parent width"), Bind::given(width), &entries).show(ui).events;
-    let _ = crate::edit_commit::send(app, &picked, "graph.size", |width| json!({"log2": [*width, height]}));
     Row::new().show(ui, |ui, _| {
-        Text::new("x").show(ui);
-        let picked = Select::new(crate::i18n::tr("Parent height"), Bind::given(height), &entries).show(ui).events;
-        let _ = crate::edit_commit::send(app, &picked, "graph.size", |height| json!({"log2": [width, *height]}));
+        Text::new(tr("Parent size")).shade(Shade::Muted).show(ui);
+        let linked = app.ui.parent_size_linked;
+        let picked = Select::new(tr("Parent width"), Bind::given(width), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [*value, if linked { *value } else { height }]}));
+
+        let icon = |name: &'static str| craft_ui::primitives::IconSpec::svg(IconId::new(name));
+        ToggleButton::new(tr("Lock parent width and height"), Bind::bound(&mut app.ui.parent_size_linked))
+            .icon(icon(if linked { "lock" } else { "lock_open" }))
+            .icon_only()
+            .tooltip(tr("Keep the width and height the same"))
+            .show(ui);
+        if !linked && app.ui.parent_size_linked && width != height {
+            crate::edit_commit::run_alone(app, "graph.size", json!({"log2": [width, width]}));
+        }
+        let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
+        let reset = tr("Reset parent size to 256 × 256");
+        if IconButton::new(icon("undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {
+            crate::edit_commit::run_alone(app, "graph.size", json!({"width": DEFAULT_PARENT_SIZE, "height": DEFAULT_PARENT_SIZE}));
+        }
     });
 }
 
@@ -138,7 +141,11 @@ fn function_items(app: &MaterialCraftApp) -> Vec<Vec<QuickItem>> {
 }
 
 fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Value {
-    let bounds = app.graph.rects.iter().filter(|(id, _)| selection.contains(&id.0)).fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect));
+    if selection.is_empty() {
+        return json!({});
+    }
+    let picked: std::collections::HashSet<_> = selection.iter().copied().collect();
+    let bounds = app.graph.rects.iter().filter(|(id, _)| picked.contains(&id.0)).fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect));
     if !bounds.is_finite() {
         return json!({});
     }

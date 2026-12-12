@@ -55,7 +55,7 @@ fn rows(app: &MaterialCraftApp, editor: &PatternEditor) -> Vec<Node> {
     rows.push(Node::Separator);
     rows.push(edit_menu::row("file.save", "Save package", json!({})));
     rows.extend(edit_menu::selection_rows(editor.selection_parameters("edit.copy")));
-    if let Some(row) = wire_actions::swap_row(app, Some(SelectionTarget::Pattern(editor.node))) {
+    if let Some(row) = wire_actions::swap_row(app, &editor.selected_wire_refs(app), Some(&SelectionTarget::Pattern(editor.node))) {
         rows.push(row);
     }
     rows.push(Node::Separator);

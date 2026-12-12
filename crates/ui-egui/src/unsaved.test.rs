@@ -30,7 +30,7 @@ fn opening_packages_preserves_the_existing_unsaved_document() {
     crate::web_files::load(&mut app, "second.sbs", bytes("Second"), false);
     assert!(app.unsaved.is_none());
     assert_eq!(app.session.open_packages().len(), 3);
-    let result = crate::control::handle(&mut app, &egui::Context::default(), "ui.set", &serde_json::json!({"prefs": {"thumbnails": false}}));
+    let result = crate::control::handle(&mut app, &egui::Context::default(), "ui.set", &serde_json::json!({"prefs": {"snapToGrid": false}}));
     assert_eq!(result["ok"], true);
     app.run("package.activate", serde_json::json!({"document": 0})).unwrap();
     assert!(app.session.modified);

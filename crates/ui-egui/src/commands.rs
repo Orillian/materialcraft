@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use craft_keymap::{Binding, CommandDef, CommandKind, CommandRef, CommandScope, Platform, Scope};
-use craft_menu::{Item, MenuBar, Node};
+use craft_menu::Node;
+#[cfg(not(target_arch = "wasm32"))]
+use craft_menu::{Item, MenuBar};
 use craft_tracked::Tracked;
 use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired};
 use materialcraft_engine::LibraryEntry;
@@ -145,11 +147,9 @@ fn def(command: CommandRef, label: &str, home: &Scope, chord: Option<&str>) -> C
     }
 }
 
-/// The kind of a menu bar row: the rows `checked` answers for are toggles, the preview sizes one choice of a group.
+/// The kind of a menu bar row.
 fn kind(id: &str) -> CommandKind {
-    if id.starts_with("ui.preview.") {
-        CommandKind::Radio { group: Some("preview".into()) }
-    } else if matches!(id, "ui.view.graph" | "ui.graph.snapToGrid" | "ui.cook.suspend" | "ui.view.toolbar") || crate::docking::view_panel(id).is_some() {
+    if matches!(id, "ui.view.graph" | "ui.graph.snapToGrid" | "ui.cook.suspend" | "ui.view.toolbar") || crate::docking::view_panel(id).is_some() {
         CommandKind::Toggle
     } else {
         CommandKind::Command
@@ -244,7 +244,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
 
     // The canvases' Hand takes a focused canvas's Space first; production binds Space to the node search and the 2D
     // tiling and has no Space pan
-    built(defs, generation).replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
+    let delete = menus::shortcut_of("edit.delete").and_then(menus::parse_shortcut).map(Binding::new);
+    built(defs, generation)
+        .replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
+        // The shared Delete command also binds Backspace. MaterialCraft reserves it for Delete and relink.
+        .replace_defaults("edit.delete", delete.into_iter().collect())
 }
 
 /// The catalog of `defs`, leaving out a def the board refuses (reported to the log), so the rest still run.
@@ -366,9 +370,6 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
         "ui.graph.snapToGrid" => Some(app.ui.prefs.snap_to_grid),
         "ui.cook.suspend" => Some(app.cooker.suspended),
         "ui.view.toolbar" => Some(app.ui.prefs.show_toolbar),
-        id if id.starts_with("ui.preview.") => {
-            id.strip_prefix("ui.preview.").and_then(|size| size.parse::<u32>().ok()).map(|size| size == app.ui.prefs.preview_size)
-        }
         id => crate::docking::view_panel(id).map(|panel| app.ui.dock.is_open(panel)),
     }
 }
@@ -473,9 +474,22 @@ fn add_at_pointer(app: &mut MaterialCraftApp, ctx: &egui::Context, entry: &str) 
     app.run("library.add", json!({"entry": entry, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid}));
 }
 
-/// The menu bar the shell draws, from the menu tables: every row is a command row, whose shortcut, enabled and checked
-/// state come from the command board. `bar` is edited only when the model differs.
-pub(crate) fn menu_bar(app: &MaterialCraftApp, modality: Modality, bar: &mut Tracked<MenuBar>) {
+/// The inputs to the menu hierarchy. Individual command states live on the command board.
+pub(crate) struct MenuInputs {
+    language: craft_i18n::Lang,
+    recent_paths: Vec<String>,
+    open_recent: bool,
+}
+
+/// Rebuild the translated hierarchy when its inputs change. Command shortcuts, enablement and checks stay live.
+pub(crate) fn menu_bar(app: &mut MaterialCraftApp, modality: Modality) {
+    let language = crate::i18n::lang();
+    let recent_paths: &[String] = if cfg!(target_arch = "wasm32") { &[] } else { &app.ui.recent };
+    let open_recent = !recent_paths.is_empty() && modality.allows("ui.openRecent");
+    if app.menu_inputs.as_ref().is_some_and(|old| old.language == language && old.open_recent == open_recent && old.recent_paths == recent_paths) {
+        return;
+    }
+    app.menu_inputs = Some(MenuInputs { language, recent_paths: recent_paths.to_vec(), open_recent });
     let rows: Vec<craft_menu::Row> = CATALOG.iter().map(crate::menu_item::Row::to_craft).collect();
     let tops: Vec<&str> = TOP.iter().map(|top| tr(top)).collect();
     let mut wanted = craft_menu::from_items(&tops, &rows);
@@ -485,12 +499,10 @@ pub(crate) fn menu_bar(app: &MaterialCraftApp, modality: Modality, bar: &mut Tra
         quit_row(&mut menu.children);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    recent(app, modality, &mut wanted);
-    #[cfg(target_arch = "wasm32")]
-    let _ = (app, modality);
+    recent(app, open_recent, &mut wanted);
 
-    if **bar != wanted {
-        bar.edit(|held| *held = wanted);
+    if *app.menu != wanted {
+        app.menu.edit(|held| *held = wanted);
     }
 }
 
@@ -507,7 +519,7 @@ fn quit_row(nodes: &mut [Node]) {
 
 /// The Recent packages submenu after File > Open: a row per recent path, then Clear recent packages.
 #[cfg(not(target_arch = "wasm32"))]
-fn recent(app: &MaterialCraftApp, modality: Modality, bar: &mut MenuBar) {
+fn recent(app: &MaterialCraftApp, open_recent: bool, bar: &mut MenuBar) {
     let Some(file) = bar.menus.iter_mut().find(|menu| menu.title == tr("File")) else { return };
     let Some(open) = file.children.iter().position(|node| matches!(node, Node::Item(item) if item.command.id == "file.open")) else { return };
 
@@ -515,7 +527,7 @@ fn recent(app: &MaterialCraftApp, modality: Modality, bar: &mut MenuBar) {
         app.ui.recent.iter().map(|path| Node::Item(Item::new(CommandRef::with_params("ui.openRecent", json!({ "path": path })), path.clone()))).collect();
     rows.push(Node::Separator);
     rows.push(Node::Item(Item::new("ui.clearRecent", tr("Clear recent packages")).english("Clear recent packages")));
-    let submenu = Node::submenu(tr("Recent packages"), rows).english("Recent packages").enabled(!app.ui.recent.is_empty() && modality.allows("ui.openRecent"));
+    let submenu = Node::submenu(tr("Recent packages"), rows).english("Recent packages").enabled(open_recent);
     file.children.insert(open + 1, submenu);
 }
 
@@ -523,6 +535,43 @@ fn recent(app: &MaterialCraftApp, modality: Modality, bar: &mut MenuBar) {
 mod tests {
     use super::*;
     use materialcraft_engine::NodeLibrary;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recent_menu_tracks_order_replacement_and_modality() {
+        fn recent_rows(app: &MaterialCraftApp) -> (Vec<String>, bool) {
+            app.menu
+                .menus
+                .iter()
+                .flat_map(|menu| &menu.children)
+                .find_map(|node| match node {
+                    Node::Submenu { english: Some(name), children, enabled, .. } if name == "Recent packages" => {
+                        let paths = children
+                            .iter()
+                            .filter_map(|node| match node {
+                                Node::Item(item) if item.command.id == "ui.openRecent" => Some(item.label.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        Some((paths, *enabled))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        }
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.ui.recent = vec!["A.sbs".into(), "B.sbs".into()];
+        menu_bar(&mut app, Modality::Free);
+        assert_eq!(recent_rows(&app), (app.ui.recent.clone(), true));
+        app.ui.recent = vec!["B.sbs".into(), "C.sbs".into()];
+        menu_bar(&mut app, Modality::Free);
+        assert_eq!(recent_rows(&app), (app.ui.recent.clone(), true));
+        menu_bar(&mut app, Modality::Blocked(crate::shell::modality::Blocker::Dialog));
+        assert_eq!(recent_rows(&app), (app.ui.recent.clone(), false));
+        app.ui.recent.clear();
+        menu_bar(&mut app, Modality::Free);
+        assert_eq!(recent_rows(&app), (Vec::new(), false));
+    }
 
     fn node_adds(catalog: &AppCatalog) -> BTreeSet<String> {
         catalog.defs().iter().filter_map(|def| def.command.id.strip_prefix(NODE_ADD).map(str::to_owned)).collect()

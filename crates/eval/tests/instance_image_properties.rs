@@ -3,6 +3,76 @@ use materialcraft_eval::{Cache, Options, cook};
 use std::sync::Mutex;
 
 #[test]
+fn instance_cache_respects_each_callers_ordered_ports_and_missing_outputs() {
+    use materialcraft_core::{GraphInstance, GraphPort};
+    let mut child = Graph::new("Fields");
+    for (name, channel) in [("low", 0.25), ("high", 0.75)] {
+        let value = child.add_node("uniform", [0.0; 2]);
+        let node = child.node_mut(value).unwrap();
+        node.params.insert("color_mode".into(), Value::Bool(false));
+        node.params.insert("color".into(), Value::Color([channel; 4]));
+        let output = child.add_node("output", [0.0; 2]);
+        child.node_mut(output).unwrap().params.insert("identifier".into(), Value::Text(name.into()));
+        child.connect(value, "output", output, "input").unwrap();
+    }
+    let mut parent = Graph::new("Callers");
+    let mut instance = |names: [&str; 2]| {
+        let id = parent.add_node("graph_instance", [0.0; 2]);
+        parent.node_mut(id).unwrap().instance = Some(GraphInstance {
+            label: String::new(),
+            package: String::new(),
+            graph: child.name.clone(),
+            inputs: Vec::new(),
+            outputs: names.map(|name| GraphPort { identifier: name.into(), type_code: 2 }).into(),
+            defaults: Default::default(),
+        });
+        id
+    };
+    let forward = instance(["low", "high"]);
+    let reverse = instance(["high", "low"]);
+    let invalid = instance(["low", "missing"]);
+    let mut package = Package::new("Different call sites");
+    package.graphs.extend([parent, child]);
+    let mut options = Options::new(&|_| None);
+    options.max_size = Some(16);
+    let cache = Mutex::new(Cache::default());
+    for _ in 0..2 {
+        let result = cook(&package, 0, &options, &cache);
+        let sample = |id, port| result.image(id, port).unwrap().get(0, 0, false)[0];
+        assert!(sample(forward, 0) < sample(forward, 1));
+        assert_eq!(sample(reverse, 0), sample(forward, 1));
+        assert_eq!(sample(reverse, 1), sample(forward, 0));
+        assert!(result.nodes[&invalid].error.as_deref().is_some_and(|error| error.contains("missing")));
+    }
+}
+
+#[test]
+fn moving_a_node_in_a_linked_source_preserves_the_callers_cache_until_pixels_change() {
+    let mut child = Graph::new("Color");
+    let source = child.add_node("uniform", [0.0; 2]);
+    let output = child.add_node("output", [256.0, 0.0]);
+    child.connect(source, "output", output, "input").unwrap();
+    let mut parent = Graph::new("Caller");
+    let instance = parent.add_node("graph_instance", [0.0; 2]);
+    parent.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(child.name.clone()));
+    let mut package = Package::new("Linked edit");
+    package.graphs.extend([parent, child]);
+    let mut options = Options::new(&|_| None);
+    options.max_size = Some(16);
+    let cache = Mutex::new(Cache::default());
+    let first = cook(&package, 0, &options, &cache);
+    let node = package.graphs[1].node_mut(source).unwrap();
+    node.pos[1] += 100.0;
+    let moved = cook(&package, 0, &options, &cache);
+    assert!(moved.nodes[&instance].cached);
+    assert_eq!(moved.image(instance, 0).unwrap().data(), first.image(instance, 0).unwrap().data());
+    package.graphs[1].node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.3; 4]));
+    let edited = cook(&package, 0, &options, &cache);
+    assert!(!edited.nodes[&instance].cached);
+    assert_ne!(edited.image(instance, 0).unwrap().data(), first.image(instance, 0).unwrap().data());
+}
+
+#[test]
 fn cached_instances_follow_caps_on_absolute_child_outputs() {
     let mut parent = Graph::new("Caller");
     parent.size = [2; 2];

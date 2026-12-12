@@ -75,11 +75,11 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
     rows.extend(output_rows(app, node));
     rows.extend([
         item("ui.graph.computeThumbnails", "Compute nodes thumbnails", Value::Null),
-        item("ui.graph.clearThumbnails", "Clear nodes thumbnails", Value::Null),
+        item("ui.graph.clearThumbnails", "Rebuild node thumbnails", Value::Null),
         item("file.save", "Save package", Value::Null),
     ]);
     rows.extend(super::edit_menu::selection_rows(json!({"at": point})));
-    if let Some(row) = super::wire_actions::swap_row(app, None) {
+    if let Some(row) = super::wire_actions::swap_row(app, &app.graph.selected_wire_refs(), None) {
         rows.push(row);
     }
     rows

@@ -1,6 +1,6 @@
 use crate::{Cache, Cooked, NodeOutput, NodeResult, Options, identifier, now_ms};
 use crate::{
-    cache_key::{graph_tree_hash_with_registry, hash_of, image_key, variable_key},
+    cache_key::{hash_of, image_key, variable_key},
     graph_instance::cook_instance,
     parameter::{ResolvedParameters, inspection_parameters, resolve_parameters},
     prepared_graph::PreparedGraph,
@@ -39,22 +39,19 @@ pub fn error_image(w: u32, h: u32) -> Image {
     Image::filled(w, h, Kind::Color, [1.0, 0.0, 1.0, 1.0])
 }
 
-/// Lock the cache, recovering from a poisoned lock (a cache entry is never half-written)
-fn lock(cache: &Mutex<Cache>) -> std::sync::MutexGuard<'_, Cache> {
-    cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-pub(crate) fn cook_node(
-    package: &Package,
+pub(crate) async fn cook_node<'a>(
+    package: &'a Package,
     graph_index: usize,
+    calls: &crate::graph_calls::GraphCalls<'a>,
     prepared: &PreparedGraph<'_>,
-    node: &Node,
+    node: &'a Node,
     cooked: &Cooked,
+    reuse: &crate::cook_reuse::CookReuse,
     graph_variables: &BTreeMap<String, Value>,
-    options: &Options,
+    options: &Options<'a>,
     input_image: Option<&Image>,
     cache: &Mutex<Cache>,
-    previous: Option<&crate::PreviewSampling>,
+    previous: Option<&'a crate::PreviewSampling>,
     sampling: &mut crate::PreviewSampling,
 ) -> NodeResult {
     let (input_ports, output_ports) = prepared.ports(node.id);
@@ -71,13 +68,16 @@ pub(crate) fn cook_node(
     let mut fixed = std::borrow::Cow::Borrowed(options.literal_inputs.as_slice());
     let mut input_error = None;
     for port in input_ports {
-        let connection = prepared.index.input_of(node.id, &port.id);
+        let connection = prepared.image_edge(node.id, &port.id);
         let source = connection.and_then(|connection| {
             let result = cooked.nodes.get(&connection.from)?;
             let index = prepared.ports(connection.from).1.iter().position(|output| output.id == connection.from_port)?;
             Some((result.outputs.get(index)?, result.key ^ hash_of(&index), result.output_base(index)?))
         });
-        input_keys.push(source.as_ref().map_or(0, |source| source.1));
+        input_keys.push(source.as_ref().map_or(0, |(_, key, base)| {
+            // Instance ports can inherit their displayed extent from any of the caller's inputs
+            if node.def == "graph_instance" { hash_of(&(key, base.scales_with_parent.then_some(base.parent_extent))) } else { *key }
+        }));
         let output = source.map(|source| source.0);
 
         if let Some(expected) = port.value_type {
@@ -134,6 +134,8 @@ pub(crate) fn cook_node(
         Some(crate::ResolvedBaseParameters {
             size: source.size,
             size_underflow: source.size_underflow,
+            scales_with_parent: source.scales_with_parent,
+            parent_extent: source.parent_extent,
             dynamic_size: source.dynamic_size,
             bound_size: source.bound_size,
             pixel_size: source.pixel_size,
@@ -168,6 +170,7 @@ pub(crate) fn cook_node(
         ms: 0.0,
         key,
         cached: false,
+        gpu: None,
     };
 
     if let Some(error) = prepared.base_error.as_ref().or(base_error.as_ref()) {
@@ -213,6 +216,7 @@ pub(crate) fn cook_node(
             || dynamic_blend_opacity
             || (node.def == "fx_map" && base.bound_seed)
             || input_base.is_some_and(|source| source.bound_image)
+            || prepared.inactive.get(&node.id).is_some_and(|(_, source)| source.bound_image)
             || incoming.iter().flatten().any(|(_, source)| source.bound_image)
     };
     let base = crate::ResolvedBaseParameters { bound_image, ..base };
@@ -252,7 +256,12 @@ pub(crate) fn cook_node(
 
     let registry = options.registry.unwrap_or(package);
     let subgraph_hash = if node.def == "graph_instance" {
-        crate::graph_instance::resolve(registry, package, node).map_or(0, |(source, index, _)| graph_tree_hash_with_registry(registry, source, index))
+        crate::graph_instance::resolve(registry, package, node).map_or(0, |(source, index, _)| {
+            // SBS call sites can expose different names, types and orders for the same source.
+            let interface = node.instance.as_ref().map(|instance| (&instance.inputs, &instance.outputs));
+            let digest = calls.digests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(registry, source, index);
+            hash_of(&(digest, interface))
+        })
     } else {
         0
     };
@@ -269,7 +278,12 @@ pub(crate) fn cook_node(
             node.disabled,
             base.size,
             base.size_underflow,
-            (base.dynamic_size, base.bound_size),
+            // Other nodes cache only pixels and resolve their display properties again on a hit
+            (
+                base.dynamic_size,
+                base.bound_size,
+                matches!(node.def.as_str(), "graph_instance" | "fx_map" | "pixel_processor").then_some(base.scales_with_parent.then_some(base.parent_extent)),
+            ),
             base.format,
             base.tiling,
             base.pixel_ratio,
@@ -301,14 +315,27 @@ pub(crate) fn cook_node(
             key = sampling.stamp(previous, node.id, key, &input_keys, &mut base_level_only);
         }
     }
-    if let Some(outputs) = lock(cache).get(key) {
+    let (hit, _pending) = reuse.lookup(key, cache);
+    if let Some(outputs) = hit {
         inspection_parameters(node, &mut parameters);
         let base = outputs.bases.as_deref().and_then(|ports| ports.first()).copied().unwrap_or(base);
-        return NodeResult { base, base_values, parameters, outputs: outputs.values, output_bases: outputs.bases, error: None, ms: 0.0, key, cached: true };
+        return NodeResult {
+            base,
+            base_values,
+            parameters,
+            outputs: outputs.values,
+            output_bases: outputs.bases,
+            error: None,
+            ms: 0.0,
+            key,
+            cached: true,
+            gpu: None,
+        };
     }
 
     let started_ms = now_ms();
     let mut output_bases: Option<Arc<[_]>> = None;
+    let mut gpu = None;
     let result: Result<Vec<NodeOutput>, String> = if node.disabled {
         let input = if let Some(primary) = definition.and_then(|definition| definition.bypass_input) {
             input_ports.iter().position(|port| port.id == primary).and_then(|index| incoming.get(index)).copied().flatten()
@@ -352,7 +379,7 @@ pub(crate) fn cook_node(
     } else if node.def == "graph_instance" {
         cook_instance(
             package,
-            graph_index,
+            calls,
             node,
             input_ports,
             output_ports,
@@ -362,9 +389,9 @@ pub(crate) fn cook_node(
             &instance_literals,
             base,
             options,
-            cache,
             previous.and_then(|p| p.child(node.id)),
         )
+        .await
         .map(|instance| {
             if let Some((child, outputs)) = instance.sampling {
                 key = hash_of(&(instance_input_key, outputs));
@@ -412,7 +439,7 @@ pub(crate) fn cook_node(
             tile,
             inputs: &inputs,
             params: &parameters,
-            resource: options.resource,
+            resource: &|name| options.decode_resource(name),
             vars: &bindings,
         };
         if node.def == "bitmap"
@@ -420,9 +447,18 @@ pub(crate) fn cook_node(
         {
             Ok(vec![output])
         } else {
-            let result = if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
+            let proceed = || async {
+                calls.checkpoint().await;
+                !options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            };
+            let sliced_warp = node.def == "directional_warp" && calls.sliced() && options.blur_executor.is_none();
+            let result = if sliced_warp {
+                materialcraft_nodes::atomic::directional_warp_sliced(&context, proceed).await
+            } else if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
                 let drawing = if node.def == "fx_map" {
                     materialcraft_nodes::pattern::cook_with_image_dependencies(&context, &base_level_only, bound_image)
+                } else if calls.sliced() {
+                    materialcraft_nodes::function::pixel_processor_sliced(&context, proceed).await
                 } else {
                     materialcraft_nodes::function::pixel_processor_with_dependencies(&context)
                 };
@@ -438,6 +474,37 @@ pub(crate) fn cook_node(
                 && let Some(font) = package.resource(context.text("fontdata"))
             {
                 materialcraft_nodes::atomic::text_with_font(&context, font.bytes.as_slice())
+            } else if matches!(node.def.as_str(), "blur" | "directional_blur" | "directional_warp")
+                && let Some(executor) = options.blur_executor
+            {
+                let mut accept = |result: Option<(Image, materialcraft_nodes::atomic::BlurExecution)>| {
+                    if let Some((_, adapter)) = &result {
+                        if let Some(work) = options.device_work {
+                            work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, adapter);
+                        }
+                        if let Some(count) = options.gpu_progress {
+                            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                    if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                        return Err("cook cancelled".into());
+                    }
+                    Ok(result.map(|(image, adapter)| {
+                        gpu = Some(Arc::new(adapter));
+                        image
+                    }))
+                };
+                match node.def.as_str() {
+                    "directional_warp" => materialcraft_nodes::atomic::directional_warp_with(&context, &mut |image, map, sampling| {
+                        accept(executor.directional_warp(image, map, sampling, options.cancel))
+                    }),
+                    "blur" => materialcraft_nodes::atomic::blur_with(&context, &mut |image, passes, format| {
+                        accept(executor.execute(image, passes, format, options.cancel))
+                    }),
+                    _ => materialcraft_nodes::atomic::directional_blur_with(&context, &mut |image, passes, format| {
+                        accept(executor.execute(image, passes, format, options.cancel))
+                    }),
+                }
             } else if dynamic_blend_opacity {
                 materialcraft_nodes::atomic::blend_with_opacity(&context, true)
             } else {
@@ -453,7 +520,11 @@ pub(crate) fn cook_node(
                     .into_iter()
                     .map(|image| {
                         // Bridges retain their source pixels; filters store their declared precision
-                        let image = if matches!(node.def.as_str(), "output" | "dot") { image } else { crate::output_precision::apply(image, base.format) };
+                        let image = if sliced_warp || gpu.is_some() || matches!(node.def.as_str(), "output" | "dot") {
+                            image
+                        } else {
+                            crate::output_precision::apply(image, base.format)
+                        };
                         // A Blend that selects a compatible texture retains its available sampling levels.
                         if let Some((NodeOutput::BaseLevel(source), source_base)) = selected
                             && source_base.format == base.format
@@ -473,16 +544,17 @@ pub(crate) fn cook_node(
 
     // Cooked values serve parameter controls; authoring graphs stay in the document
     inspection_parameters(node, &mut parameters);
-    match result {
+    let result = match result {
         Ok(outputs) if outputs.len() == output_ports.len().max(1) || output_ports.is_empty() => {
             let outputs = Arc::new(outputs);
-            lock(cache).put(key, outputs.clone(), output_bases.clone());
             let base = output_bases.as_deref().and_then(|ports| ports.first()).copied().unwrap_or(base);
-            NodeResult { base, base_values, parameters, outputs, output_bases, error: None, ms: (now_ms() - started_ms) as f32, key, cached: false }
+            NodeResult { base, base_values, parameters, outputs, output_bases, error: None, ms: (now_ms() - started_ms) as f32, key, cached: false, gpu }
         }
         Ok(outputs) => fail(format!("`{}` made {} images for {} outputs", node.def, outputs.len(), output_ports.len()), key),
         Err(error) => fail(error, key),
-    }
+    };
+    reuse.record(&result);
+    result
 }
 
 // Image reads inside an instance retain the caller texture's dimensions, depth and available mip levels.

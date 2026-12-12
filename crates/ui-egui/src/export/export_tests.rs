@@ -64,6 +64,42 @@ fn from_graph_writes_only_the_checked_outputs() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes_it() {
+    use craft_ui::shell::embed::CloseDecision;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let jobs = std::sync::Arc::new(craft_host::ManualJobs::new());
+    let directory = tempfile::tempdir().unwrap();
+    let settings = ExportSettings { destination: directory.path().display().to_string(), pattern: "$(identifier)".into(), ..Default::default() };
+    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        let mut app = app();
+        app.material_export = PublishJobs::new(jobs.clone(), craft_host::Wake::new(|| {}));
+        app.ui.export = settings.clone();
+        app
+    });
+    harness.run_steps(4);
+    open(harness.state_mut(), ExportTab::FromGraph);
+    harness.run_steps(4);
+    harness.get_by_label("Export outputs").click();
+    harness.run_steps(4);
+
+    let app = harness.state_mut();
+    assert!(!app.ui.windows.export && app.material_export.busy());
+    assert!(files(directory.path()).is_empty());
+    assert!(!export(app, &settings), "an overlapping submission cannot replace the accepted job");
+    app.run("package.closeAll", json!({"discard": true})).unwrap();
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
+    assert!(jobs.run_next());
+    poll(app);
+
+    assert_eq!(files(directory.path()), ["base_color.png", "height.png"]);
+    assert_eq!(app.toasts.last().unwrap().text, "Exported 2 files");
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Close);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn batch_writes_every_material_graph_at_the_output_size() {
     let mut app = app();
     app.run("file.new", json!({"name": "Second", "template": "empty"})).unwrap();
@@ -83,6 +119,63 @@ fn batch_writes_every_material_graph_at_the_output_size() {
     assert_eq!((image.width(), image.height()), (64, 32));
 
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_batch_reports_written_files_if_a_later_graph_cannot_be_exported() {
+    let mut app = app();
+    app.run("graph.duplicate", json!({})).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let blocked = format!("{}_height.png", app.session.graph().unwrap().name);
+    std::fs::write(directory.path().join(&blocked), b"existing").unwrap();
+    let settings = ExportSettings { destination: directory.path().display().to_string(), ..Default::default() };
+    app.ui.export_tab = ExportTab::Batch;
+
+    assert!(export(&mut app, &settings));
+    assert_eq!(crate::unsaved::close_requested(&mut app), craft_ui::shell::embed::CloseDecision::Hold);
+    poll(&mut app);
+    assert!(!app.material_export.quit_after_export, "the window stays open to show the failed export");
+    let report = app.toasts.last().unwrap();
+    assert!(report.error && report.text.contains("Exported 2 files") && report.text.contains(&blocked), "{}", report.text);
+    assert!(directory.path().join("New_graph_base_color.png").is_file());
+    assert_eq!(std::fs::read(directory.path().join(blocked)).unwrap(), b"existing");
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "release replay of the 2K mixed project from docs/optimization/replay.py"]
+fn measure_export_window_submission_and_file_delivery() {
+    use sha2::{Digest, Sha256};
+    use std::time::{Duration, Instant};
+
+    let path = std::env::var("MC_EXPORT_REPLAY_PROJECT").expect("path to the generated mixed.mcraft");
+    let mut app = app();
+    app.run("file.open", json!({"path": path})).unwrap();
+    app.material_export = PublishJobs::new(std::sync::Arc::new(craft_host::ThreadJobs), craft_host::Wake::new(|| {}));
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = temporary.path();
+    let mut settings = ExportSettings { destination: directory.display().to_string(), depth: 16, ..Default::default() };
+    let graph = app.session.graph().unwrap().sbs_path();
+    for id in ["height", "normal"] {
+        settings.color_spaces.insert(output_key(&graph, id), materialcraft_engine::ColorSpace::Raw);
+    }
+    app.ui.export_tab = ExportTab::FromGraph;
+
+    let start = Instant::now();
+    assert!(export(&mut app, &settings));
+    let submitted = start.elapsed();
+    let pending = app.material_export.busy();
+    while app.material_export.busy() {
+        assert!(start.elapsed() < Duration::from_secs(90));
+        poll(&mut app);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let completed = start.elapsed();
+    let names = files(directory);
+    assert_eq!(names, ["Atomic_sample_height.png", "Atomic_sample_normal.png"]);
+    let digests = names.iter().map(|name| format!("{:x}", Sha256::digest(std::fs::read(directory.join(name)).unwrap()))).collect::<Vec<_>>();
+    println!("export-window,{:.3},{:.3},{pending},{}", submitted.as_secs_f64() * 1000.0, completed.as_secs_f64() * 1000.0, digests.join(","));
 }
 
 #[test]
@@ -215,7 +308,9 @@ fn material_export_recovers_when_its_worker_cannot_start() {
     let mut app = app();
     let jobs = std::sync::Arc::new(RefuseFirstSpawn(std::sync::atomic::AtomicBool::new(false)));
     app.material_export = PublishJobs::new(jobs, craft_host::Wake::new(|| {}));
-    app.material_export.submit("file.exportMaterial", json!({}), app.session.pkg.clone(), app.session.environment);
+    app.material_export.submit(&app.session, |session| {
+        materialcraft_engine::execute(session, "file.exportMaterial", &json!({})).map(|report| material_export_message(&report)).map_err(|e| e.to_string())
+    });
     assert!(app.material_export.busy(), "the refused export is still queued");
 
     poll(&mut app);
@@ -228,5 +323,5 @@ fn material_export_recovers_when_its_worker_cannot_start() {
 fn a_panicking_material_export_is_an_error() {
     let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
     assert!(!error.is_empty());
-    assert_eq!(reported(|| Ok(json!({"files": 1}))), Ok(json!({"files": 1})));
+    assert_eq!(reported(|| Ok("Exported".to_string())), Ok("Exported".to_string()));
 }

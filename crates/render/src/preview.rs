@@ -317,7 +317,10 @@ fn tex_gray(img: &Option<Image>, uv: Vec2, default: f32) -> f32 {
 
 /// Narkowicz's fit of the ACES filmic curve.
 #[inline]
-fn aces(x: f32) -> f32 {
+fn aces(scene_linear: f32) -> f32 {
+    // The fitted filmic curve includes a 1/0.6 exposure lift. Undo it so that zero EV
+    // uses the original exposure. See Narkowicz, "ACES Filmic Tone Mapping Curve".
+    let x = scene_linear * 0.6;
     ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0)
 }
 
@@ -794,17 +797,16 @@ fn clipped(cam: &OrbitCamera, ray: &materialcraft_geom::Ray, clip: Option<[f32; 
     (cam.eye() + ray.dir * (near / along), (far - near) / along)
 }
 
-/// Scene light of the studio backdrop in the middle of the frame and at its corners
-const BACKDROP_CENTER: f32 = 0.04;
-const BACKDROP_EDGE: f32 = 0.012;
+/// Linear display values for the neutral studio backdrop, from its center to its corners.
+const BACKDROP_DISPLAY: [f32; 2] = [0.031, 0.0047];
 /// How much of the way to the frame's edge the backdrop takes to darken fully
 const BACKDROP_FALLOFF: f32 = 0.75;
 
 /// The studio backdrop at screen position `at` (−1..1): gray, darkening toward the corners like a vignette
-fn backdrop(at: Vec2) -> Vec3 {
+fn backdrop(at: Vec2, [center, edge]: [f32; 2]) -> Vec3 {
     let toward_edge = (at.length() * BACKDROP_FALLOFF).clamp(0.0, 1.0);
     let eased = toward_edge * toward_edge * (3.0 - 2.0 * toward_edge);
-    Vec3::splat(BACKDROP_CENTER).lerp(Vec3::splat(BACKDROP_EDGE), eased)
+    Vec3::splat(center + (edge - center) * eased)
 }
 
 /// Render `w × h` pixels to sRGB RGBA8.
@@ -840,6 +842,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
         Output::Color => Vec3::from(s.background_color),
         Output::Data => Vec3::from(s.background_color.map(linear_to_srgb)),
     };
+    let studio = BACKDROP_DISPLAY.map(|channel| inverse_tone_map(s.color_space, channel));
 
     // Scene light behind the mesh as this output holds it: the lit picture is tone mapped later, the others here
     let behind = |light: Vec3| match output {
@@ -865,7 +868,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                     let (origin, reach) = clipped(&cam, &ray, s.clip);
                     let p = Px { key, jitter: jitter(x as u32 * ss + sx, y as u32 * ss + sy), footprint, ray_start: ray.origin };
                     let miss = match (s.background, environment) {
-                        (Background::Studio, _) => behind(backdrop(Vec2::new(px, py))),
+                        (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                         (Background::Color, _) => uniform,
                         (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
                         (Background::Environment, _) => Vec3::ZERO,
@@ -940,7 +943,8 @@ mod tests {
         assert!(opaque[c] > opaque[c + 1] + 40, "opaque center is red: {:?}", &opaque[c..c + 3]);
 
         // Fully clear: the backdrop shows through both the front and the back of the sphere
-        let behind = backdrop(Vec2::new(32.5 / 64.0 * 2.0 - 1.0, 1.0 - 24.5 / 48.0 * 2.0)).x;
+        let studio = BACKDROP_DISPLAY.map(|channel| inverse_tone_map(s.color_space, channel));
+        let behind = backdrop(Vec2::new(32.5 / 64.0 * 2.0 - 1.0, 1.0 - 24.5 / 48.0 * 2.0), studio).x;
         let bg = quantized(linear_to_srgb(tone_map(s.color_space, behind)));
         assert!(clear[c..c + 3].iter().all(|v| v.abs_diff(bg) <= 1), "clear {:?} vs backdrop {bg}", &clear[c..c + 3]);
 

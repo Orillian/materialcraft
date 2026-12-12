@@ -25,7 +25,24 @@ struct Instance {
     sampling: Arc<PreviewSampling>,
 }
 
+impl Drop for PreviewSampling {
+    fn drop(&mut self) {
+        let mut pending: Vec<_> = std::mem::take(&mut self.instances).into_values().map(|child| child.sampling).collect();
+        while let Some(child) = pending.pop() {
+            if let Some(mut sampling) = Arc::into_inner(child) {
+                pending.extend(std::mem::take(&mut sampling.instances).into_values().map(|child| child.sampling));
+            }
+        }
+    }
+}
+
 impl PreviewSampling {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn append(&mut self, other: &mut Self) {
+        self.stamps.append(&mut other.stamps);
+        self.instances.append(&mut other.instances);
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.stamps.is_empty() && self.instances.is_empty()
     }

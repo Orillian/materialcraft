@@ -35,6 +35,14 @@ pub(crate) struct Pending {
 /// The window's close decision: `Hold` (starting a quit guard) while unsaved work or a held save exists, `Close` once
 /// the quit is confirmed.
 pub fn close_requested(app: &mut MaterialCraftApp) -> CloseDecision {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.material_export.busy() {
+        if !app.material_export.quit_after_export {
+            app.material_export.quit_after_export = true;
+            app.toast(crate::i18n::tr("Finishing the export before closing"), false);
+        }
+        return CloseDecision::Hold;
+    }
     if app.quit_confirmed {
         return CloseDecision::Close;
     }

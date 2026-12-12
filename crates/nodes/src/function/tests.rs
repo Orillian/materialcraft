@@ -2963,3 +2963,20 @@ fn pixel_division_keeps_the_original_length_across_vector_and_scalar_calls() {
         assert_eq!(value, Value::Float2([expected, 0x3f13_b1cf].map(f32::from_bits)), "constant Z {constant_z}");
     }
 }
+
+#[test]
+fn large_straight_line_and_disconnected_nodes_do_not_spend_the_loop_or_call_expansion_budget() {
+    let mut graph = FunctionGraph::constant(Value::Float(-0.375));
+    let first = graph.output.unwrap();
+    let id = graph.add("abs", &[first], None);
+    let mut template = graph.nodes.last().unwrap().clone();
+    // Build a long connected expression followed by a still larger disconnected canvas.
+    let tail = id + 55_000;
+    for next in id + 1..=140_000 {
+        template.id = next;
+        template.inputs[0] = Some(next - 1);
+        graph.nodes.push(template.clone());
+    }
+    graph.output = Some(tail);
+    assert_eq!(evaluate(&graph, &BTreeMap::new()).unwrap(), Value::Float(0.375));
+}

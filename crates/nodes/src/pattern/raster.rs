@@ -1,5 +1,6 @@
 use craft_texture::{Image, Kind, Limits};
 use materialcraft_core::OutputFormat;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 use super::{
@@ -14,7 +15,9 @@ use crate::CookContext;
 use crate::atomic::input_resize::{InputResize, resized_input};
 use crate::function::flush_subnormal;
 
-const MAX_SAMPLES: u64 = 256_000_000;
+// Keep the existing allowance on smaller images and the same allowed overdraw per pixel on larger ones
+const REFERENCE_SAMPLES: u64 = 256_000_000;
+const REFERENCE_PIXELS: u64 = 2048 * 2048;
 const MAX_STAMP_COPIES: u64 = 1_048_576;
 pub(super) const MIN_STAMP_SIZE: f32 = 1e-8;
 
@@ -27,8 +30,16 @@ pub(super) struct RasterWork {
 }
 
 impl RasterWork {
-    pub fn new() -> Self {
-        Self { background: None, streaming: false, samples_left: MAX_SAMPLES, copies_left: MAX_STAMP_COPIES, mipmaps: bitmap::Mipmaps::new() }
+    pub fn new(width: u32, height: u32) -> Self {
+        let (width, height) = craft_texture::clamp_size(width, height);
+        let pixels = u64::from(width) * u64::from(height);
+        let samples_left = REFERENCE_SAMPLES * pixels.max(REFERENCE_PIXELS) / REFERENCE_PIXELS;
+        Self { background: None, streaming: false, samples_left, copies_left: MAX_STAMP_COPIES, mipmaps: bitmap::Mipmaps::new() }
+    }
+
+    fn charge_samples(&mut self, samples: u64) -> Result<(), &'static str> {
+        self.samples_left = self.samples_left.checked_sub(samples).ok_or("pattern rendering exceeded its pixel budget")?;
+        Ok(())
     }
 }
 
@@ -185,66 +196,83 @@ pub(super) fn render(
                 if samples == 0 {
                     continue;
                 }
-                work.samples_left = work.samples_left.checked_sub(samples).ok_or("pattern rendering exceeded its pixel budget")?;
+                work.charge_samples(samples)?;
                 let planes = PixelPlanes::new(&frame, &render_region, center, stamp.size, [width, height]);
                 if let Some(sampler) = &mut texture {
                     sampler.start_copy();
                 }
                 let [[left, right], [top, bottom]] = planes.as_ref().map_or(bounds, |p| p.clip(bounds));
-                for y in top..bottom {
-                    let row = planes.as_ref().map(|planes| planes.row(y));
-                    for x in left..right {
-                        let local = if let Some(row) = &row {
-                            row(x)
-                        } else {
-                            let point = render_region.point([x, y], [width, height]);
-                            frame.local(point, center, stamp.size)
-                        };
-                        let Some(local) = local else { continue };
-
-                        let (foreground, stamp_alpha) = if let Some(sampler) = &mut texture {
-                            let sample = sampler.sample(local, [x, y], planes.as_ref(), &mut work.mipmaps)?.map(flush_subnormal);
-                            if kind == Kind::Gray {
-                                // Store coverage before tinting. Its zero then takes the sign of the opacity.
-                                let coverage = (sample[0] - 1.0) + 1.0;
-                                ([coverage * alpha; 4], 1.0)
+                if top >= bottom || left >= right {
+                    continue;
+                }
+                let paint_row =
+                    |(offset, pixels): (usize, &mut [f32]), mut bitmap: Option<(&mut bitmap::Sampler<'_>, &mut bitmap::Mipmaps)>| -> Result<(), String> {
+                        let y = top + offset as u32;
+                        let row = planes.as_ref().map(|planes| planes.row(y));
+                        let span = &mut pixels[left as usize * channels..right as usize * channels];
+                        for (x, target) in (left..right).zip(span.chunks_exact_mut(channels)) {
+                            let local = if let Some(row) = &row {
+                                row(x)
                             } else {
-                                let coverage = sample[3] * alpha;
-                                let image_alpha = if stamp.premultiplied { 1.0 } else { 1.0 - (1.0 - sample[3]) };
-                                let mut color = std::array::from_fn(|i| flush_subnormal(sample[i] * image_alpha) * channel_tint[i]);
-                                color[3] = coverage;
-                                (color, coverage)
-                            }
-                        } else {
-                            let Some((coverage, offset)) = sample_shape(local[0], local[1])? else { continue };
-                            let coverage = flush_subnormal(coverage);
-                            let offset = flush_subnormal(offset);
-                            let color = channel_tint.map(|tint| if tinted_offset { coverage.mul_add(tint, offset) } else { coverage * tint });
-                            (color, color[3])
-                        };
+                                let point = render_region.point([x, y], [width, height]);
+                                frame.local(point, center, stamp.size)
+                            };
+                            let Some(local) = local else { continue };
 
-                        let pixel = (y as usize * width as usize + x as usize) * channels;
-                        let target = pixels.get_mut(pixel..pixel + channels).ok_or("invalid pattern pixel")?;
-                        let stamp_alpha = flush_subnormal(stamp_alpha);
-                        for (channel, target) in target.iter_mut().enumerate() {
-                            let value = flush_subnormal(foreground[channel]);
-                            let background = flush_subnormal(*target);
-                            *target = flush_subnormal(match (kind, stamp.blend) {
-                                (Kind::Color, _) => blend::color(background, value, stamp_alpha, stamp.blend, channel),
-                                (Kind::Gray, 1 | 2) => background.max(value),
-                                (Kind::Gray, _) if value == 0.0 => background,
-                                (Kind::Gray, _) => background + value,
-                            });
-                            if !target.is_finite() {
-                                let undefined_channel = target.is_nan()
-                                    && (authored_alpha.is_nan() || background.is_nan() || (kind == Kind::Color && stamp.color[channel].is_nan()));
-                                if !nonfinite_gray_opacity && !undefined_channel {
-                                    return Err("pattern accumulation overflowed".into());
+                            let (foreground, stamp_alpha) = if let Some((sampler, levels)) = bitmap.as_mut() {
+                                let sample = sampler.sample(local, [x, y], planes.as_ref(), levels)?.map(flush_subnormal);
+                                if kind == Kind::Gray {
+                                    // Store coverage before tinting. Its zero then takes the sign of the opacity.
+                                    let coverage = (sample[0] - 1.0) + 1.0;
+                                    ([coverage * alpha; 4], 1.0)
+                                } else {
+                                    let coverage = sample[3] * alpha;
+                                    let image_alpha = if stamp.premultiplied { 1.0 } else { 1.0 - (1.0 - sample[3]) };
+                                    let mut color = std::array::from_fn(|i| flush_subnormal(sample[i] * image_alpha) * channel_tint[i]);
+                                    color[3] = coverage;
+                                    (color, coverage)
                                 }
-                                // Each stamp reads the preceding stored result. Only the completed blend saturates.
-                                *target = if target.is_nan() { f32::from_bits(0x7fff_ffff) } else { target.clamp(f32::MIN, f32::MAX) };
+                            } else {
+                                let Some((coverage, offset)) = sample_shape(local[0], local[1])? else { continue };
+                                let coverage = flush_subnormal(coverage);
+                                let offset = flush_subnormal(offset);
+                                let color = channel_tint.map(|tint| if tinted_offset { coverage.mul_add(tint, offset) } else { coverage * tint });
+                                (color, color[3])
+                            };
+
+                            let stamp_alpha = flush_subnormal(stamp_alpha);
+                            for (channel, target) in target.iter_mut().enumerate() {
+                                let value = flush_subnormal(foreground[channel]);
+                                let background = flush_subnormal(*target);
+                                *target = flush_subnormal(match (kind, stamp.blend) {
+                                    (Kind::Color, _) => blend::color(background, value, stamp_alpha, stamp.blend, channel),
+                                    (Kind::Gray, 1 | 2) => background.max(value),
+                                    (Kind::Gray, _) if value == 0.0 => background,
+                                    (Kind::Gray, _) => background + value,
+                                });
+                                if !target.is_finite() {
+                                    let undefined_channel = target.is_nan()
+                                        && (authored_alpha.is_nan() || background.is_nan() || (kind == Kind::Color && stamp.color[channel].is_nan()));
+                                    if !nonfinite_gray_opacity && !undefined_channel {
+                                        return Err("pattern accumulation overflowed".into());
+                                    }
+                                    // Each stamp reads the preceding stored result. Only the completed blend saturates.
+                                    *target = if target.is_nan() { f32::from_bits(0x7fff_ffff) } else { target.clamp(f32::MIN, f32::MAX) };
+                                }
                             }
                         }
+                        Ok(())
+                    };
+                let stride = width as usize * channels;
+                let rows = &mut pixels[top as usize * stride..bottom as usize * stride];
+                // A stamp blends into independent rows, but overlapping stamps must finish in order.
+                // Bitmap sampling also updates a per-copy sampler and its shared mip cache.
+                const PARALLEL_SAMPLES: u64 = 64 * 1024;
+                if texture.is_none() && u64::from(right - left) * u64::from(bottom - top) >= PARALLEL_SAMPLES {
+                    rows.par_chunks_mut(stride).enumerate().try_for_each(|row| paint_row(row, None))?;
+                } else {
+                    for row in rows.chunks_mut(stride).enumerate() {
+                        paint_row(row, texture.as_mut().map(|sampler| (sampler, &mut work.mipmaps)))?;
                     }
                 }
             }
@@ -255,15 +283,17 @@ pub(super) fn render(
 }
 
 pub(super) fn depth_opacities(roughness: f32, max_depth: u32, opacity: f32) -> Result<Vec<f32>, String> {
-    // Match the depth allocation cap to the 4096-node acyclic traversal limit
-    if max_depth >= 4096 || !roughness.is_finite() || roughness < 0.0 {
-        return Err("pattern roughness must be finite and nonnegative, with depth below 4096".into());
+    if !roughness.is_finite() || roughness < 0.0 {
+        return Err("pattern roughness must be finite and nonnegative".into());
     }
 
-    let count = max_depth + 1;
+    let count = usize::try_from(max_depth).ok().and_then(|depth| depth.checked_add(1)).ok_or("pattern depth exceeds the address space")?;
+    let mut weights = Vec::new();
+    weights.try_reserve_exact(count).map_err(|e| e.to_string())?;
     // A zero roughness gives every visited depth the full opacity.
     if roughness == 0.0 {
-        return Ok(vec![opacity; count as usize]);
+        weights.resize(count, opacity);
+        return Ok(weights);
     }
 
     // Round the geometric endpoint before subtracting it, particularly near unit roughness.
@@ -275,5 +305,24 @@ pub(super) fn depth_opacities(roughness: f32, max_depth: u32, opacity: f32) -> R
     };
 
     // Each child inherits its parent's stored opacity, including the global multiplier.
-    Ok(std::iter::successors(Some(first_weight * opacity), |parent| Some(parent * roughness)).take(count as usize).collect())
+    weights.extend(std::iter::successors(Some(first_weight * opacity), |parent| Some(parent * roughness)).take(count));
+    Ok(weights)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RasterWork;
+
+    #[test]
+    fn increasing_resolution_preserves_allowed_stamp_coverage() {
+        for (width, height) in [(2048, 2048), (4096, 4096), (8192, 2048)] {
+            let area = u64::from(width) * u64::from(height);
+            let mut work = RasterWork::new(width, height);
+            // The same pattern can visit overlapping stamp bounds many times at either resolution
+            for _ in 0..32 {
+                work.charge_samples(area).unwrap();
+            }
+            assert!(work.charge_samples(128 * area).is_err());
+        }
+    }
 }

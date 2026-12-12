@@ -8,6 +8,10 @@ fn toolbar_can_select_small_rectangular_parents() {
     let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 4);
+    assert!(harness.state().ui.parent_size_linked);
+    harness.get(By::new().role(Role::Button).label("Lock parent width and height")).click();
+    settle(&mut harness, 2);
+    assert!(!harness.state().ui.parent_size_linked);
     for (axis, pixels) in [("Parent width", "1"), ("Parent height", "8")] {
         harness.get(By::new().role(Role::ComboBox).label(axis)).click();
         settle(&mut harness, 2);

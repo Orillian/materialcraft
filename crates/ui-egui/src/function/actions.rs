@@ -12,7 +12,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
         );
     }
     let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
-    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, &editor.selected_wire_refs(app), target.as_ref()) {
+    if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), target.as_ref()) {
         return Some(enabled && editor.current(app).is_some());
     }
 
@@ -30,7 +30,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
         return Some(enabled && editor.current(app).is_some());
     }
     match command {
-        "edit.undo" | "edit.redo" | "edit.finish" | "graph.cook" | "ui.graph.snapToGrid" => None,
+        "edit.undo" | "edit.redo" | "edit.finish" | "graph.cook" | "graph.align" | "ui.graph.snapToGrid" => None,
         "ui.graph.previousPin" | "ui.graph.nextPin" | "graph.comment.add" | "graph.frame.add" | "graph.pin.add" => None,
         // The canvas keys (Space, Tab, F) run here as in the material graph
         "ui.graph.nodeSearch" | "ui.graph.frame" => None,
@@ -51,8 +51,14 @@ pub(super) fn invoke_editor(app: &mut MaterialCraftApp, editor: &mut FunctionEdi
     }
 
     let wires = editor.selected_wire_refs(app);
-    if command.starts_with("graph.wire.") || (command == "edit.delete" && !wires.is_empty()) {
-        let command = if command == "edit.delete" { "graph.wire.delete" } else { command };
+    if matches!(command, "edit.delete" | "edit.deleteRelink") && !wires.is_empty() {
+        if crate::graph::wire_actions::delete_selection(app, command, editor.selection_parameters(command), &wires) {
+            editor.selection.clear();
+            editor.selected_wires = Default::default();
+        }
+        return true;
+    }
+    if command.starts_with("graph.wire.") {
         let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
         crate::graph::wire_actions::edit(app, &wires, &mut editor.selected_wires, target, command);
         return true;

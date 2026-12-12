@@ -114,7 +114,7 @@ pub(crate) fn pending_text_drawn(app: &MaterialCraftApp, ctx: &egui::Context) {
 }
 
 /// Runs `command` as an undo step of its own.
-fn run_alone(app: &mut MaterialCraftApp, command: &str, params: serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn run_alone(app: &mut MaterialCraftApp, command: &str, params: serde_json::Value) -> Option<serde_json::Value> {
     app.session.finish_edit();
     let result = app.run(command, params);
     app.session.finish_edit();

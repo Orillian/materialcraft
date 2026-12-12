@@ -200,7 +200,7 @@ Use the absolute path of the installed binary (or of `target/release/materialcra
   Agents then open files only below the read root and save only below the write root; without the
   roots they get no file access.
 
-The details are in [`docs/control-protocol.md`](docs/control-protocol.md#set-up-mcp).
+The details are in [`docs/control-protocol.md`](docs/control-protocol.md#setting-up-an-mcp-client).
 
 ## Status
 

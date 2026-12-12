@@ -58,3 +58,11 @@ in this repository) and keep their licenses.
 | `assets/icons/phosphor/` (39 regular-weight SVGs, compiled in by `crates/ui-egui/src/app_icons.rs`) | The app's own icons beside the framework catalog: library categories, Explorer rows, 3D view and graph toolbars | Phosphor Icons | https://github.com/phosphor-icons/core v2.1.1 (`@phosphor-icons/core`), copied unchanged | MIT ([`assets/icons/phosphor/LICENSE.txt`](assets/icons/phosphor/LICENSE.txt)) |
 | egui default fonts (Ubuntu-Light, Hack, Noto Emoji, emoji-icon-font), via `epaint_default_fonts` | UI text | Canonical / Source Foundry / Google / Jessie Jung | https://github.com/emilk/egui | Ubuntu Font Licence 1.0, MIT + Bitstream Vera License, OFL 1.1, MIT |
 | Liberation Mono Regular 2.1.5, from the optional `CRAFT_FONTS_DIR` Latin catalog; exposed as `sbs://resources/LiberationMono-Regular.ttf` | Fallback for missing SBS fonts on native and web builds | Red Hat, Inc.; digitized data Google Corporation (Cousine) | [craft-fonts](https://github.com/storytold/craft-fonts/blob/c1db6d1a8ed772191241c3d185e2104be84d8691/ATTRIBUTION.md), from the Liberation Fonts 2.1.5 release | OFL-1.1 ([license](https://github.com/storytold/craft-fonts/blob/c1db6d1a8ed772191241c3d185e2104be84d8691/fonts/liberation-mono/OFL.txt)); embedded as `sbs://resources/OFL-LiberationMono.txt` and included in [`NOTICE`](NOTICE) for all packages and installers |
+
+## Nested function execution
+
+| Crate | Source | License |
+|---|---|---|
+| stacker, psm | [rust-lang/stacker](https://github.com/rust-lang/stacker) | MIT OR Apache-2.0 |
+| ar_archive_writer (build dependency) | [rust-lang/ar_archive_writer](https://github.com/rust-lang/ar_archive_writer) | Apache-2.0 WITH LLVM-exception |
+| object (build dependency) | [gimli-rs/object](https://github.com/gimli-rs/object) | Apache-2.0 OR MIT |

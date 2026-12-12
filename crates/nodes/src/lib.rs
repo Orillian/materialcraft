@@ -4,6 +4,7 @@
 pub mod atomic;
 pub mod catalog;
 pub mod function;
+pub mod image_storage;
 pub mod ops;
 pub mod output_precision;
 pub mod pattern;

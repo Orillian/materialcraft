@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -6,9 +10,28 @@ use crate::{CoreError, Result, Value};
 
 use crate::{Attributes, Comment, Connection, ExposedParameter, Frame, GraphKind, Node, NodeId, OutputFormat, Pin, Preset};
 
+/// An editable graph. Snapshots share its contents until an editor changes this graph.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Graph(Arc<GraphData>);
+
+impl Deref for Graph {
+    type Target = GraphData;
+
+    fn deref(&self) -> &GraphData {
+        &self.0
+    }
+}
+
+impl DerefMut for Graph {
+    fn deref_mut(&mut self) -> &mut GraphData {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Graph {
+pub struct GraphData {
     pub name: String,
     /// Package folder, retained so external SBS references keep their identity.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -78,11 +101,20 @@ pub struct Graph {
     pub next_id: u64,
 }
 
+/// Parent width and height, in pixels, for a new material graph and its Reset control.
+pub const DEFAULT_PARENT_SIZE: u32 = 256;
+
 /// Bounds for each default parent dimension, as log2 (1 px .. 8192 px)
 pub const MIN_SIZE_LOG2: u32 = 0;
 pub const MAX_SIZE_LOG2: u32 = 13;
 
 impl Graph {
+    /// Identify this copy-on-write snapshot without retaining its nodes, connections or images.
+    /// Any mutable access detaches the graph from existing weak references.
+    pub fn weak_snapshot(&self) -> std::sync::Weak<GraphData> {
+        Arc::downgrade(&self.0)
+    }
+
     /// Round a requested parent dimension up to a supported power of two.
     pub fn parent_size_log2(pixels: u64) -> u32 {
         pixels.clamp(1 << MIN_SIZE_LOG2, 1 << MAX_SIZE_LOG2).next_power_of_two().ilog2()
@@ -94,7 +126,7 @@ impl Graph {
     }
 
     pub fn new(name: &str) -> Graph {
-        Graph {
+        Self(Arc::new(GraphData {
             name: name.into(),
             folder: String::new(),
             function: None,
@@ -104,7 +136,7 @@ impl Graph {
             frames: Vec::new(),
             comments: Vec::new(),
             pins: Vec::new(),
-            size: [10, 10],
+            size: [DEFAULT_PARENT_SIZE.ilog2(); 2],
             absolute_output_size: None,
             relative_output_size: None,
             output_size_function: None,
@@ -125,7 +157,7 @@ impl Graph {
             input_images_from_file: BTreeSet::new(),
             attributes: Attributes::default(),
             next_id: 1,
-        }
+        }))
     }
 
     pub fn sbs_path(&self) -> String {
@@ -142,8 +174,9 @@ impl Graph {
     }
 
     pub fn functions_mut(&mut self) -> impl Iterator<Item = &mut crate::FunctionGraph> {
-        self.function.iter_mut().chain(self.output_size_function.iter_mut()).chain(self.seed_function.iter_mut()).chain(
-            self.nodes.iter_mut().flat_map(|node| {
+        let graph = &mut **self;
+        graph.function.iter_mut().chain(graph.output_size_function.iter_mut()).chain(graph.seed_function.iter_mut()).chain(
+            graph.nodes.iter_mut().flat_map(|node| {
                 node.base.functions.values_mut().chain(node.functions.values_mut()).chain(node.params.values_mut().flat_map(value_functions_mut))
             }),
         )
@@ -157,12 +190,14 @@ impl Graph {
     }
 
     pub fn instances_mut(&mut self) -> impl Iterator<Item = &mut crate::GraphInstance> {
-        self.function
+        let graph = &mut **self;
+        graph
+            .function
             .iter_mut()
-            .chain(self.output_size_function.iter_mut())
-            .chain(self.seed_function.iter_mut())
+            .chain(graph.output_size_function.iter_mut())
+            .chain(graph.seed_function.iter_mut())
             .flat_map(|function| function.nodes.iter_mut().filter_map(|node| node.instance.as_mut()))
-            .chain(self.nodes.iter_mut().flat_map(|node| {
+            .chain(graph.nodes.iter_mut().flat_map(|node| {
                 node.instance.iter_mut().chain(
                     node.base
                         .functions
@@ -201,8 +236,18 @@ impl Graph {
 
     /// Remove nodes and every connection touching them
     pub fn remove_nodes(&mut self, ids: &[NodeId]) {
-        self.nodes.retain(|n| !ids.contains(&n.id));
-        self.connections.retain(|c| !ids.contains(&c.from) && !ids.contains(&c.to));
+        if let [id] = ids {
+            self.retain_nodes(|node| node != *id);
+        } else if !ids.is_empty() {
+            let removed: HashSet<_> = ids.iter().copied().collect();
+            self.retain_nodes(|node| !removed.contains(&node));
+        }
+    }
+
+    /// Keep matching nodes and links whose two endpoints survive.
+    pub fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
+        self.nodes.retain(|node| keep(node.id));
+        self.connections.retain(|link| keep(link.from) && keep(link.to));
     }
 
     pub fn connect(&mut self, from: NodeId, from_port: &str, to: NodeId, to_port: &str) -> Result<()> {
@@ -290,16 +335,24 @@ impl Graph {
 
     /// Resolve both the allocated dimensions and the portion of the requested size below one texel.
     pub fn resolved_output_size(&self, parent: Option<([u32; 2], [i32; 2])>, evaluated: Option<[i32; 2]>) -> ([u32; 2], [i32; 2]) {
+        let (size, underflow, _) = self.resolved_output_size_with_clipping(parent, evaluated);
+        (size, underflow)
+    }
+
+    /// Resolve the graph size and track axes whose relative size exceeds the texture limit.
+    pub fn resolved_output_size_with_clipping(&self, parent: Option<([u32; 2], [i32; 2])>, evaluated: Option<[i32; 2]>) -> ([u32; 2], [i32; 2], [bool; 2]) {
         let (mode, literal) = self.output_size_setting();
         let size = evaluated.unwrap_or(literal);
         if mode == crate::SizeMode::Absolute {
-            return (size.map(|side| 1 << side.clamp(0, MAX_SIZE_LOG2 as i32)), [0; 2]);
+            return (size.map(|side| 1 << side.clamp(0, MAX_SIZE_LOG2 as i32)), [0; 2], [false; 2]);
         }
+
         let (extent, underflow) = parent.unwrap_or_else(|| (self.parent_size_px(), [0; 2]));
         if size == [0; 2] {
-            return (extent, underflow);
+            return (extent, underflow, [false; 2]);
         }
-        crate::offset_dimensions(extent, underflow, size)
+
+        crate::offset_dimensions_with_clipping(extent, underflow, size)
     }
 }
 

@@ -8,9 +8,8 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 #[test]
 fn every_template_cooks_cleanly() {
     let mut s = sample_session();
-    s.preview_size = Some(128);
     for (id, _) in materialcraft_engine::samples::TEMPLATES {
-        run(&mut s, "file.new", json!({"template": id, "size": 256}));
+        run(&mut s, "file.new", json!({"template": id, "size": 128}));
         let c = s.cook().clone();
         let g = s.graph().unwrap();
         for (nid, r) in &c.nodes {
@@ -370,7 +369,7 @@ fn an_sbs_file_with_missing_nodes_opens_softly() {
     let xml = r#"<package><content><graph><identifier v="G"/><compNodes><compNode><uid v="1"/><compImplementation><compFilter><filter v="unknown_primitive"/></compFilter></compImplementation></compNode></compNodes></graph></content></package>"#;
     std::fs::write(&path, xml).unwrap();
     let mut s = sample_session();
-    s.preview_size = Some(32);
+    s.graph_mut().unwrap().size = [5; 2];
     let opened = run(&mut s, "file.open", json!({"path": path}));
     let warnings = opened["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains("missing node")));
@@ -425,10 +424,13 @@ fn panic_hunt() {
         }
         for p in &hostile {
             let mut s = sample_session();
-            s.preview_size = Some(64);
+            s.graph_mut().unwrap().size = [6; 2];
             let first = s.graph().unwrap().nodes[0].id;
             s.selection = vec![first];
             let _ = execute(&mut s, spec.id, p);
+            if let Ok(graph) = s.graph_mut() {
+                graph.size = [6; 2];
+            }
             s.cook();
         }
     }
@@ -469,7 +471,6 @@ fn dynamic_parameters_follow_graph_inputs() {
 fn exposed_input_change_recooks_only_readers() {
     let mut s = sample_session();
     run(&mut s, "file.new", json!({"template": "atomics", "size": 64}));
-    s.preview_size = None;
     let u = run(&mut s, "graph.node.add", json!({"def": "uniform", "params": {"color_mode": false}}))["id"].as_u64().unwrap();
     run(&mut s, "graph.exposed.add", json!({"id": "level", "default": {"t": "float", "v": 0.25}}));
     let f = json!({"nodes": [{"id": 1, "op": "get_float1", "value": {"t": "text", "v": "level"}}], "output": 1});
@@ -602,7 +603,7 @@ fn a_wire_splits_with_a_reroute_dot_and_deletes() {
 fn every_template_is_opaque_in_the_3d_view() {
     // Template base colors must stay opaque in the 3D view
     let mut s = sample_session();
-    s.preview_size = Some(64);
+    s.graph_mut().unwrap().size = [6; 2];
     for (id, _) in materialcraft_engine::samples::TEMPLATES {
         run(&mut s, "file.new", json!({"template": id, "size": 64}));
         s.cook();

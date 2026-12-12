@@ -11,10 +11,6 @@ use super::{function_graph, sbs_writer::SbsWriter};
 pub(super) fn read(element: XmlNode<'_, '_>) -> Result<PatternGraph, String> {
     let mut data = BTreeMap::new();
     for element in child_element(element, "paramsGraphDatas").into_iter().flat_map(|data| children_named(data, "paramsGraphData")) {
-        if data.len() >= 4096 {
-            return Err("pattern graph exceeds the 4096-node limit".into());
-        }
-
         let uid = child_value(element, "uid").ok_or("pattern data has no uid")?;
         let mut parameters = BTreeMap::new();
         for parameter in child_element(element, "parameters").into_iter().flat_map(|parameters| children_named(parameters, "parameter")) {
@@ -38,10 +34,6 @@ pub(super) fn read(element: XmlNode<'_, '_>) -> Result<PatternGraph, String> {
         annotations: super::canvas::read_embedded(element),
     };
     for element in child_element(element, "paramsGraphNodes").into_iter().flat_map(|nodes| children_named(nodes, "paramsGraphNode")) {
-        if graph.nodes.len() >= 4096 {
-            return Err("pattern graph exceeds the 4096-node limit".into());
-        }
-
         let id = child_value(element, "uid").and_then(|id| id.parse().ok()).ok_or("invalid pattern node uid")?;
         let kind = PatternNodeKind::ALL.into_iter().find(|kind| Some(kind.native_id()) == child_value(element, "type")).ok_or("unknown pattern node type")?;
         let mut children = vec![None; kind.child_count()];

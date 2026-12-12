@@ -114,7 +114,7 @@ Reconnecting a wire is one undo step; an invalid drop leaves the original connec
 The graph context menu offers a flat Add node list, annotations, output views, thumbnails,
 saving, clipboard actions, navigation pins and selection actions. Paste and Duplicate retain
 incoming links within their source graph; their “without link” variants retain only wires
-between copied nodes. F5 clears thumbnails; Compute nodes thumbnails restores them. F2 and
+between copied nodes. F5 rebuilds node thumbnails. Visible nodes refill automatically. F2 and
 Shift+F2 cycle through navigation pins. Pin names, positions and order persist as native SBS
 canvas objects in both Graph and Function Graph files.
 

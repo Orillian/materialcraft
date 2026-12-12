@@ -1,5 +1,5 @@
-//! Node cards distinguish editing previews from configured graph resolution.
-use egui::{Event, vec2};
+//! Node cards report the size and format of the actual cooked image.
+use egui::vec2;
 use egui_kittest::{
     Harness,
     kittest::{By, NodeT, Queryable},
@@ -8,9 +8,9 @@ use materialcraft_engine::core::NodeId;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::json;
 
-fn harness(preview: u32) -> (Harness<'static, MaterialCraftApp>, NodeId) {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.ui.prefs.preview_size = preview;
+fn harness(size: [u32; 2], ui: UiState) -> (Harness<'static, MaterialCraftApp>, NodeId) {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
+    app.run("graph.size", json!({"width": size[0], "height": size[1]})).unwrap();
     app.ui.graph_camera.zoom = 1.0;
     let id = NodeId(app.run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].as_u64().unwrap());
     app.apply_prefs();
@@ -39,43 +39,24 @@ fn footer(h: &Harness<'static, MaterialCraftApp>) -> String {
 }
 
 #[test]
-fn node_resolution_explains_the_preview_cap() {
-    let (mut h, id) = harness(512);
+fn an_old_preview_preference_cannot_override_the_authored_parent() {
+    let ui: UiState = serde_json::from_value(json!({"prefs": {"previewSize": 64}})).unwrap();
+    let (h, id) = harness([1024, 512], ui);
     let img = h.state().session.cooked.image(id, 0).unwrap();
-    assert_eq!((img.width(), img.height()), (512, 512));
-    let graph = h.state().session.graph().unwrap();
-    let parent_size = graph.size_px();
-    let bit_count = h.state().session.graph().unwrap().format.bits();
-    let limit = h.state().session.preview_size.expect("the preference caps previews");
-    let rect = h.state().graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
-    let footer = footer(&h);
-    assert!(footer.contains(&img.width().to_string()) && footer.contains(&img.height().to_string()));
-    // The footer marks the preview; the tooltip carries the format
-    assert!(footer.contains("Preview"), "{footer}");
-    h.event(Event::PointerMoved(rect.center()));
-    h.run_steps(90);
-    let tree = format!("{:?}", h.kittest_state().root());
-    assert!(tree.contains(&limit.to_string()), "{tree}");
-    assert!(tree.contains(&parent_size[0].to_string()) && tree.contains(&parent_size[1].to_string()), "{tree}");
-    assert!(tree.contains(&bit_count.to_string()), "{tree}");
-
+    assert_eq!([img.width(), img.height()], [1024, 512]);
     let full = h.state().session.cook_full(0);
-    let img = full.image(id, 0).unwrap();
-    assert_eq!((img.width(), img.height()), (1024, 1024));
+    let exported = full.image(id, 0).unwrap();
+    assert_eq!([img.width(), img.height()], [exported.width(), exported.height()]);
+    let footer = footer(&h);
+    assert!(footer.contains("1024x512") && footer.contains(h.state().session.graph().unwrap().format.bits()), "{footer}");
 }
 
 #[test]
-fn full_size_mode_retains_the_resolution_and_format() {
-    let (mut h, id) = harness(0);
+fn a_full_size_node_card_carries_its_dimensions_and_format() {
+    let (h, id) = harness([1024, 1024], UiState::default());
     let img = h.state().session.cooked.image(id, 0).unwrap();
-    assert_eq!((img.width(), img.height()), (1024, 1024));
-    let capped = format!("{}x{} Preview", img.width(), img.height());
     let footer = footer(&h);
-    assert!(footer.contains(&img.width().to_string()) && footer.contains(&img.height().to_string()), "{footer}");
+    assert!(footer.contains(&format!("{}x{}", img.width(), img.height())), "{footer}");
     assert!(footer.contains(h.state().session.graph().unwrap().format.bits()), "{footer}");
-    let rect = h.state().graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
-    h.event(Event::PointerMoved(rect.center()));
-    h.run_steps(90);
-    // Neither the card nor its tooltip calls the full-size image a preview (the status bar names the setting)
-    assert!(!footer.contains("Preview") && !format!("{:?}", h.kittest_state().root()).contains(&capped));
+    assert!(!footer.contains("Preview"), "{footer}");
 }

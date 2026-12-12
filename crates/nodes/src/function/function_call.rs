@@ -240,6 +240,7 @@ impl PatternTarget {
 
 /// Wire presence is local to a call. Free variables can be defined by an executed Set in a caller.
 pub(super) struct CallBindings<'a> {
+    pub depth: usize,
     pub call: &'a FunctionCall,
     pub caller_assignments: &'a BTreeMap<String, Value>,
     pub parent: Option<&'a CallBindings<'a>>,

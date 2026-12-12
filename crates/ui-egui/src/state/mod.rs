@@ -4,6 +4,7 @@ mod windows;
 pub use windows::Windows;
 mod graph_camera;
 pub use graph_camera::{GraphCamera, graph_zoom};
+pub(crate) use graph_camera::{graph_transform, graph_view};
 mod image_camera;
 pub use image_camera::ImageCamera;
 mod ui_state;

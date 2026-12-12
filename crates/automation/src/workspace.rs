@@ -25,6 +25,35 @@ pub struct AuthorizedWorkspace {
     denied_write: Option<PathBuf>,
 }
 
+/// An encoded file held below the granted write root until every output has encoded successfully.
+pub(crate) struct StagedWrite<'a> {
+    workspace: &'a AuthorizedWorkspace,
+    root: &'a Dir,
+    target: PathBuf,
+    temporary: Option<PathBuf>,
+    name: String,
+}
+
+impl StagedWrite<'_> {
+    pub(crate) fn publish(mut self) -> Result<(), AutomationError> {
+        self.workspace.check_guard(self.root, &self.target, &self.name)?;
+        if let Some(tmp) = &self.temporary {
+            let result = self.root.rename(tmp, self.root, &self.target);
+            result.map_err(|error| file_error("write", &self.name, error))?;
+            self.temporary = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StagedWrite<'_> {
+    fn drop(&mut self) {
+        if let Some(tmp) = &self.temporary {
+            let _ = self.root.remove_file(tmp);
+        }
+    }
+}
+
 impl AuthorizedWorkspace {
     pub fn new(read_root: Option<&Path>, write_root: Option<&Path>) -> Result<Self, AutomationError> {
         let read = open_root(read_root, "read")?;
@@ -138,6 +167,10 @@ impl AuthorizedWorkspace {
 
     /// Create or replace one file below the write root: a temporary file beside the target, synced and renamed over it. The parent directory must exist
     pub fn write(&self, path: &str, bytes: &[u8]) -> Result<(), AutomationError> {
+        self.stage(path, bytes)?.publish()
+    }
+
+    pub(crate) fn stage(&self, path: &str, bytes: &[u8]) -> Result<StagedWrite<'_>, AutomationError> {
         let rel = relative_path(path)?;
         let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
         self.check_guard(root, &rel, path)?;
@@ -148,15 +181,11 @@ impl AuthorizedWorkspace {
 
         // Only the writer that acquired the staging file may remove it
         let mut file = root.open_with(&tmp, &options).map_err(|error| file_error("write", path, error))?;
+        let staged = StagedWrite { workspace: self, root, target: rel, temporary: Some(tmp), name: path.to_owned() };
         let written = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
-
-        if let Err(error) = written.and_then(|()| root.rename(&tmp, root, &rel)) {
-            let _ = root.remove_file(&tmp);
-            return Err(file_error("write", path, error));
-        }
-
-        Ok(())
+        written.map_err(|error| file_error("write", path, error))?;
+        Ok(staged)
     }
 
     /// Validate the write capability and relative path before cooking
@@ -420,6 +449,31 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(staging).unwrap(), b"pending save");
         assert!(!inside.join("scene.sbs").exists());
+    }
+
+    #[test]
+    fn a_late_export_write_failure_preserves_earlier_maps_and_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let (inside, _, workspace) = roots(directory.path());
+        let mut app = crate::Headless::new(materialcraft_engine::new_session(), crate::Filesystem::Workspace(workspace.clone()));
+        app.command_run("graph.size", json!({"width":16})).unwrap();
+        let source = app.command_run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].clone();
+        for name in ["first", "second"] {
+            app.command_run("graph.node.add", json!({"def":"output", "params":{"identifier":name}, "connectFrom":{"node":source}})).unwrap();
+        }
+        workspace.write("first.png", b"previous export").unwrap();
+        let pending = workspace.stage("second.png", b"other writer").unwrap();
+        let request = json!({"dir":".", "pattern":"$(identifier)"});
+
+        assert!(matches!(app.export(&request), Err(AutomationError::Io(_))));
+        assert_eq!(std::fs::read(inside.join("first.png")).unwrap(), b"previous export");
+        drop(pending);
+        assert_eq!(std::fs::read_dir(&inside).unwrap().count(), 1);
+
+        app.export(&request).unwrap();
+        let first = std::fs::read(inside.join("first.png")).unwrap();
+        assert_ne!(first, b"previous export");
+        assert_eq!(first, std::fs::read(inside.join("second.png")).unwrap());
     }
 
     #[test]

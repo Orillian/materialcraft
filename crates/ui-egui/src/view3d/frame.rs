@@ -245,9 +245,7 @@ fn relief_key(app: &MaterialCraftApp, scene_key: &str, maps: &Maps) -> Option<u6
         return None;
     }
 
-    let sources = app.session.material_preview.sources(&app.session.pkg);
-    let height_source = sources.get(&materialcraft_engine::core::MaterialChannel::Height)?;
-    let height_cook = app.session.material_source_key(height_source);
+    let height_cook = app.session.material_channel_key(materialcraft_engine::core::MaterialChannel::Height)?;
     let shaded_by_normal_map = maps.normal.is_some() && view.uses("geometryNormal");
     let [repeats_u, repeats_v] = materialcraft_render::uv_repeats(view);
 
@@ -261,6 +259,10 @@ fn relief_key(app: &MaterialCraftApp, scene_key: &str, maps: &Maps) -> Option<u6
 
 /// Collect a finished relief build or start a missing one; returns the key of the displaced scene shown (`None` = plain mesh).
 fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<u64> {
+    if app.view3d.relief_job.is_none() && materialcraft_render::relief_of(&app.session.view3d).is_none_or(|relief| relief.depth <= 0.0) {
+        app.view3d.displaced = None;
+        return None;
+    }
     let (scene_key, base) = base_scene(app);
     let maps = Maps::from_usages(app.session.material_maps());
     let wanted = relief_key(app, &scene_key, &maps);
@@ -321,13 +323,9 @@ fn start_relief(app: &mut MaterialCraftApp, _ctx: &egui::Context, key: u64, base
 /// The geometry to render next: current relief when available, otherwise the base mesh
 fn requested_scene(app: &mut MaterialCraftApp) -> Arc<Scene> {
     let (scene_key, base) = base_scene(app);
+    let Some((key, displaced)) = &app.view3d.displaced else { return base };
     let maps = Maps::from_usages(app.session.material_maps());
-    let wanted = relief_key(app, &scene_key, &maps);
-
-    match &app.view3d.displaced {
-        Some((key, displaced)) if Some(*key) == wanted => displaced.clone(),
-        _ => base,
-    }
+    if Some(*key) == relief_key(app, &scene_key, &maps) { displaced.clone() } else { base }
 }
 
 /// Export and picking follow the uploaded frame while replacement work is pending
@@ -474,7 +472,7 @@ mod tests {
     #[test]
     fn relief_tracks_assigned_height_while_another_graph_is_open() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let (scene_key, _) = base_scene(&mut app);
         let original = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
@@ -516,7 +514,7 @@ mod tests {
     #[test]
     fn a_pending_relief_change_keeps_the_scene_of_the_displayed_frame() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let (scene_key, _) = base_scene(&mut app);
         let maps = Maps::from_usages(app.session.material_maps());
@@ -544,7 +542,7 @@ mod tests {
     #[test]
     fn replacing_displayed_frames_releases_each_previous_scene() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.preview_size = Some(16);
+        app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
         let context = egui::Context::default();
         let mut previous = None;

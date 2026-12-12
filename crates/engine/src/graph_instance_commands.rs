@@ -129,9 +129,6 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     session.edit("Add graph instance", |session| {
         if let Some(target) = target {
             let mut function = target.current(session)?.clone();
-            if function.nodes.len() >= 4096 {
-                return Err(bad(COMMAND, "function exceeds the 4096-node limit"));
-            }
             let id = function.next_id();
             function.nodes.push(materialcraft_core::FunctionNode {
                 id,

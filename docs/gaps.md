@@ -50,15 +50,15 @@ Every known shortfall, most important first. Pick from the top.
 
 | # | Gap | Evidence | Impact | Estimate | Parity doc |
 |---:|---|---|---|---:|---|
-| 1 | Node library breadth | 227 nodes vs. ~400 in the reference library | Recipes that need scan processing, more grunges, splines or SDF shapes | 30 h | target-app-parity (Node library) |
-| 2 | GPU 3D view and a path tracer | The CPU renderer has tessellation, lights and shadows, but a large or finely tessellated view takes tens of milliseconds a frame; no ground plane, one material per mesh | Smooth navigation at high resolution, reference-quality renders | 12 h | target-app-parity (3D view) |
-| 3 | Mesh-based generators and bakers | None | Workflows that start from a mesh | 15 h | target-app-parity (Node library) |
-| 5 | Function loops and reusable functions | Functions live on one parameter or processor | Iterative effects; sharing logic between nodes | 5 h | target-app-parity (Function graphs) |
-| 6 | Input visibility conditions | Visibility expressions are not implemented; instance output sizes can use parameter functions | Organizing large graphs' inputs | 4 h | target-app-parity (Graph parameters) |
+| 1 | Node library breadth | 227 nodes vs. ~400 in the reference library | Recipes that need scan processing, more grunges, splines or SDF shapes | 30 h | parity (Node library) |
+| 2 | GPU 3D view and a path tracer | The CPU renderer has tessellation, lights and shadows, but a large or finely tessellated view takes tens of milliseconds a frame; no ground plane, one material per mesh | Smooth navigation at high resolution, reference-quality renders | 12 h | parity (3D view) |
+| 3 | Mesh-based generators and bakers | None | Workflows that start from a mesh | 15 h | parity (Node library) |
+| 5 | Function loops and reusable functions | Functions live on one parameter or processor | Iterative effects; sharing logic between nodes | 5 h | parity (Function graphs) |
+| 6 | Input visibility conditions | Visibility expressions are not implemented; instance output sizes can use parameter functions | Organizing large graphs' inputs | 4 h | parity (Graph parameters) |
 | 7 | `ui.screenshot` times out on this test machine | The window-capture callback never fires here; `view.screenshot` and the offscreen snapshot test work | Agents bridged to the app see views but not the whole window | 1 h | — |
 | 8 | Translations and keymap editor | English only, fixed shortcuts | Non-English users; custom shortcuts | 8 h | localization-parity |
-| 9 | Minimap and multi-graph tabs | One graph at a time, no overview | Navigating big graphs | 5 h | target-app-parity (Graph editing, UI and UX) |
-| 10 | First signed release | Workflows copied, not run | Downloads | 3 h | target-app-parity (Platforms) |
+| 9 | Minimap and multi-graph tabs | One graph at a time, no overview | Navigating big graphs | 5 h | parity (Graph editing, UI and UX) |
+| 10 | First signed release | Workflows copied, not run | Downloads | 3 h | parity (Platforms) |
 
 ## Revision history
 

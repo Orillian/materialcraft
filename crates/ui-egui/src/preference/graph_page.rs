@@ -9,7 +9,6 @@ use crate::state::Prefs;
 const TAB_SEARCH: &str = "graph.tabOpensNodeSearch";
 const WIRE_DROP: &str = "graph.wireDropOpensNodeSearch";
 const VIEW_OUTPUTS: &str = "graph.viewOutputsOnOpen";
-const THUMBNAILS: &str = "graph.thumbnails";
 const SNAP: &str = "graph.snapToGrid";
 const GRID_SIZE: &str = "graph.gridSize";
 
@@ -31,7 +30,6 @@ pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
         GroupSpec::new(
             Some(tr("Material graph")),
             vec![
-                RowSpec::new(THUMBNAILS, tr("Show node thumbnails"), RowKind::Bool(prefs.thumbnails)),
                 RowSpec::new(SNAP, tr("Snap to grid"), RowKind::Bool(prefs.snap_to_grid)),
                 RowSpec::new(GRID_SIZE, tr("Grid snap size"), RowKind::int(i64::from(prefs.grid_size), grid_sizes()).unit_text(tr("units"))),
             ],
@@ -52,7 +50,6 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
         TAB_SEARCH => prefs.tab_opens_node_search = on,
         WIRE_DROP => prefs.wire_drop_opens_node_search = on,
         VIEW_OUTPUTS => prefs.view_outputs_on_open = on,
-        THUMBNAILS => prefs.thumbnails = on,
         SNAP => prefs.snap_to_grid = on,
         _ => {}
     }
@@ -62,7 +59,6 @@ pub(super) fn reset(prefs: &mut Prefs, defaults: &Prefs) {
     prefs.tab_opens_node_search = defaults.tab_opens_node_search;
     prefs.wire_drop_opens_node_search = defaults.wire_drop_opens_node_search;
     prefs.view_outputs_on_open = defaults.view_outputs_on_open;
-    prefs.thumbnails = defaults.thumbnails;
     prefs.snap_to_grid = defaults.snap_to_grid;
     prefs.grid_size = defaults.grid_size;
 }

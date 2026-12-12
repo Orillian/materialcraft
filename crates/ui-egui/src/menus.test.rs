@@ -276,6 +276,29 @@ fn delete_waits_behind_the_unsaved_prompt() {
     assert!(crate::native_dialogs::pending(harness.state()), "file.open runs and the dialog stays the one asked for");
 }
 
+#[test]
+fn backspace_reconnects_the_selected_filters_input_and_output() {
+    use materialcraft_engine::core::NodeId;
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut add = |name, source: Option<u64>| {
+        let mut params = json!({"def": name});
+        if let Some(source) = source {
+            params["connectFrom"] = json!({"node": source});
+        }
+        app.run("graph.node.add", params).unwrap()["id"].as_u64().unwrap()
+    };
+    let source = add("uniform", None);
+    let filter = add("blur", Some(source));
+    let output = add("output", Some(filter));
+    let mut harness = harness_of(app);
+    harness.state_mut().run("graph.select", json!({"ids":[filter]})).unwrap();
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Backspace);
+    let graph = harness.state().session.graph().unwrap();
+    assert!(graph.node(NodeId(filter)).is_err());
+    assert_eq!(graph.input_of(NodeId(output), "input").map(|wire| wire.from), Some(NodeId(source)));
+}
+
 /// Explorer menu actions resolve through their documented UI or engine handler.
 #[test]
 fn explorer_menus_name_only_actions_that_exist() {

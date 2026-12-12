@@ -13,7 +13,7 @@ use craft_ui::{
 use egui::Ui;
 use materialcraft_engine::{
     GraphTarget, Session,
-    core::{NodeId, Package},
+    core::{Graph, NodeId, Package, Resource},
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -94,21 +94,10 @@ impl ExplorerRows {
             let walk = Walk { document, package, folders: package.folder_paths(), warnings, closed };
             let target = ExplorerTarget::Package { document };
             let mut children = Vec::new();
-            walk.level(&mut children, "", 1);
             let open = !closed.contains(&target);
-            rows.push(Row {
-                target,
-                name,
-                icon: "package",
-                depth: 0,
-                has_children: !children.is_empty(),
-                open,
-                warning: package_warning,
-                path: path.map(str::to_string),
-            });
-            if open {
-                rows.append(&mut children);
-            }
+            let has_children = walk.children(&mut children, open);
+            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string) });
+            rows.append(&mut children);
         }
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
@@ -126,83 +115,98 @@ impl ExplorerRows {
     }
 }
 
+enum PackageItem<'a> {
+    Folder(&'a str),
+    Resource(&'a Resource),
+    Graph(usize, &'a Graph),
+}
+
 impl Walk<'_> {
-    /// The rows under `parent` (a folder path, "" for the package), at row depth `depth`.
-    fn level(&self, rows: &mut Vec<Row>, parent: &str, depth: usize) {
-        // Imported paths are bounded too, but UI inspection can supply arbitrary state
-        if depth > 65 {
-            return;
+    /// Index direct children once and emit visible rows in folder, resource, graph order.
+    fn children(&self, rows: &mut Vec<Row>, open: bool) -> bool {
+        let mut children: HashMap<&str, Vec<PackageItem<'_>>> = HashMap::new();
+        for folder in &self.folders {
+            let parent = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+            children.entry(parent).or_default().push(PackageItem::Folder(folder));
         }
-        let (document, package) = (self.document, self.package);
-        for folder in self.folders.iter().filter(|path| path.rsplit_once('/').map_or("", |(parent, _)| parent) == parent) {
-            // The implicit Resources group is hidden until it contains assets or subfolders
-            if folder.eq_ignore_ascii_case("Resources")
-                && !package.resources.iter().any(|resource| resource.folder == *folder || resource.folder.starts_with(&format!("{folder}/")))
-                && !self.folders.iter().any(|path| path.starts_with(&format!("{folder}/")))
-            {
-                continue;
-            }
-            let target = ExplorerTarget::Folder { document, path: folder.clone() };
-            let mut children = Vec::new();
-            self.level(&mut children, folder, depth + 1);
-            let open = !self.closed.contains(&target);
-            rows.push(Row {
-                name: folder.rsplit('/').next().unwrap_or(folder).to_string(),
-                target,
-                icon: "folder",
-                depth,
-                has_children: !children.is_empty(),
-                open,
-                warning: String::new(),
-                path: None,
-            });
-            if open {
-                rows.append(&mut children);
-            }
+        for resource in &self.package.resources {
+            children.entry(&resource.folder).or_default().push(PackageItem::Resource(resource));
         }
-        for resource in package.resources.iter().filter(|resource| resource.folder == parent) {
-            rows.push(Row {
-                target: ExplorerTarget::Resource { document, name: resource.name.clone() },
-                name: resource.name.clone(),
-                icon: "image",
-                depth,
-                has_children: false,
-                open: false,
-                warning: if resource.bytes.is_empty() { tr("Missing resource").to_string() } else { String::new() },
-                path: None,
-            });
+        for (index, graph) in self.package.graphs.iter().enumerate() {
+            children.entry(&graph.folder).or_default().push(PackageItem::Graph(index, graph));
         }
-        for (index, graph) in package.graphs.iter().enumerate().filter(|(_, graph)| graph.folder == parent) {
-            let target = ExplorerTarget::Graph { document, index };
-            let mut children = Vec::new();
-            if graph.function.is_none() {
-                for node in graph.nodes.iter().filter(|node| matches!(node.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")) {
-                    children.push(Row {
-                        target: ExplorerTarget::Node { document, graph: index, node: node.id },
-                        name: crate::graph::node_label(node),
-                        icon: if node.def == "input_value" { "function" } else { "image" },
-                        depth: depth + 1,
-                        has_children: false,
-                        open: false,
+        let mut root = children.remove("").unwrap_or_default();
+        // Hide the implicit Resources group while it is empty
+        root.retain(|item| !matches!(item, PackageItem::Folder(path) if path.eq_ignore_ascii_case("Resources") && !children.contains_key(path)));
+        let has_children = !root.is_empty();
+        if !open {
+            return has_children;
+        }
+        let document = self.document;
+        let mut pending: Vec<_> = root.into_iter().rev().map(|item| (item, 1)).collect();
+        while let Some((item, depth)) = pending.pop() {
+            match item {
+                PackageItem::Folder(path) => {
+                    let target = ExplorerTarget::Folder { document, path: path.to_string() };
+                    let open = !self.closed.contains(&target);
+                    let contents = children.remove(path).unwrap_or_default();
+                    rows.push(Row {
+                        name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                        target,
+                        icon: "folder",
+                        depth,
+                        has_children: !contents.is_empty(),
+                        open,
                         warning: String::new(),
                         path: None,
                     });
+                    if open {
+                        pending.extend(contents.into_iter().rev().map(|item| (item, depth + 1)));
+                    }
                 }
+                PackageItem::Resource(resource) => rows.push(Row {
+                    target: ExplorerTarget::Resource { document, name: resource.name.clone() },
+                    name: resource.name.clone(),
+                    icon: "image",
+                    depth,
+                    has_children: false,
+                    open: false,
+                    warning: if resource.bytes.is_empty() { tr("Missing resource").to_string() } else { String::new() },
+                    path: None,
+                }),
+                PackageItem::Graph(index, graph) => self.graph_rows(rows, depth, index, graph),
             }
-            let open = !self.closed.contains(&target);
-            rows.push(Row {
-                name: graph.name.clone(),
-                icon: if graph.function.is_some() { "function" } else { "tree-structure" },
-                depth,
-                has_children: !children.is_empty(),
-                open,
-                warning: self.warnings.get(index).cloned().unwrap_or_default(),
+        }
+        has_children
+    }
+
+    fn graph_rows(&self, rows: &mut Vec<Row>, depth: usize, index: usize, graph: &Graph) {
+        let document = self.document;
+        let target = ExplorerTarget::Graph { document, index };
+        let mut ports = graph.nodes.iter().filter(|node| matches!(node.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")).peekable();
+        let has_children = graph.function.is_none() && ports.peek().is_some();
+        let open = !self.closed.contains(&target);
+        rows.push(Row {
+            name: graph.name.clone(),
+            icon: if graph.function.is_some() { "function" } else { "tree-structure" },
+            depth,
+            has_children,
+            open,
+            warning: self.warnings.get(index).cloned().unwrap_or_default(),
+            path: None,
+            target,
+        });
+        if open && has_children {
+            rows.extend(ports.map(|node| Row {
+                target: ExplorerTarget::Node { document, graph: index, node: node.id },
+                name: crate::graph::node_label(node),
+                icon: if node.def == "input_value" { "function" } else { "image" },
+                depth: depth + 1,
+                has_children: false,
+                open: false,
+                warning: String::new(),
                 path: None,
-                target,
-            });
-            if open {
-                rows.append(&mut children);
-            }
+            }));
         }
     }
 }
@@ -381,4 +385,32 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deeply_filed_graph_and_its_ports_remain_reachable_when_expanded() {
+        let mut graph = Graph::new("Leaf");
+        graph.folder = (0..80).map(|i| format!("Group{i}")).collect::<Vec<_>>().join("/");
+        let node = graph.add_node("output", [0.0; 2]);
+        let mut package = Package::new("Deep folders");
+        package.graphs.push(graph);
+        let session = Session::new(package);
+        let document = session.document_id;
+        let target = ExplorerTarget::Graph { document, index: 0 };
+        let port = ExplorerTarget::Node { document, graph: 0, node };
+
+        let expanded = ExplorerRows::new(&session, &HashSet::new());
+        let graph_row = expanded.index[&target];
+        assert_eq!(expanded.key(graph_row + 1), port);
+        assert!(expanded.depth(graph_row + 1) > expanded.depth(graph_row));
+
+        let folder = ExplorerTarget::Folder { document, path: "Group0".to_string() };
+        let collapsed = ExplorerRows::new(&session, &HashSet::from([folder.clone()]));
+        assert!(collapsed.has_children(collapsed.index[&folder]));
+        assert!(!collapsed.index.contains_key(&target));
+    }
 }

@@ -17,6 +17,7 @@ pub struct PatternEditor {
     pub(crate) selected_wires: Selection<u64>,
     pub(crate) inspected_node: Option<u32>,
     pub(super) menu_at: Pos2,
+    pub(super) menu_wire: Option<WireRef>,
     /// The live view of the canvas.
     pub(crate) view: CanvasView,
     /// The view commands for the canvas's next pass; starts with a fit.
@@ -56,6 +57,7 @@ impl PatternEditor {
             selected_wires: Selection::default(),
             inspected_node: None,
             menu_at: Pos2::ZERO,
+            menu_wire: None,
             // The canvas replaces the rect before the first draw; a rect with no area opens fitted.
             view: CanvasView::new(egui::Rect::NOTHING, Point::ZERO, 1.0),
             queued: vec![ViewRequest::Place(ViewCommands::FitOnScreen)],
@@ -66,12 +68,16 @@ impl PatternEditor {
     /// Opens the canvas menu at `at`, a point of the graph.
     pub(crate) fn open_menu(&mut self, at: Pos2) {
         self.menu_at = at;
+        self.menu_wire = None;
         self.menu_open = true;
     }
 
     /// The selected wires, as references, in the order they were picked (the refs need the graph, which the editor
     /// does not hold); an id no live wire has drops out.
     pub(crate) fn selected_wire_refs(&self, app: &MaterialCraftApp) -> Vec<WireRef> {
+        if self.selected_wires.items.is_empty() {
+            return Vec::new();
+        }
         let Some(graph) = self.current(app) else { return Vec::new() };
         let live = wires(graph);
         self.selected_wires.items.iter().filter_map(|id| live.iter().find(|wire| wire_id(&wire.wire) == *id)).map(|wire| wire.wire.clone()).collect()

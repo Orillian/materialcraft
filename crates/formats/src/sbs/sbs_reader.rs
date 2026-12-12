@@ -1,15 +1,13 @@
 use super::base_parameters::read_base_params;
 use super::component_usage;
 use super::connection::connect_all;
-use super::constant::{MAX_NODES, MAX_WIRES};
 use super::constant::{NODE_HALF_SIZE, SELF_DEPENDENCY};
 use super::embedded::{decode_embedded, decode_embedded_bounded};
 use super::embedded_error::EmbeddedError;
 use super::filter_map::{BASE_PARAMS, FilterMap, HANDLED_PARAMS, filter_by_sbs_name};
 use super::function_graph;
 use super::input_bridge::InputBridge;
-use super::instance_interface::MAX_INPUTS;
-use super::placeholder::{add_placeholder_input, fill_placeholder, placeholder_outputs};
+use super::placeholder::{add_placeholder_inputs, fill_placeholder, placeholder_outputs};
 use super::read_node::ReadNode;
 use super::sbs_value::{SbsValue, exposed_default, sbs_constant, to_natural_value, to_param_value};
 use super::type_code;
@@ -34,8 +32,6 @@ pub(super) struct SbsReader<'text, 'warnings> {
     pub(super) external_resource_names: HashMap<(String, String), String>,
     pub(super) direct_resource_names: HashMap<String, String>,
     pub(super) used_resource_names: HashSet<String>,
-    pub(super) node_count: usize,
-    pub(super) wire_count: usize,
 }
 
 impl<'text> SbsReader<'text, '_> {
@@ -46,11 +42,17 @@ impl<'text> SbsReader<'text, '_> {
         pkg: &mut Package,
         graphs: &mut Vec<(String, XmlNode<'a, 'text>)>,
         linked: &dyn Fn(&str) -> Option<Vec<u8>>,
-    ) {
+    ) -> crate::Result<()> {
+        // Full paths are retained by the document. Charge their expanded bytes before constructing them.
+        let mut path_bytes = craft_sbs::MAX_SBS_BYTES;
         let mut pending = vec![(folder.to_string(), content)];
         while let Some((folder, content)) = pending.pop() {
             for item in content.children().filter(|child| child.is_element()) {
                 let identifier = child_value(item, "identifier").unwrap_or("").trim().to_string();
+                let length = folder.len().saturating_add(usize::from(!folder.is_empty())).saturating_add(identifier.len());
+                path_bytes = path_bytes
+                    .checked_sub(length as u64)
+                    .ok_or_else(|| crate::FormatError::BadPackage("expanded item paths exceed the document byte budget".into()))?;
                 let path = if folder.is_empty() { identifier.clone() } else { format!("{folder}/{identifier}") };
 
                 match item.tag_name().name() {
@@ -61,11 +63,6 @@ impl<'text> SbsReader<'text, '_> {
                             if let Some(group_content) = child_element(item, "content") {
                                 pending.push((folder.clone(), group_content));
                             }
-                            continue;
-                        }
-
-                        if path.split('/').count() > 64 {
-                            self.warnings.add(format!("excessively nested folder `{path}` was skipped"));
                             continue;
                         }
 
@@ -87,6 +84,7 @@ impl<'text> SbsReader<'text, '_> {
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn read_resource(&mut self, item: XmlNode, identifier: &str, path: &str, pkg: &mut Package, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> String {
@@ -207,6 +205,8 @@ impl<'text> SbsReader<'text, '_> {
 
     pub(super) fn read_graph(&mut self, element: XmlNode<'_, 'text>, name: String) -> Graph {
         let mut graph = Graph::new(&name);
+        // Older SBS files without a defaultParentSize option were opened at 1024 pixels.
+        graph.size = [10; 2];
         let mut base = read_base_params(child_element(element, "baseParameters"), self.warnings);
         use materialcraft_core::{GraphSizeOffset, SizeMode};
         graph.output_size_function = base.functions.remove(&BaseParameter::OutputSize);
@@ -278,11 +278,6 @@ impl<'text> SbsReader<'text, '_> {
         let mut read_nodes: HashMap<String, ReadNode> = HashMap::new();
         let comp_nodes: Vec<XmlNode> = child_element(element, "compNodes").into_iter().flat_map(|c| children_named(c, "compNode")).collect();
         for comp_node in &comp_nodes {
-            if self.node_count >= MAX_NODES {
-                self.warnings.add(format!("only the first {MAX_NODES} nodes were read"));
-                break;
-            }
-
             let Some(uid) = child_value(*comp_node, "uid").map(str::to_string) else { continue };
 
             if read_nodes.contains_key(&uid) {
@@ -290,12 +285,11 @@ impl<'text> SbsReader<'text, '_> {
                 continue;
             }
 
-            self.node_count += 1;
             let mut node = self.read_node(&mut graph, *comp_node, &image_inputs, &outputs);
             if let Some(document_node) = graph.nodes.get_mut(node.index) {
                 document_node.disabled = child_value(*comp_node, "materialcraftDisabled") == Some("1");
             }
-            for input in child_element(*comp_node, "inputValues").into_iter().flat_map(|inputs| children_named(inputs, "compInputValue")).take(64) {
+            for input in child_element(*comp_node, "inputValues").into_iter().flat_map(|inputs| children_named(inputs, "compInputValue")) {
                 let identifier = child_value(input, "identifier").unwrap_or("");
                 let value_type = child_value(input, "type").and_then(|code| code.parse().ok()).and_then(materialcraft_core::ValueType::from_code);
                 if let Some(value_type) = value_type {
@@ -396,6 +390,8 @@ impl<'text> SbsReader<'text, '_> {
         for comp_node in comp_nodes {
             let Some(to) = child_value(*comp_node, "uid").and_then(|u| read_nodes.get(u)) else { continue };
 
+            let mut known_ports = None;
+            let mut placeholder_ports = Vec::new();
             for connection in child_element(*comp_node, "connections").into_iter().flat_map(|c| children_named(c, "connection")) {
                 let sbs_input = child_value(connection, "identifier").unwrap_or("");
                 let Some(from) = child_value(connection, "connRef").and_then(|u| read_nodes.get(u)) else {
@@ -417,18 +413,17 @@ impl<'text> SbsReader<'text, '_> {
                     None if to.open_inputs => {
                         if let Some(node) = graph.nodes.get_mut(to.index) {
                             if let Some(instance) = &mut node.instance {
-                                if !instance.inputs.iter().any(|port| port.identifier == sbs_input) {
-                                    if instance.inputs.len() >= MAX_INPUTS || sbs_input.is_empty() {
-                                        self.warnings.add(format!(
-                                            "graph `{name}`: invalid input `{sbs_input}` or instance at its {MAX_INPUTS}-input limit; wire was dropped"
-                                        ));
-                                        continue;
-                                    }
-
+                                if sbs_input.is_empty() {
+                                    self.warnings.add(format!("graph `{name}`: empty instance input identifier; wire was dropped"));
+                                    continue;
+                                }
+                                let known = known_ports.get_or_insert_with(|| instance.inputs.iter().map(|p| p.identifier.clone()).collect::<HashSet<_>>());
+                                if !known.contains(sbs_input) {
+                                    known.insert(sbs_input.to_string());
                                     instance.inputs.push(materialcraft_core::GraphPort { identifier: sbs_input.into(), type_code: 1 });
                                 }
                             } else {
-                                add_placeholder_input(node, sbs_input);
+                                placeholder_ports.push(sbs_input);
                             }
                         }
 
@@ -441,13 +436,12 @@ impl<'text> SbsReader<'text, '_> {
                     }
                 };
 
-                if self.wire_count >= MAX_WIRES {
-                    self.warnings.add(format!("graph `{name}`: the {MAX_WIRES} wire limit was reached; later wires were dropped"));
-                    return wires;
-                }
-
-                self.wire_count += 1;
                 wires.push(Connection { from: from.id, from_port, to: to.id, to_port });
+            }
+            if !placeholder_ports.is_empty()
+                && let Some(node) = graph.nodes.get_mut(to.index)
+            {
+                add_placeholder_inputs(node, &placeholder_ports);
             }
         }
 

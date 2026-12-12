@@ -1,6 +1,6 @@
 use crate::{Port, ports_with_connections};
-use materialcraft_core::{Graph, GraphIndex, NodeId, Package};
-use std::collections::BTreeMap;
+use materialcraft_core::{Connection, Graph, GraphIndex, NodeId, Package};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Port definitions resolved once for a cook, alongside borrowed graph lookups
 pub(crate) struct PreparedGraph<'a> {
@@ -8,6 +8,8 @@ pub(crate) struct PreparedGraph<'a> {
     pub order: Vec<NodeId>,
     pub parent_base: crate::resolved_base_parameters::ResolvedBaseParameters,
     pub base_error: Option<String>,
+    // An inactive picture can still supply the primary input's drawing properties
+    pub inactive: BTreeMap<NodeId, (&'a Connection, crate::ResolvedBaseParameters)>,
     ports: BTreeMap<NodeId, (Vec<Port>, Vec<Port>)>,
 }
 
@@ -27,7 +29,30 @@ impl<'a> PreparedGraph<'a> {
         let mut parent_base = crate::resolved_base_parameters::ResolvedBaseParameters::graph(graph, options);
         let base_error =
             parent_base.evaluate_graph_size(graph, options, variables).and_then(|()| parent_base.evaluate_graph_seed(graph, options, variables)).err();
-        Self { index, order, ports, parent_base, base_error }
+        Self { index, order, ports, parent_base, base_error, inactive: BTreeMap::new() }
+    }
+
+    pub fn image_edge(&self, id: NodeId, port: &str) -> Option<&'a Connection> {
+        self.index.input_of(id, port).filter(|edge| self.inactive.get(&id).is_none_or(|(unused, _)| unused.to_port != edge.to_port))
+    }
+
+    pub fn dependencies(&self, id: NodeId) -> impl Iterator<Item = &'a Connection> {
+        let unused = self.inactive.get(&id);
+        self.index.incoming(id).iter().copied().filter(move |edge| unused.is_none_or(|(inactive, _)| inactive.to_port != edge.to_port))
+    }
+
+    pub fn required_nodes(&self, roots: &[NodeId]) -> BTreeSet<NodeId> {
+        if self.inactive.is_empty() {
+            return self.index.required_nodes(roots);
+        }
+        let mut needed = BTreeSet::new();
+        let mut pending = roots.to_vec();
+        while let Some(id) = pending.pop() {
+            if needed.insert(id) {
+                pending.extend(self.dependencies(id).map(|edge| edge.from));
+            }
+        }
+        needed
     }
 
     pub fn input_base(&self, id: NodeId, cooked: &crate::Cooked) -> Option<crate::ResolvedBaseParameters> {
@@ -45,6 +70,8 @@ impl<'a> PreparedGraph<'a> {
         if !node.disabled && definition.is_some_and(|definition| definition.generator) {
             base.size = self.parent_base.size;
             base.size_underflow = self.parent_base.size_underflow;
+            base.scales_with_parent = self.parent_base.scales_with_parent;
+            base.parent_extent = self.parent_base.parent_extent;
             base.dynamic_size = self.parent_base.dynamic_size;
             base.bound_size = self.parent_base.bound_size;
         }
@@ -53,6 +80,11 @@ impl<'a> PreparedGraph<'a> {
     }
 
     pub fn source_base(&self, id: NodeId, port: &str, cooked: &crate::Cooked) -> Option<crate::ResolvedBaseParameters> {
+        if let Some((edge, base)) = self.inactive.get(&id)
+            && edge.to_port == port
+        {
+            return Some(*base);
+        }
         let edge = self.index.input_of(id, port)?;
         let index = self.ports(edge.from).1.iter().position(|output| output.id == edge.from_port)?;
         cooked.nodes.get(&edge.from)?.output_base(index)

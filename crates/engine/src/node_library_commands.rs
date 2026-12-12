@@ -168,6 +168,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
 
 /// Replace library-owned snapshots while retaining explicit user dependencies.
 fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) {
+    library.reuse_preview_revisions(&session.library);
     let mut changed = BTreeSet::new();
     session.library_sources.retain(|path, owned| session.linked_sources.get(path).is_some_and(|source| std::sync::Arc::ptr_eq(source, owned)));
     for path in session.library_sources.keys() {
@@ -183,7 +184,7 @@ fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) 
             continue;
         }
 
-        if session.linked_sources.get(path).is_none_or(|current| current.as_ref() != package.as_ref()) {
+        if session.linked_sources.get(path).is_none_or(|current| !std::sync::Arc::ptr_eq(current, package) && current.as_ref() != package.as_ref()) {
             session.linked_sources.insert(path.clone(), package.clone());
             changed.insert(path.clone());
         }
@@ -195,8 +196,9 @@ fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) 
         session.warn(warning.clone());
     }
     session.library = library;
-    session.library_installed();
-    session.refresh_links_from(changed);
+    if !changed.is_empty() {
+        session.refresh_links_from(changed);
+    }
 
     // The placements can change while every source stays the same
     session.library_installed();

@@ -6,6 +6,7 @@ use materialcraft_core::Value;
 
 /// Validated graph with input ids resolved to instruction indices
 pub struct Program {
+    pub(super) straight_line_steps: usize,
     pub(crate) instructions: Vec<Instruction>,
     pub(crate) output: usize,
     pub(crate) seed: u32,
@@ -14,6 +15,20 @@ pub struct Program {
     pub(super) pattern_components: std::collections::BTreeMap<usize, super::vector::PatternComponent>,
     pub(super) sequence_prefixes: Vec<super::sequence_prefix::Visit>,
     pub(super) loop_sums: std::collections::BTreeMap<usize, super::loop_sum::LoopSum>,
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let mut children = Vec::new();
+        for op in &mut self.instructions {
+            if let Some(call) = op.call.take() {
+                children.push(call.program);
+            }
+        }
+        while let Some(mut program) = children.pop() {
+            children.extend(program.instructions.iter_mut().filter_map(|op| Some(op.call.take()?.program)));
+        }
+    }
 }
 
 const MAX_EVALUATION_STEPS: usize = 100_000;
@@ -175,7 +190,7 @@ impl Program {
 
     fn run_with_random(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState, random: &mut FunctionRandom) -> Result<Value, String> {
         state.random = *random;
-        let mut remaining = MAX_EVALUATION_STEPS;
+        let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
         let result = self.run(context, state, &mut remaining, None);
         *random = state.random;
         result
@@ -195,7 +210,7 @@ impl Program {
     pub(super) fn evaluate_pixel(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<Value, String> {
         state.variables.clear();
         state.random = self.random_stream(context);
-        let mut remaining = MAX_EVALUATION_STEPS;
+        let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
         self.run(context, state, &mut remaining, None)
     }
 
@@ -333,8 +348,11 @@ impl Program {
 
                         // A function call consumes its caller's stream instead of restarting it
                         storage.random = state.random;
-                        let child = CallBindings { call, caller_assignments: &state.assignments, parent: bindings };
-                        let result = call.program.run(context, storage, remaining_steps, Some(&child));
+                        let depth = bindings.map_or(1, |scope| scope.depth + 1);
+                        let child = CallBindings { call, caller_assignments: &state.assignments, parent: bindings, depth };
+                        let mut run = || call.program.run(context, storage, remaining_steps, Some(&child));
+                        // Keep shallow calls in the per-pixel path allocation-free on WebAssembly.
+                        let result = if depth.is_multiple_of(8) { super::with_call_stack(run) } else { run() };
                         if let Some(plan) = reciprocals {
                             storage.returned_reciprocals = plan.results.map(|factor| factor.and_then(|f| f.read(storage)));
                         }

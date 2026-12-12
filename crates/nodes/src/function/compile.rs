@@ -17,8 +17,8 @@ pub(super) fn compile_program(
     literal_inputs: &[String],
     pixel: Option<&super::EvaluationContext<'_>>,
 ) -> Result<Program, String> {
-    let mut remaining = super::MAX_EXPANDED_NODES;
-    let mut program = compile_nested(graph, seed, 0, &mut remaining)?;
+    let mut remaining = super::MAX_REPEATED_INSTRUCTIONS;
+    let mut program = compile_nested(graph, seed, &mut BTreeSet::new(), &mut remaining)?;
     mark_literals(&mut program, literal_inputs.iter().map(|name| (name.as_str(), Constant::Literal)).collect());
     super::reciprocal::identify_products(&mut program, BTreeMap::new());
     plan_pixel_operations(&mut program, pixel, true);
@@ -26,16 +26,8 @@ pub(super) fn compile_program(
     Ok(program)
 }
 
-fn compile_nested(graph: &FunctionGraph, seed: u32, depth: usize, remaining: &mut usize) -> Result<Program, String> {
-    if graph.nodes.len() > 4096 {
-        return Err("function exceeds the 4096-node graph limit".into());
-    }
-
-    if depth > super::MAX_CALL_DEPTH || graph.nodes.len() > *remaining {
-        return Err(format!("function exceeds the {}-level or {}-node expanded execution limit", super::MAX_CALL_DEPTH, super::MAX_EXPANDED_NODES));
-    }
-
-    *remaining -= graph.nodes.len();
+fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const FunctionGraph>, remaining: &mut usize) -> Result<Program, String> {
+    let repeated = !seen.insert(std::ptr::from_ref(graph));
     let output = super::output_node(graph).ok_or("function has no result node")?.id;
     let mut nodes = BTreeMap::new();
     for node in &graph.nodes {
@@ -82,6 +74,9 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, depth: usize, remaining: &mu
             .collect();
         let sources: Vec<_> = ports.iter().filter_map(|(_, input)| **input).collect();
         if !visited {
+            if repeated {
+                *remaining = remaining.checked_sub(1).ok_or("repeated function calls exceed the expanded execution work limit")?;
+            }
             if !active.insert(id) {
                 return Err(format!("function cycle at node {id}"));
             }
@@ -152,7 +147,7 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, depth: usize, remaining: &mu
 
         let call = if let Some(instance) = &node.instance {
             let source = node.source.as_ref().ok_or_else(|| format!("unresolved Function Graph `{}`", instance.graph))?.as_ref().map_err(Clone::clone)?;
-            let program = compile_nested(source, seed, depth + 1, remaining)?;
+            let program = super::with_call_stack(|| compile_nested(source, seed, seen, remaining))?;
             for (port, index) in instance
                 .inputs
                 .iter()
@@ -238,6 +233,7 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, depth: usize, remaining: &mu
 
     let sequence_prefixes = super::sequence_prefix::identify(&instructions, output);
     Ok(Program {
+        straight_line_steps: 0,
         instructions,
         output,
         seed,
@@ -259,7 +255,7 @@ pub(super) fn remove_written_arguments<T>(program: &Program, arguments: &mut BTr
             && call.exports
         {
             // A callee's unrelated assignments leave the caller's known operands available.
-            remove_written_arguments(&call.program, arguments);
+            super::with_call_stack(|| remove_written_arguments(&call.program, arguments));
         }
         if op.definition.id == "set"
             && let Some(materialcraft_core::Value::Text(name)) = &op.value
@@ -289,7 +285,7 @@ fn mark_literals(program: &mut Program, mut arguments: BTreeMap<&str, Constant>)
             for (name, input) in call.inputs.iter().zip(&op.inputs) {
                 bound.insert(name.as_str(), source(input));
             }
-            mark_literals(&mut call.program, bound)
+            super::with_call_stack(|| mark_literals(&mut call.program, bound))
         } else if id.starts_with("const_") {
             Constant::Literal
         } else if id.starts_with("get_")
@@ -314,7 +310,7 @@ fn plan_pixel_operations(program: &mut Program, pixel: Option<&super::Evaluation
         let (previous, current) = program.instructions.split_at_mut(index);
         if let Some(op) = current.first_mut() {
             if let Some(call) = &mut op.call {
-                let lanes = plan_pixel_operations(&mut call.program, None, false);
+                let lanes = super::with_call_stack(|| plan_pixel_operations(&mut call.program, None, false));
                 if lanes.iter().any(Option::is_some) {
                     returned.insert(index, lanes);
                 }
@@ -334,6 +330,10 @@ fn plan_pixel_operations(program: &mut Program, pixel: Option<&super::Evaluation
     super::branch_inputs::identify(program, pattern_end..original_len);
     program.loop_sums =
         program.instructions.iter().enumerate().filter_map(|(index, op)| super::loop_sum::LoopSum::identify(program, op).map(|sum| (index, sum))).collect();
+    // A large straight-line program must be able to execute once. Repeated loop work stays bounded.
+    program.straight_line_steps = program.instructions.iter().fold(0usize, |steps, op| {
+        steps.saturating_add(4 + op.inputs.len()).saturating_add(op.call.as_ref().map_or(0, |call| call.program.straight_line_steps))
+    });
     exported
 }
 

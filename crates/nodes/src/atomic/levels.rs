@@ -45,6 +45,27 @@ fn levels(context: &CookContext) -> CookResult {
     let clamp = context.b("clamp_intermediate");
 
     let ranges: [_; 4] = std::array::from_fn(|c| ChannelRange::new(low[c], mid[c], high[c], output_low[c], output_high[c]));
+    if let Some(pixels) = image.gray_data() {
+        let maximum = if context.input_formats.first() == Some(&OutputFormat::U8) { u8::MAX as usize } else { u16::MAX as usize };
+        // A large stored plane visits each possible level many times. Build its curve once.
+        let table: Vec<_> = if image.integer_sampling() && pixels.len() >= 4 * (maximum + 1) {
+            (0..=maximum).map(|level| ranges[0].map(level as f32 / maximum as f32, clamp)).collect()
+        } else {
+            Vec::new()
+        };
+        let width = image.width() as usize;
+        return Ok(vec![Image::gray(image.width(), image.height(), |x, y| {
+            let value = pixels[y as usize * width + x as usize];
+            if !table.is_empty() {
+                let level = (value * maximum as f32).round() as usize;
+                // External and filtered inputs can carry values between stored levels, or a signed zero.
+                if level <= maximum && (level as f32 / maximum as f32).to_bits() == value.to_bits() {
+                    return table[level];
+                }
+            }
+            ranges[0].map(value, clamp)
+        })]);
+    }
     Ok(vec![image.map(image.kind(), |pixel| std::array::from_fn(|c| ranges[c].map(pixel[c], clamp)))])
 }
 

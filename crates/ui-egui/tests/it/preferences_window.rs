@@ -65,14 +65,6 @@ fn type_number(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, te
 }
 
 /// Picks `option` on the choice row named `row`, a segment or an entry of its drop-down.
-fn choose(harness: &mut Harness<'static, MaterialCraftApp>, row: &str, option: &str) {
-    if harness.query(By::new().role(Role::Button).label(option)).is_none() {
-        click(harness, Role::ComboBox, row);
-    }
-    harness.get_by_label(option).click();
-    harness.run_steps(4);
-}
-
 #[test]
 fn draft_limits_preserve_recents_and_undo_until_applied() {
     let mut harness = window_harness(app());
@@ -104,25 +96,25 @@ fn draft_limits_preserve_recents_and_undo_until_applied() {
 }
 
 #[test]
-fn draft_preview_size_reaches_the_session_only_on_apply_or_ok() {
+fn draft_cook_cache_budget_reaches_the_session_only_on_apply_or_ok() {
     let mut harness = window_harness(app());
-    let initial = harness.state().session.preview_size;
-    assert_ne!(initial, Some(1024), "the trial picks a size the session does not have");
+    let initial = harness.state().session.cook_resources.cache_mib;
+    assert_ne!(initial, 1024, "the trial picks a size the session does not have");
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
-    assert_eq!(harness.state().session.preview_size, initial, "the pick reached the session before Apply");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, initial, "the pick reached the session before Apply");
     click(&mut harness, Role::Button, "Cancel");
-    assert_eq!(harness.state().session.preview_size, initial);
+    assert_eq!(harness.state().session.cook_resources.cache_mib, initial);
 
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     click(&mut harness, Role::Button, "Apply");
-    assert_eq!(harness.state().session.preview_size, Some(1024));
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024);
 
-    choose(&mut harness, "Preview size while editing", "Full size");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "a second pick reached the session before OK");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "0");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "a second pick reached the session before OK");
     click(&mut harness, Role::Button, "OK");
-    assert_eq!(harness.state().session.preview_size, None);
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 0);
 }
 
 /// board-q151: in the whole app, Enter in a Preferences number field commits the typed value into the draft and the
@@ -231,14 +223,14 @@ fn a_users_f6_node_shortcut_wins_over_the_pane_move() {
 #[test]
 fn apply_keeps_a_preference_a_command_changed_while_open() {
     let mut harness = window_harness(app());
-    let initial = harness.state().session.preview_size;
+    let initial = harness.state().session.cook_resources.cache_mib;
     assert_ne!(harness.state().ui.prefs.grid_size, 48, "the trial sets a size the preferences do not have");
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     harness.state_mut().run("graph.grid.size", serde_json::json!({"size": 48})).unwrap();
     assert_eq!(harness.state().ui.prefs.grid_size, 48, "the command set the committed size");
     click(&mut harness, Role::Button, "Apply");
-    assert_ne!(harness.state().session.preview_size, initial, "the user's edit applied");
+    assert_ne!(harness.state().session.cook_resources.cache_mib, initial, "the user's edit applied");
     assert_eq!(harness.state().ui.prefs.grid_size, 48, "Apply put back the grid size the window opened with");
     assert_eq!(harness.state().session.grid_size, 48);
 }
@@ -254,15 +246,15 @@ fn ui_set_keeps_the_open_preferences_draft() {
         harness.run_steps(4);
     };
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     set(&mut harness, serde_json::json!({"preferencesPage": "graph"}));
     set(&mut harness, serde_json::json!({"preferencesPage": "general"}));
     click(&mut harness, Role::Button, "Apply");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "the staged pick survived the patches");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "the staged pick survived the patches");
 
-    choose(&mut harness, "Preview size while editing", "Full size");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "0");
     set(&mut harness, serde_json::json!({"windows": {"preferences": false}}));
     open(&mut harness);
     click(&mut harness, Role::Button, "OK");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "closing through ui.set dropped the staged pick");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "closing through ui.set dropped the staged pick");
 }

@@ -15,10 +15,11 @@ pub(super) fn definition() -> NodeDefinition {
 }
 
 fn directional_blur(context: &CookContext) -> CookResult {
-    blur(context, context.f("angle"))
+    directional_blur_with(context, &mut |_, _, _| Ok(None))
 }
 
-pub(super) fn blur(context: &CookContext, angle: f32) -> CookResult {
+pub fn directional_blur_with(context: &CookContext, dispatch: &mut super::BlurDispatch<'_>) -> CookResult {
+    let angle = context.f("angle");
     let intensity = context.f("intensity");
     let (input, source_format) = input_resize::blur_input(context, intensity);
     const BASE_RESOLUTION: f32 = 256.0;
@@ -61,6 +62,11 @@ pub(super) fn blur(context: &CookContext, angle: f32) -> CookResult {
             return Ok(vec![input]);
         }
         if reach > 2.0 {
+            let pass = super::BlurAxis { reach, horizontal, tile: tile[usize::from(!horizontal)] };
+            if let Some(image) = dispatch(&input, &[pass], context.format)? {
+                return Ok(vec![image]);
+            }
+
             return Ok(vec![box_filter::axis(&input, reach, horizontal, tile[usize::from(!horizontal)], source_format, context.format)]);
         }
         let step = if !horizontal {

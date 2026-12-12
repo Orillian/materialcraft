@@ -1,9 +1,12 @@
 //! Native function primitives, compilation and bounded evaluation
 
-// Individual graphs stay capped at 4096 nodes
-// Shared calls can expand to 72,973 nodes, so retain a global ceiling
-const MAX_EXPANDED_NODES: usize = 131_072;
-const MAX_CALL_DEPTH: usize = 16;
+// Repeated calls may expand the same body exponentially during compilation.
+const MAX_REPEATED_INSTRUCTIONS: usize = 131_072;
+
+/// Nested function calls use the current thread and obtain more stack only as needed.
+fn with_call_stack<T>(call: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(96 * 1024, 1024 * 1024, call)
+}
 
 // Keep absent loop limits aligned with fresh-node defaults
 const DEFAULT_LOOP_LIMIT: i32 = 32;
@@ -64,10 +67,10 @@ pub use node_types::node_types;
 pub use output::{can_be_output, output_node};
 pub(crate) use pattern_expression::PatternExpression;
 pub(crate) use processor::pixel_processor;
-pub use processor::pixel_processor_with_dependencies;
+pub use processor::{pixel_processor_sliced, pixel_processor_with_dependencies};
 pub use program::Program;
 pub(crate) use reciprocal::divide as pixel_divide;
-pub use resolve_instances::resolve_instances;
+pub use resolve_instances::{InstanceResolver, resolve_instances};
 pub(crate) use square_root::evaluate as pixel_sqrt;
 pub use system_variable::SystemVariable;
 pub(crate) use trigonometry::{pixel_sin_cos, uniform_sin_cos_turns};

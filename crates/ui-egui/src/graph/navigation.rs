@@ -3,15 +3,20 @@ use crate::graph::NODE_W;
 use egui::{Pos2, pos2};
 use serde_json::json;
 
-pub(super) fn view_center(app: &MaterialCraftApp) -> Pos2 {
-    let c = &app.ui.graph_camera;
-    let v = app.graph.view;
-    pos2(c.pan[0] + v.width() * 0.5 / c.zoom, c.pan[1] + v.height() * 0.5 / c.zoom)
+pub(super) fn view_center(app: &mut MaterialCraftApp) -> Option<Pos2> {
+    let center = app.ui.graph_camera.view(app.graph.view).center;
+    let point = pos2(center.x as f32, center.y as f32);
+    if point.is_finite() {
+        Some(point)
+    } else {
+        app.toast(crate::i18n::tr("The view center is outside the range for placing a node"), true);
+        None
+    }
 }
 
 /// Add library entry `id` (a comment, frame, pin or graph instance) in the middle of the view
 pub fn add_entry_in_view(app: &mut MaterialCraftApp, id: &str) {
-    let c = view_center(app);
+    let Some(c) = view_center(app) else { return };
     app.run("library.add", json!({"entry": id, "at": [c.x - NODE_W * 0.5, c.y - 60.0], "snapToGrid": app.ui.prefs.snap_to_grid}));
 }
 
@@ -22,7 +27,7 @@ pub fn add_node_near_selection(app: &mut MaterialCraftApp, def: &str) {
     let params = match sel {
         Some(id) if has_inputs && !app.session.output_ports(id).is_empty() => json!({"def": def, "connectFrom": {"node": id.0}}),
         _ => {
-            let c = view_center(app);
+            let Some(c) = view_center(app) else { return };
             json!({"def": def, "at": [c.x - NODE_W * 0.5, c.y - 60.0]})
         }
     };
@@ -32,7 +37,7 @@ pub fn add_node_near_selection(app: &mut MaterialCraftApp, def: &str) {
 
 /// Import the resource and its graph node in one atomic undo entry
 fn import_bitmap(app: &mut MaterialCraftApp, import: impl FnOnce(&mut materialcraft_engine::Session) -> materialcraft_engine::Result<String>) {
-    let center = view_center(app);
+    let Some(center) = view_center(app) else { return };
     let snap = app.ui.prefs.snap_to_grid;
     let result = app.session.group("Import bitmap", |session| {
         let resource = import(session)?;

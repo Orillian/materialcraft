@@ -3,16 +3,17 @@
 use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
-    primitives::{Draw, IconSpec, Priority, TextRun, ThumbRequest},
+    primitives::{Draw, IconSpec, TextRun, Thumbnails},
     style::{Corners, DataColor, StyleCx, SurfaceKind},
 };
-use materialcraft_engine::{core::Node, eval::Port};
-
-use crate::{
-    MaterialCraftApp,
-    graph::node_colors::NodeColors,
-    thumbs::{NodeFace, NodeThumb},
+use materialcraft_engine::{
+    core::{Node, NodeId},
+    eval::Port,
 };
+use std::cell::OnceCell;
+use std::sync::Arc;
+
+use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb};
 
 /// The side of a node card: every card of every graph type is this square.
 pub(crate) const NODE_W: f32 = 100.0;
@@ -41,11 +42,11 @@ pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHead
 pub(crate) struct MaterialKind {
     title: String,
     def: String,
-    ins: Vec<Port>,
-    outs: Vec<Port>,
+    ins: Arc<[Port]>,
+    outs: Arc<[Port]>,
     footer: Option<String>,
     tooltip: Option<String>,
-    texture: Option<(egui::TextureId, egui::Rect)>,
+    texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
     value: Option<String>,
     status: Option<String>,
     dot: bool,
@@ -81,7 +82,7 @@ impl NodeKind<()> for MaterialKind {
         }
         let header = node_header(cx.token_group::<NodeColors>().header(&self.def), cx);
         // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
-        Some(if self.texture.is_some() { header.overlay() } else { header })
+        Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
         self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
@@ -95,8 +96,7 @@ impl NodeKind<()> for MaterialKind {
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
         let image_inset = cx.tokens.space.gap.tight;
         let text_inset = cx.tokens.space.gap.inline;
-        if let Some(texture) = self.texture {
-            let (id, uv) = texture;
+        if let Some((id, uv)) = self.texture.get().copied().flatten() {
             draw.surface(rect.shrink(image_inset), SurfaceKind::Well, Corners::All);
             if self.disabled {
                 draw.faded(1.0 - craft_theme::Opacity::DISABLED, |draw| draw.texture(rect.shrink(image_inset * 2.0), id, uv));
@@ -114,44 +114,52 @@ impl NodeKind<()> for MaterialKind {
 }
 
 impl MaterialKind {
+    /// Card, wire and automation port indices all list inputs before outputs.
+    pub(super) fn ports(&self) -> impl Iterator<Item = (&Port, bool)> {
+        self.ins.iter().map(|port| (port, false)).chain(self.outs.iter().map(|port| (port, true)))
+    }
+
     /// Build the graph face from a node and the evaluated port lists.
-    pub(crate) fn new(app: &MaterialCraftApp, ctx: &egui::Context, node: &Node, ins: Vec<Port>, outs: Vec<Port>) -> Self {
-        let preview = app.ui.prefs.thumbnails && super::node_style::shows_preview(&outs) && !app.graph.thumbnails_cleared;
-        let result = app.session.cooked.nodes.get(&node.id);
+    pub(crate) fn new(app: &MaterialCraftApp, node: &Node, ins: Arc<[Port]>, outs: Arc<[Port]>) -> Self {
+        let result = crate::cook::display_node(app, node.id);
         let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
-        let thumbnail_side = NODE_W;
-        let texture = image
-            .filter(|_| preview)
-            .map(|image| {
-                app.thumbs.nodes(ctx).state(
-                    ctx,
-                    &NodeFace { image },
-                    &NodeThumb { cook: result.map_or(0, |r| r.key), port: 0 },
-                    &ThumbRequest::for_cell(thumbnail_side, ctx.pixels_per_point()),
-                    Priority::VISIBLE,
-                )
-            })
-            .and_then(|state| state.shown())
-            .map(|texture| (texture.id, texture.uv()));
         let graph = app.session.graph().ok();
         let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let footer = result.and_then(|_| {
-            image.map(|image| {
-                if app.session.preview_size.is_some() {
-                    format!("{}x{} {}", image.width(), image.height(), crate::i18n::tr("Preview"))
-                } else {
-                    format!("{}x{} - {}{bits}", image.width(), image.height(), if image.is_gray() { "L" } else { "C" })
-                }
-            })
-        });
+        let footer = image.map(|image| format!("{}x{} - {}{bits}", image.width(), image.height(), if image.is_gray() { "L" } else { "C" }));
         let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
             .filter(|s| !s.is_empty())
             .or_else(|| result.is_none().then(|| "hourglass".to_string()));
         let title = super::node_style::node_label(node);
-        let tooltip = tooltip(app, node.id);
-        Self { title, def: node.def.clone(), ins, outs, footer, tooltip, texture, value, status, dot: node.def == "dot", disabled: node.disabled }
+        let tooltip = tooltip(app, node);
+        Self {
+            title,
+            def: node.def.clone(),
+            ins,
+            outs,
+            footer,
+            tooltip,
+            texture: OnceCell::new(),
+            value,
+            status,
+            dot: node.def == "dot",
+            disabled: node.disabled,
+        }
+    }
+
+    /// Request a node picture only when the graph builds its visible row.
+    pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId, store: &Thumbnails<NodeThumb>) {
+        self.texture.get_or_init(|| {
+            if !super::node_style::shows_preview(&self.outs) {
+                return None;
+            }
+            let result = crate::cook::display_node(app, id)?;
+            let image = result.outputs.first()?.as_image()?;
+            let key = NodeThumb { cook: result.key, port: 0 };
+            let state = app.thumbs.node_face(ctx, store, &key, image);
+            state.shown().map(|texture| (texture.id, texture.uv()))
+        });
     }
 
     /// The node card's document rectangle, a `NODE_W` square with its top-left corner at `pos`; a Dot centred on it.
@@ -164,28 +172,10 @@ impl MaterialKind {
     }
 }
 
-/// The localized description of a node definition or its limited preview.
-pub(crate) fn tooltip(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId) -> Option<String> {
-    let graph = app.session.graph().ok()?;
-    let node = graph.node(node).ok()?;
-    if let Some(error) = app.session.cooked.nodes.get(&node.id).and_then(|result| result.error.as_ref()) {
+/// The localized description of a node or its cook error.
+fn tooltip(app: &MaterialCraftApp, node: &Node) -> Option<String> {
+    if let Some(error) = crate::cook::display_node(app, node.id).and_then(|result| result.error.as_ref()) {
         return Some(error.clone());
-    }
-    let result = app.session.cooked.nodes.get(&node.id);
-    let image = result.and_then(|result| result.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
-    if let (Some(image), Some(limit), Some(result)) = (image, app.session.preview_size, result)
-        && let Some(graph) = app.session.graph().ok()
-        && let [width, height] = graph.size_px()
-    {
-        let bits = result.base.format.bits();
-        return Some(format!(
-            "{} x {} ({bits}bpc)\n{}: {width} x {height}\n{}: {limit} px\n{}",
-            image.width(),
-            image.height(),
-            crate::i18n::tr("Parent size"),
-            crate::i18n::tr("Preview limit"),
-            crate::i18n::tr("Change Preview size while editing in Edit > Preferences. Exports use each node's configured output size.")
-        ));
     }
     // The hint names the node over its description.
     let description = materialcraft_engine::nodes::find(&node.def).map(|definition| crate::i18n::tr(definition.description).to_string());

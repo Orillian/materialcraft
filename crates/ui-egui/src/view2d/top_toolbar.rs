@@ -39,10 +39,11 @@ fn icon(name: &'static str) -> IconSpec<'static> {
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
     let view = app.session.view2d.clone();
+    let full_image = shown.is_some_and(|image| image.refining_to.is_none());
     let choices = shown.map(|shown| OutputChoice::all(app, shown)).unwrap_or_default();
     let mut acts = Vec::new();
 
-    Bar::new(tr("2D view tools"), BarKind::Tool).compact().trailing(|ui, _| crate::preview_resolution::show(app, ui)).show(ui, |ui, _| {
+    Bar::new(tr("2D view tools"), BarKind::Tool).compact().show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let in_use = view.background.is_some();
@@ -50,12 +51,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             if IconButton::new(icon("image")).label(name).tooltip(name).selected(in_use).show(ui).clicked() {
                 acts.push(Act::Background);
             }
-            if IconButton::new(icon("save")).label(tr("Save image...")).tooltip(tr("Save image...")).enabled(shown.is_some()).show(ui).clicked() {
+            if IconButton::new(icon("save")).label(tr("Save image...")).tooltip(tr("Save image...")).enabled(full_image).show(ui).clicked() {
                 acts.push(Act::Save);
             }
         }
         let copy = tr("Copy image to the clipboard");
-        if IconButton::new(icon("copy")).label(copy).tooltip(copy).enabled(shown.is_some()).show(ui).clicked() {
+        if IconButton::new(icon("copy")).label(copy).tooltip(copy).enabled(full_image).show(ui).clicked() {
             acts.push(Act::Copy);
         }
         if let Some(parameters) = output_menu(ui, &choices) {
@@ -107,8 +108,13 @@ fn background_image(app: &mut MaterialCraftApp) {
 /// Put the image on the clipboard as the view draws it; `None` when nothing was copied (no image, a refused buffer, a
 /// clipboard that would not take it), each with a toast saying so.
 pub(crate) fn copy_image(app: &mut MaterialCraftApp, context: &egui::Context) -> Option<serde_json::Value> {
-    let Some((width, height, pixels)) = &app.view2d.shown else { return None };
-    let snapshot = materialcraft_engine::DisplaySnapshot::image(*width, *height, pixels.clone(), app.view2d.shown_premultiplied);
+    let snapshot = match super::copy_snapshot(app) {
+        Ok(snapshot) => snapshot?,
+        Err(message) => {
+            app.toast(message.to_owned(), false);
+            return None;
+        }
+    };
     let (result, output) = app.run_with_display_snapshot("view.2d.copyImage", json!({}), snapshot);
     let (width, height, pixels, premultiplied) = output?.into_image()?;
 

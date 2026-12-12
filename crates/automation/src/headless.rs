@@ -65,7 +65,8 @@ fn read_trusted(path: &str) -> Result<Vec<u8>, AutomationError> {
 }
 
 impl Headless {
-    pub fn new(session: Session, fs: Filesystem) -> Headless {
+    pub fn new(mut session: Session, fs: Filesystem) -> Headless {
+        session.install_blur_factory(materialcraft_render::blur_executor);
         Headless { session, fs, scene: None, light: None }
     }
 
@@ -242,15 +243,50 @@ impl Headless {
     /// Export every output of a graph into folder `dir`
     pub fn export(&mut self, p: &Value) -> Result<Value, AutomationError> {
         let dir = p.get("dir").and_then(Value::as_str).ok_or_else(|| bad("`dir` is required"))?;
-        let (files, mut report) = materialcraft_engine::material_bake::export(&self.session, p, |path| {
-            self.read(path).map_err(|e| materialcraft_engine::EngineError::Other(e.to_string()))
-        })?;
-        self.create_dir_all(dir)?;
-
+        enum Staged<'a> {
+            Local(materialcraft_engine::formats::StagedFile),
+            Workspace(crate::workspace::StagedWrite<'a>),
+        }
+        let mut staged = Vec::new();
+        let mut stage = |file: materialcraft_engine::Exported| -> Result<(), AutomationError> {
+            if staged.is_empty() {
+                self.create_dir_all(dir)?;
+            }
+            let path = if dir == "." { file.file } else { format!("{}/{}", dir.trim_end_matches('/'), file.file) };
+            let output = match &self.fs {
+                Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
+                Filesystem::TrustedLocal => Staged::Local(
+                    materialcraft_engine::formats::StagedFile::write(Path::new(&path), &file.bytes).map_err(|e| AutomationError::Io(e.to_string()))?,
+                ),
+                Filesystem::Workspace(workspace) => Staged::Workspace(workspace.stage(&path, &file.bytes)?),
+            };
+            staged.push((path, output));
+            Ok(())
+        };
+        // Stop the encoder immediately while preserving the caller's original filesystem error.
+        let mut file_error = None;
+        let report = materialcraft_engine::material_bake::export_to(
+            &self.session,
+            p,
+            |path| self.read(path).map_err(|e| materialcraft_engine::EngineError::Other(e.to_string())),
+            &mut |file| {
+                stage(file).map_err(|error| {
+                    let message = error.to_string();
+                    file_error = Some(error);
+                    materialcraft_engine::EngineError::Other(message)
+                })
+            },
+        );
+        if let Some(error) = file_error {
+            return Err(error);
+        }
+        let mut report = report?;
         let mut written = Vec::new();
-        for exported in files {
-            let path = if dir == "." { exported.file.clone() } else { format!("{}/{}", dir.trim_end_matches('/'), exported.file) };
-            self.write(&path, &exported.bytes)?;
+        for (path, output) in staged {
+            match output {
+                Staged::Local(file) => file.publish(true).map_err(|e| AutomationError::Io(e.to_string()))?,
+                Staged::Workspace(file) => file.publish()?,
+            }
             written.push(path);
         }
         report["files"] = json!(written);
@@ -284,11 +320,6 @@ impl Headless {
     /// Render the assigned material or a node output as PNG
     pub fn render_png(&mut self, o: &RenderOptions) -> Result<Rendered, AutomationError> {
         let max = if self.trusted() { MAX_LOCAL_RENDER_SIDE } else { MAX_PNG_SIDE };
-        let saved = self.session.preview_size;
-        if o.full {
-            self.session.preview_size = None;
-            self.session.dirty = true;
-        }
         self.session.cook_if_dirty();
         let out = match o.view.as_deref().unwrap_or("3d") {
             "2d" => self.render_2d(o, max),
@@ -296,10 +327,6 @@ impl Headless {
             other => Err(bad(format!("unknown view `{other}` (3d or 2d)"))),
         };
 
-        if o.full {
-            self.session.preview_size = saved;
-            self.session.dirty = true;
-        }
         let (w, h, rgba) = out?;
         let png = encode_png(w, h, rgba)?;
         check_png(png.len())?;
