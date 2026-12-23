@@ -18,7 +18,15 @@ pub struct EnvImage {
     pub data: Vec<[f32; 3]>,
 }
 
+/// The browser build embeds no photographs: the four EXRs (~15 MiB) would push its WASM past
+/// the 24 MiB gate in packaging/web/package.sh, so callers fall back to procedural lighting.
+#[cfg(target_arch = "wasm32")]
+pub fn panorama(_name: &str) -> Option<EnvImage> {
+    None
+}
+
 /// Decode the selected equirectangular photograph in linear HDR at its native resolution.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn panorama(name: &str) -> Option<EnvImage> {
     let (_, filename) = materialcraft_geom::view::environment_asset(name)?;
     macro_rules! embedded {
