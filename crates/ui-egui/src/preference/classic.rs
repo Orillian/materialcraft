@@ -178,11 +178,19 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
         let stack = if graphite { dialog::inset_sides() } else { Stack::new() };
         let mut divider = None;
         let body = stack.fill().show(ui, |ui, _| {
+            // The page fills the room left by search and the footer, with its own scrolling settings
+            let room = ui.available_rect_before_wrap();
+            let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
+            if measuring && room.is_finite() {
+                ui.expand_to_include_rect(room);
+                return;
+            }
+
             // Classic puts its search field inside the page when it has no header slot
             let search_height = if search.is_some() { 0.0 } else { StyleCx::of_env(ui.ctx(), &env).control().height + env.tokens.space.gap.row };
             model.page_height = (ui.available_height() - search_height).max(0.0);
 
-            let first = (graphite && !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx())).then(|| ui.painter().add(Shape::Noop));
+            let first = (graphite && !measuring).then(|| ui.painter().add(Shape::Noop));
             let page = PreferencesPage::new(Bind::bound(state)).layout(PreferencesLayout::Classic);
             let align = |values: &mut craft_ui::runtime::env::AppValues| {
                 values.set(CaptionAlign::Start);
@@ -306,9 +314,38 @@ mod tests {
                 MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
                 craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
             })
-            .build_ui_state(|ui, app| super::super::show(app, ui), app);
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    if app.ui.windows.preferences {
+                        super::super::show(app, ui);
+                    }
+                },
+                app,
+            );
         harness.run_steps(4);
         harness
+    }
+
+    #[test]
+    fn reopening_preferences_after_resize_keeps_keyboard_focus_inside_the_page() {
+        let mut harness = preferences("general");
+        harness.get_by_role_and_label(Role::Button, "Cancel").click();
+        harness.run_steps(4);
+        assert!(!harness.state().ui.windows.preferences);
+
+        harness.set_size(egui::vec2(960.0, 600.0));
+        harness.state_mut().ui.windows.preferences = true;
+        harness.run_steps(4);
+        harness.get_by_role_and_label(Role::ComboBox, "Language").focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_role_and_label(Role::ComboBox, "Language").is_focused());
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(3);
+
+        let next = harness.get_by_role_and_label(Role::ComboBox, "Brightness");
+        assert!(next.is_focused() && next.rect().is_positive());
+        let footer = harness.get_by_role_and_label(Role::Button, "OK").rect();
+        assert!(footer.is_positive() && next.rect().bottom() <= footer.top());
     }
 
     #[test]

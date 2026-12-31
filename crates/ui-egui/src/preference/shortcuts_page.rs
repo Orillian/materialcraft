@@ -643,11 +643,15 @@ pub(super) fn checked_prefs(draft: &super::preferences_state::Draft, committed: 
 }
 
 /// A command may acquire a key after the user recorded it. Check only collisions between
-/// independent edits so unrelated saved bindings never prevent applying Preferences
-pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committed: &Overrides, ctx: &egui::Context) -> Result<Overrides, String> {
+/// independent edits. Return no replacement when the user left the shortcuts alone.
+pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committed: &Overrides, ctx: &egui::Context) -> Result<Option<Overrides>, String> {
+    if draft.overrides == draft.base_overrides {
+        return Ok(None);
+    }
+
     let merged = draft.merged_overrides(committed);
-    if draft.overrides == draft.base_overrides || *committed == draft.base_overrides {
-        return Ok(merged);
+    if *committed == draft.base_overrides {
+        return Ok(Some(merged));
     }
 
     let live = craft_ui::runtime::commands::keymap(ctx).ok_or_else(|| tr("Shortcuts are unavailable").to_owned())?;
@@ -671,7 +675,7 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
         return Err(conflict_message(&map, holder, shortcut_label(ctx, map.platform(), &conflict.chord)));
     }
 
-    Ok(merged)
+    Ok(Some(merged))
 }
 
 #[cfg(test)]

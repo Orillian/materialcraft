@@ -50,12 +50,12 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
     let mut window = std::mem::take(&mut app.ui.preferences.window);
-    window.selected = app.ui.preferences_page.clone();
+    window.selected.clone_from(&app.ui.preferences_page);
     let model = PrefsDraft::new(app, ui);
     let closed = classic::show(ui, &mut window, model);
     if window.selected != app.ui.preferences_page {
         app.ui.preferences.capturing = None;
-        app.ui.preferences_page = window.selected.clone();
+        app.ui.preferences_page.clone_from(&window.selected);
     }
     app.ui.preferences.window = window;
 
@@ -205,11 +205,15 @@ impl PreferencesDraft for PrefsDraft<'_> {
     }
 
     fn apply(&mut self) -> Result<(), String> {
-        let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
-        let overrides = shortcuts_page::checked_overrides(&draft, &ui.shortcut_overrides, &self.ctx)?;
-        ui.prefs = shortcuts_page::checked_prefs(&draft, &ui.prefs, &self.ctx)?;
-        ui.shortcut_overrides = overrides;
+        let Some(draft) = ui.preferences.draft.as_ref() else { return Ok(()) };
+
+        let overrides = shortcuts_page::checked_overrides(draft, &ui.shortcut_overrides, &self.ctx)?;
+        ui.prefs = shortcuts_page::checked_prefs(draft, &ui.prefs, &self.ctx)?;
+        if let Some(overrides) = overrides {
+            ui.shortcut_overrides = overrides;
+        }
+
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();
 
@@ -221,13 +225,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
     }
 
     fn cancel(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(agents) = self.app.agents.as_mut() {
-            agents.discard_draft();
-        }
-        let ui = &mut self.app.ui;
-        ui.preferences.draft = Some(Draft::of(&ui.prefs, &ui.shortcut_overrides));
-        ui.preferences.capturing = None;
+        discard(self.app);
     }
 }
 
