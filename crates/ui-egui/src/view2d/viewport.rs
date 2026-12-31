@@ -115,6 +115,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut device: Option<()> = None;
     let hand = &mut app.view2d.hand;
     let mut hosted: Option<ToolHostResponse> = None;
+    let mut raster = None;
 
     let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
         // Skip tool input on measuring passes to avoid handling gestures twice
@@ -142,15 +143,20 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             display = display.extent(Extent::Tiled).uncapped(true);
         }
 
-        if raster_size == size {
-            display.show_at(ui, body.rect);
+        let id = if raster_size == size {
+            Some(display.show_at(ui, body.rect).response.id)
         } else if let Some(mut space) = canvas_space(&body.env) {
             let [sx, sy]: [f64; 2] = std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(raster_size[axis]));
             space.view.center.x /= sx;
             space.view.center.y /= sy;
             space.view.zoom *= sy;
             space.view.aspect *= sx / sy;
-            with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
+            Some(with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect)).response.id)
+        } else {
+            None
+        };
+        if !measuring {
+            raster = id;
         }
 
         let paint =
@@ -163,6 +169,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
     if !area.is_positive() || !craft_ui::runtime::measure::effect(ui.ctx(), "2D viewport placement") {
         return;
+    }
+
+    // Moving between docks can leave a second copy of the same raster under the old component id
+    if let Some(id) = raster {
+        let previous = std::mem::replace(&mut app.view2d.host_raster, host_source.is_some().then_some(id));
+        if let Some(old) = previous.filter(|old| *old != id) {
+            RasterDisplay::release_cached(ui.ctx(), old);
+        }
     }
 
     app.view2d.viewport = area;
@@ -224,6 +238,27 @@ fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     if craft_ui::runtime::measure::effect(ui.ctx(), "view2d release") {
         release(app);
+        release_stale_raster(app, ui.ctx());
+    }
+}
+
+/// A closed viewport can keep its source for Copy without holding a texture. A hidden viewport
+/// whose source has gone away cannot rely on another draw to release its cached tiles.
+pub(crate) fn release_stale_raster(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let state = &mut app.view2d;
+    if state.host_raster.is_none() && state.device_shown.is_none() {
+        return;
+    }
+    if state.shown_revision.is_some() && app.ui.dock.is_open(crate::docking::Panel::View2d) {
+        return;
+    }
+
+    if let Some(id) = state.host_raster.take() {
+        RasterDisplay::release_cached(ctx, id);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(gpu) = state.gpu.as_mut().filter(|gpu| gpu.holds_picture()) {
+        gpu.release();
     }
 }
 
@@ -897,6 +932,39 @@ mod tests {
         }
 
         assert_eq!(conversions, 0, "{conversions} foreground conversions during 30 mix changes");
+    }
+
+    #[test]
+    fn closing_the_2d_dock_releases_raster_textures_and_reopening_uploads_the_same_source() {
+        use crate::docking::Panel;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let size = [128, 64];
+        let image = Image::filled(size[0], size[1], materialcraft_engine::image::Kind::Color, [0.5; 4]);
+        let shown = Shown { node: NodeId(0), image: ShownImage::Host(image), size, key: 7, levels: None, bits: "32", refining_to: None, draft: false };
+        let manager = ctx.tex_manager();
+
+        for _ in 0..3 {
+            let mut frame = ctx.run_ui(Default::default(), |ui| show(&mut app, ui, Some(&shown)));
+            let texture = frame
+                .textures_delta
+                .set
+                .keys()
+                .copied()
+                .find(|id| manager.read().meta(*id).is_some_and(|meta| meta.size == size.map(|side| side as usize)))
+                .expect("the raster uploaded the picture");
+            frame.textures_delta.clear();
+            release_stale_raster(&mut app, &ctx);
+            assert!(manager.read().meta(texture).is_some(), "a visible view should reuse its upload");
+
+            app.ui.dock.close(Panel::View2d);
+            release_stale_raster(&mut app, &ctx);
+            assert!(manager.read().meta(texture).is_none(), "a closed view should free the texture without another draw");
+            assert!(app.view2d.screenshot_pixels().is_some(), "the valid source remains available to Copy");
+            app.ui.dock.toggle(Panel::View2d);
+        }
     }
 
     #[test]

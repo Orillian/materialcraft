@@ -81,6 +81,7 @@ pub struct MaterialCraftApp {
     pub(crate) frame: Option<craft_window::policy::Decision>,
     /// The command states the runtime reads each frame.
     pub(crate) command_states: craft_tracked::Tracked<craft_ui::runtime::commands::CommandStates>,
+    pub(crate) command_inputs: commands::StateInputs,
     /// The app's commands.
     pub(crate) catalog: craft_ui::runtime::commands::AppCatalog,
     /// The user's shortcut changes over the catalog's defaults.
@@ -96,6 +97,8 @@ pub struct MaterialCraftApp {
     drop_refused: bool,
     /// The shared services, replaced as a whole on a language change.
     pub(crate) host: Arc<craft_host::Host>,
+    /// The context retains the Host between frames, so its file service holds only a weak link back.
+    file_wake_context: Option<Arc<egui::Context>>,
     /// The native file panels behind the Host's file service: they open on the main thread, once per pass.
     #[cfg(not(target_arch = "wasm32"))]
     file_panels: Option<craft_dialogs::service::FilePanels>,
@@ -129,6 +132,7 @@ pub struct MaterialCraftApp {
     /// Node output thumbnails and library previews
     pub thumbs: thumbs::Thumbs,
     pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
+    pub(crate) explorer_warnings: crate::explorer::WarningCache,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
     pub(crate) navigation_drag: Option<crate::canvas_navigation::Drag>,
@@ -176,8 +180,9 @@ pub struct MaterialCraftApp {
         std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), Box<crate::properties::NodeControls>>,
     /// The name typed for a new preset
     pub(crate) preset_name: String,
-    /// The unapplied Function JSON text, by the graph, node and parameter it was typed for
-    pub(crate) function_json: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId, String), String>,
+    /// Unapplied Function JSON follows the inspected graph and parameter across tab changes
+    pub(crate) function_json: crate::properties::FunctionDrafts,
+    pub(crate) metadata_tables: crate::properties::MetadataTables,
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
     /// The command the open gesture last ran, so its release does not run it again
@@ -224,6 +229,9 @@ impl MaterialCraftApp {
         // Consume recorded trackpad input before the runtime scrolls the preferences page
         ctx.add_plugin(crate::preferences::TrackpadCapture::default());
         craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
+        // Let the native event loop skip motion within an unchanged hover target
+        // Canvas readouts and other position-dependent surfaces opt in to every move
+        craft_ui::runtime::pointer::gate_pointer_moves(ctx);
         let fonts = appearance::ui_font_stack();
         fonts.install(ctx);
         Ok(fonts)
@@ -292,10 +300,16 @@ impl MaterialCraftApp {
         crate::app_icons::register();
 
         let host = Self::host_builder().jobs(craft_host::default_jobs());
+        let context = Arc::downgrade(app.file_wake_context.insert(Arc::new(cc.egui_ctx.clone())));
+        let wake = move || {
+            if let Some(ctx) = context.upgrade() {
+                ctx.request_repaint();
+            }
+        };
+
         #[cfg(not(target_arch = "wasm32"))]
         let host = {
-            let ctx = cc.egui_ctx.clone();
-            let (files, panels) = craft_dialogs::service::FileService::new(craft_host::Wake::new(move || ctx.request_repaint()));
+            let (files, panels) = craft_dialogs::service::FileService::new(craft_host::Wake::new(wake));
             app.file_panels = Some(panels);
             app.thumbs.enable_persistence(app.ui.prefs.library_cache);
             host.files(Arc::new(files))
@@ -303,10 +317,7 @@ impl MaterialCraftApp {
 
         // The browser host uses the browser's own picker and downloads
         #[cfg(target_arch = "wasm32")]
-        let host = {
-            let ctx = cc.egui_ctx.clone();
-            host.files(Arc::new(craft_platform::browser_files::BrowserFiles::new(move || ctx.request_repaint())))
-        };
+        let host = host.files(Arc::new(craft_platform::browser_files::BrowserFiles::new(wake)));
         app.host = Arc::new(host.build());
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -368,6 +379,7 @@ impl MaterialCraftApp {
             toasts: Vec::new(),
             frame: None,
             command_states: Default::default(),
+            command_inputs: Default::default(),
             catalog,
             overrides: Default::default(),
             menu: Default::default(),
@@ -376,6 +388,7 @@ impl MaterialCraftApp {
             native_menu: None,
             drop_refused: false,
             host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
+            file_wake_context: None,
             #[cfg(not(target_arch = "wasm32"))]
             file_panels: None,
             notices: craft_ui::notices::NoticeCenter::new(),
@@ -396,6 +409,7 @@ impl MaterialCraftApp {
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
             library_rows: None,
+            explorer_warnings: Default::default(),
             graph: graph::GraphView::default(),
             navigation_drag: None,
             pointer_press: Default::default(),
@@ -430,6 +444,7 @@ impl MaterialCraftApp {
             property_reveal: None,
             preset_name: String::new(),
             function_json: Default::default(),
+            metadata_tables: Default::default(),
             pending_text: None,
             gesture_run: None,
             levels_histograms: Default::default(),
@@ -858,6 +873,7 @@ impl MaterialCraftApp {
 
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
         self.refresh_node_controls(command);
+        crate::explorer::refresh_documents(self, command);
         crate::view3d::property_colors::refresh(self, command);
         crate::properties::refresh_pin(self, command);
         crate::view2d::refresh_pin(self, command);
@@ -1076,9 +1092,7 @@ impl eframe::App for MaterialCraftApp {
         crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
-            let mut states = std::mem::take(&mut self.command_states);
-            commands::states(self, ctx, &mut states);
-            self.command_states = states;
+            commands::states(self, ctx);
             let mut root = appearance::root_env(&self.ui.prefs);
             #[cfg(not(target_arch = "wasm32"))]
             crate::updates_ui::layout::prepare(&mut root, self);
@@ -1213,6 +1227,7 @@ impl MaterialCraftApp {
         self.end_inspection_on_selection();
         self.reconcile_editors();
         graph::view_tabs::release_hidden_previews(self);
+        view2d::release_stale_raster(self, ctx);
         graph::view_export::cancel_if_unavailable(self);
         self.publish_clipboard(ctx);
         for toast in std::mem::take(&mut self.toasts) {
@@ -1264,8 +1279,9 @@ impl MaterialCraftApp {
         let update = false;
         #[cfg(not(target_arch = "wasm32"))]
         let deferred = std::cell::Cell::new(None);
+        // Use the same snapshot for the status key and its text, even if the cache lock changes hands
+        let readout = toolbar::StatusReadout::capture(self, ui.ctx());
         let shell = craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
-            // The bars read session state that has no version of its own, so they run every pass
             .title_bar_if(
                 !system_frame || in_window,
                 |app: &MaterialCraftApp| Some(app.menu.revision().count),
@@ -1273,7 +1289,7 @@ impl MaterialCraftApp {
                     title_bar(ui, in_window.then_some(&app.menu));
                 },
             )
-            .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
+            .status(true, |app| readout.version(app), |ui, _, app| readout.show(app, ui))
             .body(|ui, _, app: &mut MaterialCraftApp| {
                 docking::show(app, ui);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1311,6 +1327,7 @@ impl MaterialCraftApp {
             web_files::dropped(self, &files);
         }
         self.thumbs.finish_node_frame(ui.ctx());
+        self.thumbs.finish_library_frame(ui.ctx());
         toolbar::finish(ui);
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);

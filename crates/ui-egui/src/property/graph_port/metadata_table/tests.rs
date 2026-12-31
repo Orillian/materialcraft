@@ -52,6 +52,21 @@ fn snapshot(h: &mut Harness<'_, MaterialCraftApp>, name: &str) {
 }
 
 #[test]
+fn closing_a_document_releases_its_metadata_row_state() {
+    let mut h = panel("graph", 320.0);
+    assert!(h.state().metadata_tables.0.is_empty());
+    h.get_by_role_and_label(Role::Button, "Add metadata").click();
+    h.run();
+    let document = h.state().session.document_id;
+    assert!(!h.state().metadata_tables.0.is_empty());
+    h.state_mut().run("file.new", json!({"newPackage":true, "template":"empty"})).unwrap();
+    h.run();
+    assert!(!h.state().metadata_tables.0.is_empty());
+    h.state_mut().run("package.close", json!({"document":document,"discard":true})).unwrap();
+    assert!(h.state().metadata_tables.0.is_empty());
+}
+
+#[test]
 fn metadata_rows_fit_after_pointer_and_keyboard_add() {
     #[cfg(not(target_arch = "wasm32"))]
     let _guard = std::env::var_os("MC_SNAPSHOT_DIR").map(|_| crate::native_adapter_guard());

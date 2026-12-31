@@ -44,6 +44,40 @@ fn catalog_hits_share_entries_and_replaced_packages_release_them() {
     assert!(last.upgrade().is_none());
 }
 
+/// A focused row can disappear and return under a new filter without keeping old keys alive.
+#[test]
+fn filters_reuse_visible_keys_and_release_the_previous_allocation() {
+    let mut app = app();
+    let entries = app.session.library_entries();
+    let target = LibraryTarget::of(&app);
+    app.ui.library_search = "blur".into();
+    let held = {
+        let order = visible(&mut app, &entries, &target);
+        let rows = EntryRows { entries: &entries, rows: &order };
+        let key = rows.shared_key("node:blur").unwrap();
+        let at = rows.index_of(&key).unwrap();
+        assert!(Arc::ptr_eq(&key, &rows.key(at)));
+        key
+    };
+    let previous = Arc::downgrade(&held);
+
+    app.ui.library_search = "uniform".into();
+    {
+        let order = visible(&mut app, &entries, &target);
+        let rows = EntryRows { entries: &entries, rows: &order };
+        assert!(rows.index_of(&held).is_none());
+    }
+
+    app.ui.library_search = "blur".into();
+    let order = visible(&mut app, &entries, &target);
+    let rows = EntryRows { entries: &entries, rows: &order };
+    let at = rows.index_of(&held).unwrap();
+    assert_eq!(rows.key(at), held);
+    assert_eq!(rows.get(&held).unwrap().id, "node:blur");
+    drop(held);
+    assert!(previous.upgrade().is_none());
+}
+
 /// Open project graphs remain separate from reusable library entries.
 #[test]
 fn open_package_graphs_are_explorer_resources_not_library_entries() {
@@ -429,6 +463,26 @@ mod panel {
 
     /// The list view selects a row, stars it with the star button, adds it from its context menu, and the icon view
     /// marks the favourite.
+    #[test]
+    fn external_search_and_favorite_changes_reach_the_toolbar_without_pointer_input() {
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut h = harness();
+        h.state_mut().ui.library_selected = Some("node:blur".into());
+        h.state_mut().ui.library_search = "blur".into();
+        h.run_steps(3);
+        assert!(h.query_by_label("Add to favorites").is_some());
+        let search = h.get_by_label("Search the library");
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
+
+        h.state_mut().ui.library_favorites.push("node:blur".into());
+        h.state_mut().ui.library_search = "blu".into();
+        h.run_steps(2);
+        assert!(h.query_by_label("Remove from favorites").is_some());
+        let search = h.get_by_label("Search the library");
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blu"));
+    }
+
     #[test]
     fn the_list_view_selects_stars_and_adds() {
         let mut h = harness();

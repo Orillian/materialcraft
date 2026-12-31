@@ -58,6 +58,86 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
     assert_eq!(seed(&h), original);
 }
 
+#[test]
+fn hovering_base_parameters_reuses_other_sections_and_keeps_their_edits_current() {
+    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "section-hover");
+    h.get_by_role_and_label(Role::Slider, "Random seed").hover();
+    h.run_steps(4);
+
+    let sections = last_pass_memo_runs(&h.ctx);
+    assert!(sections.iter().any(|(_, _, run)| *run == MemoRun::Replayed));
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters").rect();
+    let attributes = h.get_by_role_and_label(Role::Group, "Attributes").rect();
+    assert!((base.bottom() - attributes.top()).abs() <= 1.0 / h.ctx.pixels_per_point());
+
+    h.state_mut().run("graph.attributes", json!({"label": "Edited elsewhere"})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Label").value().as_deref(), Some("Edited elsewhere"));
+}
+
+#[test]
+fn material_override_notice_tracks_view_changes_without_a_document_edit() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.attributes", json!({"materialModel": "lambert"})).unwrap();
+    let mut h = panel(app, "material-override");
+    h.set_size(egui::vec2(WIDTH, 3200.0));
+    let notice = "The default 3D material currently overrides the graph model.";
+    for follow in [true, false, true] {
+        h.state_mut().session.view3d.follow_graph_model = follow;
+        h.run_steps(3);
+        assert_eq!(h.query_by_role_and_label(Role::Label, notice).is_some(), !follow);
+    }
+}
+
+#[test]
+fn an_expanded_graph_input_picks_up_the_finished_preview_and_its_scripted_menu() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    graph.size = [4; 2];
+    let id = graph.add_node("input_color", [0.0; 2]);
+    let node = graph.node_mut(id).unwrap();
+    node.params.insert("identifier".into(), Value::Text("Paint".into()));
+    node.functions.insert("default".into(), FunctionGraph::constant(Value::Color([0.5; 4])));
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-port-preview");
+    h.set_size(egui::vec2(WIDTH, 4200.0));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Paint").click();
+    h.run();
+    h.event(egui::Event::PointerGone);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_some());
+
+    // Publishing this result leaves the document revision alone
+    h.state_mut().session.cook();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_none());
+    assert!(h.query_by_role_and_label(Role::Label, "Current value").is_some());
+
+    h.state_mut().hooks.parameter_menu = Some(crate::control_hooks::ParameterMenu { node: id, param: "default".into(), base: false, inheritance: false });
+    h.run_steps(3);
+    assert!(h.query_by_label("Use stored value").is_some());
+}
+
+#[test]
+fn keyboard_add_reveals_the_new_metadata_editor_in_the_active_graph() {
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-metadata");
+    h.set_size(egui::vec2(WIDTH, 600.0));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Add metadata").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+
+    let key = h.get_by_role_and_label(Role::TextInput, "Metadata key");
+    let value = h.get_by_role_and_label(Role::TextInput, "Metadata value");
+    assert!(key.is_focused());
+    assert!(h.ctx.content_rect().contains_rect(key.rect().union(value.rect())));
+}
+
 fn verify_resource_picker(node_definition: &str, import_label: &str, other_label: &str, expected_extension: &str, other_extension: &str) {
     let files = Arc::new(ScriptedFiles::held());
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());

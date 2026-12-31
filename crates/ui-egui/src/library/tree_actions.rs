@@ -3,7 +3,7 @@
 
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{MemoView, Outbox, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use egui::{Response, Ui};
@@ -31,25 +31,45 @@ pub(super) fn can_add_filter(app: &MaterialCraftApp, key: &str) -> bool {
     }
 }
 
-/// The toolbar over the tree: Add folder, Add a new filter (under the selected top category or folder) and Edit item
-/// (opens the editor strip for the selected row).
-pub(super) fn toolbar_buttons(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let selected = app.ui.library_category.clone();
-    let filter_parent = can_add_filter(app, &selected);
-    let folder = button(ui, "new_folder", "Add folder", true).clicked();
-    let filter = button(ui, "square_plus", "Add a new filter", filter_parent).clicked();
-    let edit = button(ui, "pencil", "Edit item", !selected.is_empty()).clicked();
+enum TreeAction {
+    AddFolder,
+    AddFilter,
+    Edit,
+}
 
-    if folder {
-        add_folder(app);
-    }
+/// The buttons depend only on the actions allowed for the selected row. Keep the
+/// heading bounds for the divider on replay, and dispatch clicks only on a live run.
+pub(super) fn toolbar(app: &mut MaterialCraftApp, ui: &mut Ui) -> egui::Rect {
+    let selected = &app.ui.library_category;
+    let mut actions = Vec::new();
+    let tools = (can_add_filter(app, selected), !selected.is_empty(), Outbox::new(&mut actions));
+    let bounds = MemoView::new("library-folders", tools, |(filter_parent, editable, out), ui| {
+        let bar = crate::toolbar::section(ui, "Library folder tools").show(ui, |ui, _| {
+            if button(ui, "new_folder", "Add folder", true).clicked() {
+                out.send(TreeAction::AddFolder);
+            }
+            if button(ui, "square_plus", "Add a new filter", *filter_parent).clicked() {
+                out.send(TreeAction::AddFilter);
+            }
+            if button(ui, "pencil", "Edit item", *editable).clicked() {
+                out.send(TreeAction::Edit);
+            }
+        });
+        bar.output.response.rect
+    })
+    .show(ui);
 
-    if filter {
-        add_filter(app, &selected);
+    for action in actions {
+        match action {
+            TreeAction::AddFolder => add_folder(app),
+            TreeAction::AddFilter => {
+                let selected = app.ui.library_category.clone();
+                add_filter(app, &selected);
+            }
+            TreeAction::Edit => app.ui.library_editor = true,
+        }
     }
-    if edit {
-        app.ui.library_editor = true;
-    }
+    bounds.unwrap_or(egui::Rect::NOTHING)
 }
 
 /// An icon button named `name`, its name its tooltip.

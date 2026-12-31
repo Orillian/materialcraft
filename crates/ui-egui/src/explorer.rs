@@ -3,7 +3,7 @@
 use craft_behavior::IconId;
 use craft_ui::{
     buttons::{IconButton, PopupMark},
-    contract::{Gap, PopupKind, Props as _, Show as _, ShowContainer as _},
+    contract::{Gap, MemoView, PopupKind, Props as _, Show as _, ShowContainer as _},
     layout_components::Stack,
     menu::MenuItem,
     primitives::IconSpec,
@@ -17,15 +17,41 @@ mod explorer_target;
 mod explorer_tree;
 mod graph_warnings;
 mod read_only_package;
+mod row_inputs;
+mod warning_cache;
 pub(crate) use actions::is_package_file;
 pub(crate) use context_menu::target as row_target;
 pub use explorer_state::ExplorerState;
 pub use explorer_target::ExplorerTarget;
 pub(crate) use explorer_tree::package_row_name;
 use serde_json::json;
+pub(crate) use warning_cache::WarningCache;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+
+/// A package can close while the tree is hidden. Do not carry its selection or folders into another document.
+pub(crate) fn refresh_documents(app: &mut MaterialCraftApp, command: &str) {
+    if matches!(command, "graph.delete" | "folder.remove" | "edit.undo" | "edit.redo") {
+        app.explorer_warnings.release_stale(&app.session);
+        return;
+    }
+
+    if !matches!(command, "file.open" | "file.reload" | "package.close" | "package.closeAll" | "file.newAtomicSample") {
+        return;
+    }
+
+    app.explorer_warnings.release_stale(&app.session);
+    let state = &mut app.ui.explorer;
+    let live = |row: &ExplorerTarget| app.session.document_generation(row.document()).is_some();
+    if state.selected.as_ref().is_some_and(|row| !live(row)) {
+        state.selected = None;
+    }
+    state.closed.retain(live);
+    if state.closed.is_empty() {
+        state.closed = Default::default();
+    }
+}
 
 /// True when the package `document` is one of MaterialCraft's bundled library packages, which cannot be saved over.
 pub(crate) fn bundled(app: &MaterialCraftApp, ctx: &egui::Context, document: u64) -> bool {
@@ -342,14 +368,17 @@ pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
 /// Save the highlighted package and offer the working export commands.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
+    let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
+    let saveable = has_package && !bundled(app, ui.ctx(), document);
 
-    crate::toolbar::section(ui, "Explorer tools").show(ui, |ui, _| {
-        let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
-        let saveable = has_package && !bundled(app, ui.ctx(), document);
-
-        IconButton::command(IconSpec::svg(IconId::new("save")), save).tooltip(tr("Save selected element")).enabled(saveable).show(ui);
-        export_menu(ui, has_package);
-    });
+    // Include the command parameters so selecting a different background package retargets Save.
+    MemoView::new("explorer-tools", (save, saveable, has_package), |(save, saveable, exportable), ui| {
+        crate::toolbar::section(ui, "Explorer tools").show(ui, |ui, _| {
+            IconButton::command(IconSpec::svg(IconId::new("save")), save.clone()).tooltip(tr("Save selected element")).enabled(*saveable).show(ui);
+            export_menu(ui, *exportable);
+        });
+    })
+    .show(ui);
 }
 
 /// The Export button and its menu of the ways to export the open package's material.
@@ -448,6 +477,37 @@ mod tests {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{By, NodeT as _, Queryable as _};
     use serde_json::json;
+
+    #[test]
+    fn closing_a_background_document_releases_only_its_explorer_and_inspector_state() {
+        use super::ExplorerTarget;
+        use materialcraft_engine::{FunctionGraphTarget, GraphTarget, core::BaseParameter};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let active = GraphTarget::active(&app.session);
+        let keep = ExplorerTarget::Package { document: active.document };
+        let draft = |target| (target, FunctionGraphTarget::GraphBase { parameter: BaseParameter::RandomSeed });
+        app.session.graph_mut().unwrap().seed_function = Some(Default::default());
+        app.ui.explorer.closed.insert(keep.clone());
+        app.function_json.insert(draft(active), crate::properties::FunctionDraft::new(&app.session, active, "keep".into()).unwrap());
+
+        for _ in 0..4 {
+            app.run("file.new", json!({"name":"Temporary", "template":"empty", "newPackage":true})).unwrap();
+            let other = GraphTarget::active(&app.session);
+            let close = ExplorerTarget::Package { document: other.document };
+            app.ui.explorer.selected = Some(close.clone());
+            app.ui.explorer.closed.insert(close);
+            app.function_json.insert(draft(other), crate::properties::FunctionDraft::new(&app.session, other, "draft".repeat(1024)).unwrap());
+            app.run("package.activate", json!({"document":active.document})).unwrap();
+            app.run("package.close", json!({"document":other.document, "discard":true})).unwrap();
+
+            assert!(app.ui.explorer.selected.is_none());
+            assert_eq!(app.ui.explorer.closed.len(), 1);
+            assert!(app.ui.explorer.closed.contains(&keep));
+            assert_eq!(app.function_json.len(), 1);
+            assert_eq!(app.function_json[&draft(active)].text, "keep");
+        }
+    }
 
     /// The Explorer's row of the graph named `name`.
     fn row(name: &str) -> By<'_> {

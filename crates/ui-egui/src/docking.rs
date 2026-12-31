@@ -797,6 +797,11 @@ impl DockPanels<Panel> for Panels<'_> {
         }
 
         Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
+            // The dock already set the size of each viewport. Its controls handle
+            // input and should only run once, outside the stack's sizing passes.
+            Panel::Graph | Panel::View3d | Panel::View2d if craft_ui::runtime::measure::active(ui.ctx()) => {
+                ui.advance_cursor_after_rect(ui.available_rect_before_wrap());
+            }
             Panel::Graph => {
                 if let Some(id) = crate::graph::view_tabs::docked_id(app) {
                     crate::graph::tabs::canvas(app, ui, id);

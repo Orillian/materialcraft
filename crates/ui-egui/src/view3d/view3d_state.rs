@@ -41,6 +41,8 @@ pub struct View3dState {
     pub(super) tex: Option<TextureHandle>,
     /// What the texture shows: (content key, full quality)
     pub(super) key: Option<(u64, bool)>,
+    /// Last rendered settings and their revision, local to this panel and its pending frames
+    pub(super) frame_settings: Option<(Box<materialcraft_engine::View3d>, u64)>,
     /// The view size (points) the texture was rendered for
     pub(super) tex_size: Option<(u32, u32)>,
     /// The view size on the last frame

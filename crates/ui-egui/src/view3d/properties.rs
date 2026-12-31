@@ -389,12 +389,9 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
     set(app, "environment", &environment);
 
     if let Some((_, file)) = materialcraft_engine::geom::view::environment_asset(&app.session.view3d.environment) {
-        let store = app.thumbs.environment_previews(ui.ctx());
-        let source = app.thumbs.library_source(&app.session.library);
-        let key = crate::thumbs::LibraryThumb::Environment(file.into());
         let slot = DropAction::new(|_: &super::EnvironmentDrag| true).sizing(Sizing::FillWidth).show(ui, |ui, _| {
             Picture::painter(file, ThumbAspect::new(2, 1), |painter, rect| {
-                store.paint_cell(painter, rect, &source, &key, None);
+                app.thumbs.paint_environment(painter, rect, &app.session.library, file);
             })
             .extent(PictureSize::Fill)
             .description(tr("Drop an HDR environment here or onto the 3D view"))

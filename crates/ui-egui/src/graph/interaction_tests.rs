@@ -7,6 +7,21 @@ use serde_json::json;
 use super::frames::Frames;
 use crate::{MaterialCraftApp, UiState, menus};
 
+#[test]
+fn blank_canvas_skips_equivalent_hover_moves_but_keeps_port_tracking_live() {
+    let mut frames = Frames::new(new_session());
+    let center = frames.app.graph.view.center();
+    let nearby = center + vec2(1.0, 0.0);
+    frames.run(vec![Event::PointerMoved(center)], Modifiers::NONE);
+    let needs_frame = |frames: &Frames, to| frames.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(center), to);
+    assert!(!needs_frame(&frames, nearby));
+    assert!(needs_frame(&frames, frames.app.graph.view.left_top() - vec2(2.0, 2.0)));
+
+    frames.app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert!(needs_frame(&frames, nearby), "port and badge hover depends on the exact point");
+}
+
 fn drag(frames: &mut Frames, from: Pos2, to: Pos2) {
     drag_with(frames, from, to, Modifiers::NONE);
 }
@@ -403,6 +418,24 @@ fn batched_frame_press_keeps_the_edge_and_initial_motion() {
         assert!((rect[0] * frames.app.ui.graph_camera.zoom - (to.x - from.x)).abs() < 1.0, "{rect:?} release={release}");
         assert_eq!(rect[1], 0.0);
         assert!(!frames.app.graph.frame_owns_press());
+
+        // A deferred release can arrive after the pass that committed the resize
+        frames.run(Vec::new(), modifiers);
+        assert_eq!(frames.app.session.graph().unwrap().frames[0].rect, rect);
+
+        if release && !outside {
+            // The next press on the same frame is a separate move
+            let start = frames.app.graph.frames[0].1.center_top() + vec2(0.0, 8.0);
+            let end = start + vec2(0.0, 32.0);
+            frames.run(vec![button(start, true), Event::PointerMoved(end), button(end, false)], modifiers);
+            frames.run(Vec::new(), modifiers);
+            frames.run(Vec::new(), modifiers);
+
+            let moved = frames.app.session.graph().unwrap().frames[0].rect;
+            assert!((moved[1] * frames.app.ui.graph_camera.zoom - (end.y - start.y)).abs() < 1.0, "{moved:?}");
+            assert_eq!(moved[0], rect[0]);
+            assert_eq!(moved[2..], rect[2..]);
+        }
     }
 }
 

@@ -86,6 +86,8 @@ pub struct GraphView {
     /// The backdrop resize preview: the frame and its rect
     pub(crate) resizing: Option<(u64, Rect)>,
     frame_drag: Option<frame_resize::FrameDrag>,
+    /// The shared backdrop gesture whose release follows our own frame edit.
+    deferred_frame_release: Option<(u64, GestureId)>,
     /// Center an Explorer output in the next live canvas, including when switching graphs.
     pub(crate) center_output: Option<(materialcraft_engine::GraphTarget, NodeId)>,
     /// View commands for the canvas's next pass
@@ -477,6 +479,7 @@ impl GraphView {
         self.moving = None;
         self.resizing = None;
         self.frame_drag = None;
+        self.deferred_frame_release = None;
         self.hovered_frame = None;
         self.pointed_title = None;
         self.search = None;
@@ -539,6 +542,7 @@ impl Default for GraphView {
             marquee_cancelled: false,
             resizing: None,
             frame_drag: None,
+            deferred_frame_release: None,
             center_output: None,
             pending_views: Vec::new(),
             import_menu: None,

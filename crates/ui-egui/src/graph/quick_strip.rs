@@ -214,7 +214,11 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                 }
                 QuickGroup::Align => {
                     stack_checkbox(app, ui);
-                    if plan.align_whole { alignment_tools(ui) } else { folded_alignment_tools(app, ui) }
+                    if plan.align_whole {
+                        craft_ui::contract::MemoView::new("alignment-tools", (), |_, ui| alignment_tools(ui)).shown_out_of_view().show(ui);
+                    } else {
+                        folded_alignment_tools(app, ui);
+                    }
                 }
             }
         })

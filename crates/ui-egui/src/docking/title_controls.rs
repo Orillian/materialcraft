@@ -7,11 +7,14 @@ use craft_behavior::IconId;
 use craft_i18n::Direction;
 use craft_theme::{Rgba, Tokens, Variant};
 use craft_ui::buttons::{IconButton, PressFocus};
-use craft_ui::contract::{Meta, Props as _, Show as _};
+use craft_ui::contract::{MemoView, Meta, Outbox, Props as _, Show as _};
 use craft_ui::primitives::{Glyph, IconSpec, paint_icon};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::UiTokens;
 use egui::emath::GuiRounding as _;
+
+mod title_buttons;
+use title_buttons::TitleButtons;
 
 /// Keep each title action on the same device pixel grid when a dock divider or document tab starts between pixels.
 #[derive(craft_ui::contract::MemoProps)]
@@ -223,13 +226,23 @@ fn dimensions(ui: &egui::Ui, height: f32) -> (f32, f32, f32) {
 
 pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect) -> (Option<PanelTitleAction>, f32) {
     let rect = pixel_rect(ui, ui.layer_id(), rect);
-    let count = if can_pin(target) { 4.0 } else { 3.0 };
-    let (side, gap, inset) = dimensions(ui, rect.height());
-    let width = side * count + gap * (count - 1.0) + inset;
+    let controls = TitleButtons::new(app, target, title, true);
+    let sizes = dimensions(ui, rect.height());
+    let width = controls.width(sizes);
     let bounds = egui::Rect::from_min_max(egui::pos2((rect.right() - width).max(rect.left()), rect.top()), rect.right_bottom());
     let mut buttons = ui.new_child(egui::UiBuilder::new().id_salt("title actions").max_rect(bounds).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let (action, _) = show(app, &mut buttons, target, title, true, rect.height());
-    (action, bounds.left())
+    let mut actions = Vec::new();
+
+    // Replay idle rails with their focus stops and accessible states. A click belongs to a single pass
+    let inputs = (controls, sizes, Outbox::new(&mut actions));
+    MemoView::new(("title-buttons", target), inputs, |(controls, sizes, actions), ui| {
+        if let (Some(action), _) = draw_buttons(ui, controls, *sizes) {
+            actions.send(action);
+        }
+    })
+    .shown_out_of_view()
+    .show(&mut buttons);
+    (actions.pop(), bounds.left())
 }
 
 pub(crate) fn show(
@@ -240,29 +253,28 @@ pub(crate) fn show(
     active: bool,
     height: f32,
 ) -> (Option<PanelTitleAction>, egui::Rect) {
-    let (side, gap, inset) = dimensions(ui, height);
-    let count = if !active {
-        1.0
-    } else if can_pin(target) {
-        4.0
-    } else {
-        3.0
-    };
-    let scale = (ui.available_width() / (count * side + (count - 1.0) * gap + inset)).clamp(0.0, 1.0);
+    let controls = TitleButtons::new(app, target, title, active);
+    let sizes = dimensions(ui, height);
+    draw_buttons(ui, &controls, sizes)
+}
+
+fn draw_buttons(ui: &mut egui::Ui, controls: &TitleButtons<'_>, sizes: (f32, f32, f32)) -> (Option<PanelTitleAction>, egui::Rect) {
+    let (side, gap, inset) = sizes;
+    let scale = (ui.available_width() / controls.width(sizes)).clamp(0.0, 1.0);
     let side = side * scale;
     ui.spacing_mut().item_spacing.x = gap * scale;
     let graphite = crate::appearance::is_graphite(&Env::of(ui));
-    let key = match target {
+    let key = match controls.target {
         PanelTitleTarget::Graph(id) => format!("graph.tabs.{id}"),
         PanelTitleTarget::Properties => "properties".into(),
         PanelTitleTarget::Panel(panel) => panel.name().replace(' ', "").to_ascii_lowercase(),
     };
 
     let mut action = None;
-    let label = |template| trf(template, &[("title", &title)]);
+    let label = |template| trf(template, &[("title", &controls.title)]);
     let mut button = |glyph: &'static str, template, suffix, command| {
         let name = label(template);
-        let pin = (command == PanelTitleAction::Pin).then(|| title_actions::is_pinned(app, target));
+        let pin = controls.pinned.filter(|_| command == PanelTitleAction::Pin);
         let icon = TitleGlyph { icon: IconId::new(glyph) };
         let (_, rect) = ui.allocate_space(egui::Vec2::splat(side));
         let button = crate::toolbar::option_button(IconSpec::glyph(&icon));
@@ -272,7 +284,7 @@ pub(crate) fn show(
             .automation_key(format!("{key}.{suffix}"))
             .label(name.clone())
             .tooltip(name)
-            .enabled(title_actions::available(app, target, command))
+            .enabled(controls.enabled(command))
             .selected(pin.unwrap_or(false))
             .press_focus(PressFocus::Keep)
             .show_at(ui, rect);
@@ -289,14 +301,13 @@ pub(crate) fn show(
         button.response.rect
     };
 
-    if active {
-        if can_pin(target) {
-            let pinned = title_actions::is_pinned(app, target);
+    if controls.active {
+        if let Some(pinned) = controls.pinned {
             button("mc-pin", if pinned { "Unpin {title}" } else { "Pin {title}" }, "pin", PanelTitleAction::Pin);
         }
 
-        let floating = title_actions::is_floating(app, target);
-        let maximized = title_actions::is_maximized(app, target);
+        let floating = controls.floating;
+        let maximized = controls.maximized;
         button(if floating { "mc-dock" } else { "mc-float" }, if floating { "Dock {title}" } else { "Undock {title}" }, "undock", PanelTitleAction::Undock);
         button("mc-maximize", if maximized { "Restore {title}" } else { "Maximize {title}" }, "maximize", PanelTitleAction::Maximize);
     }
@@ -304,4 +315,46 @@ pub(crate) fn show(
     let close = button("mc-close", "Close {title}", "close", PanelTitleAction::Close);
     ui.add_space((inset - gap).max(0.0) * scale);
     (action, close)
+}
+
+#[test]
+fn idle_title_replays_and_tracks_external_placement_and_keyboard_pin() {
+    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let target = PanelTitleTarget::Panel(Panel::View3d);
+    let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+        })
+        .build_ui_state(
+            move |ui, app| {
+                let room = ui.available_rect_before_wrap();
+                let rect = room.with_max_y(room.top() + ui.spacing().interact_size.y);
+                if let (Some(action), _) = trailing(app, ui, target, "Scene", rect) {
+                    assert!(title_actions::invoke(app, target, action));
+                }
+            },
+            app,
+        );
+    harness.run_steps(4);
+    assert!(last_pass_memo_runs(&harness.ctx).iter().any(|(_, _, run)| *run == MemoRun::Replayed));
+    assert!(harness.query_by_role_and_label(Role::Button, "Undock Scene").is_some());
+
+    assert!(title_actions::invoke(harness.state_mut(), target, PanelTitleAction::Undock));
+    harness.run_steps(3);
+    assert!(harness.query_by_role_and_label(Role::Button, "Dock Scene").is_some());
+    assert!(harness.query_by_role_and_label(Role::Button, "Undock Scene").is_none());
+
+    harness.get_by_role_and_label(Role::Button, "Pin Scene").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(4);
+
+    let unpin = harness.get_by_role_and_label(Role::Button, "Unpin Scene");
+    assert_eq!(unpin.accesskit_node().data().toggled(), Some(Toggled::True));
+    assert!(unpin.is_focused());
+    assert!(title_actions::is_pinned(harness.state(), target));
 }

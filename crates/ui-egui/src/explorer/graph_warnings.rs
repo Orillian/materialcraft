@@ -10,7 +10,7 @@ use materialcraft_engine::{
 use std::{collections::HashSet, sync::Weak};
 
 /// The Explorer can inspect an unopened graph without cooking it or retaining any of its images.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct GraphWarnings {
     snapshot: Weak<GraphData>,
     language: &'static str,
@@ -19,6 +19,10 @@ pub(super) struct GraphWarnings {
 }
 
 impl GraphWarnings {
+    pub(super) fn matches(&self, graph: &Graph) -> bool {
+        self.snapshot.ptr_eq(&graph.weak_snapshot())
+    }
+
     pub(super) fn message(&mut self, graph: &Graph, preview: Option<(u64, &Cooked)>) -> String {
         let snapshot = graph.weak_snapshot();
         let language = current().code;

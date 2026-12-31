@@ -121,12 +121,26 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     use egui::{FontId, Shape, layers::ShapeIdx};
     use std::sync::Arc;
 
-    // A cached editor is replayed as a paint group. Change this pass's copy, never the stored editor.
+    // Searching a replayed group must not make a private copy of its shapes
+    fn text_run(shape: &Shape) -> Option<&egui::epaint::TextShape> {
+        match shape {
+            Shape::Text(text) => Some(text),
+            Shape::Vec(items) => text_run(items.last()?),
+            Shape::PaintChunk(items) => items.iter().rev().find_map(|item| text_run(&item.shape)),
+            _ => None,
+        }
+    }
+
+    // Detach only the group whose text will actually change
     fn last_run<'a>(shape: &'a mut Shape, clip: &'a mut egui::Rect) -> Option<(&'a mut egui::epaint::TextShape, &'a mut egui::Rect)> {
         match shape {
             Shape::Text(text) => Some((text, clip)),
             Shape::Vec(items) => last_run(items.last_mut()?, clip),
-            Shape::PaintChunk(items) => Arc::make_mut(items).iter_mut().rev().find_map(|item| last_run(&mut item.shape, &mut item.clip_rect)),
+            Shape::PaintChunk(items) => {
+                let index = items.iter().rposition(|item| text_run(&item.shape).is_some())?;
+                let item = Arc::make_mut(items).get_mut(index)?;
+                last_run(&mut item.shape, &mut item.clip_rect)
+            }
             _ => None,
         }
     }
@@ -139,7 +153,7 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
         (0..list.next_idx().0).rev().find_map(|index| {
             let mut run = None;
             list.mutate_shape(ShapeIdx(index), |part| {
-                if let Some((text, _)) = last_run(&mut part.shape, &mut part.clip_rect) {
+                if let Some(text) = text_run(&part.shape) {
                     run = Some((ShapeIdx(index), text.clone()));
                 }
             });
@@ -260,18 +274,21 @@ fn shown(ui: &mut Ui, id: &str, title: &str, open: bool, mut body: impl FnMut(&m
     });
 }
 
-// Keep the translated group name in the accessibility tree. Only the disclosure uses display capitals.
-fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut(&mut Ui)) {
+pub(super) fn before_heading(ui: &mut Ui) {
     caption::break_group(ui);
-    let env = Env::of(ui);
 
     // Top-level sections touch. A nested heading needs room above it after a field editor
     let gap = ui.cursor().top() - ui.min_rect().bottom();
     if ui.min_rect().height() > 0.0 {
-        let inset = if caption::in_section(ui) { env.tokens.space.pad.control } else { 0.0 };
+        let inset = if caption::in_section(ui) { Env::of(ui).tokens.space.pad.control } else { 0.0 };
         ui.add_space(inset - gap.max(0.0));
     }
+}
 
+// Keep the translated group name in the accessibility tree. Only the disclosure uses display capitals.
+fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut(&mut Ui)) {
+    before_heading(ui);
+    let env = Env::of(ui);
     // Inset the disclosure and title controls while the fill spans the full dock width
     let room = ui.available_rect_before_wrap();
     let height = env.tokens.size.panel_header.max(env.tokens.size.bar.options);
@@ -370,4 +387,29 @@ pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, mut bod
         ui.ctx().request_repaint();
     }
     add
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn checking_a_number_face_keeps_unrelated_paint_shared() {
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        ctx.run_ui(Default::default(), |ui| {
+            let field = ui.allocate_response(egui::vec2(120.0, 24.0), egui::Sense::hover());
+            assert!(ui.is_rect_visible(field.rect));
+            let shape = egui::Shape::rect_filled(field.rect, 0.0, egui::Color32::WHITE);
+            let group: Arc<[egui::epaint::ClippedShape]> = vec![egui::epaint::ClippedShape::new(field.rect, shape)].into();
+            ui.painter().add(egui::Shape::PaintChunk(group.clone()));
+            let before = Arc::strong_count(&group);
+            assert!(before > 1);
+            number_face(ui, &field, &Env::of(ui));
+            assert_eq!(Arc::strong_count(&group), before);
+        })
+        .textures_delta
+        .clear();
+    }
 }

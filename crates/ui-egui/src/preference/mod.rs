@@ -5,6 +5,7 @@
 
 mod classic;
 mod general_page;
+mod general_slider;
 mod gesture_rows;
 mod graph_page;
 mod library_page;
@@ -74,22 +75,26 @@ pub(crate) fn discard(app: &mut MaterialCraftApp) {
     app.ui.preferences.capturing = None;
 }
 
-/// Row texts the pages borrow that are made at run time, not English keys.
-struct Texts {
+/// Values the page descriptions and controls share across layout and paint in one pass.
+struct PageInputs {
     /// Where the autosaved copies go (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     autosave_help: String,
     #[cfg(not(target_arch = "wasm32"))]
     agents: crate::agents::PageLabels,
+    #[cfg(not(target_arch = "wasm32"))]
+    available_threads: u32,
 }
 
-impl Texts {
-    fn new(_ui: &Ui) -> Texts {
-        Texts {
+impl PageInputs {
+    fn new(_ui: &Ui) -> Self {
+        Self {
             #[cfg(not(target_arch = "wasm32"))]
             agents: crate::agents::PageLabels::new(_ui),
             #[cfg(not(target_arch = "wasm32"))]
             autosave_help: format!("{} {}", tr("The copies are numbered files in"), crate::user_dir("autosave").display()),
+            #[cfg(not(target_arch = "wasm32"))]
+            available_threads: materialcraft_engine::CookResources::available_threads(),
         }
     }
 }
@@ -98,8 +103,7 @@ impl Texts {
 pub(crate) struct PrefsDraft<'a> {
     app: &'a mut MaterialCraftApp,
     ctx: egui::Context,
-    // Row text includes preview names and an autosave folder path made at run time
-    texts: Texts,
+    inputs: PageInputs,
     // Classic extends these dividers across the pane
     shortcut_rules: [Option<f32>; 3],
     page_height: f32,
@@ -107,7 +111,7 @@ pub(crate) struct PrefsDraft<'a> {
 
 impl<'a> PrefsDraft<'a> {
     fn new(app: &'a mut MaterialCraftApp, ui: &Ui) -> PrefsDraft<'a> {
-        PrefsDraft { app, ctx: ui.ctx().clone(), texts: Texts::new(ui), shortcut_rules: [None; 3], page_height: 0.0 }
+        PrefsDraft { app, ctx: ui.ctx().clone(), inputs: PageInputs::new(ui), shortcut_rules: [None; 3], page_height: 0.0 }
     }
 
     /// The staged preferences; the committed ones while no draft exists, as nothing has been edited then.
@@ -130,7 +134,7 @@ impl PreferencesModel for PrefsDraft<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
         let prefs = self.prefs();
         let pages = [
-            general_page::page(prefs, &self.texts),
+            general_page::page(prefs, &self.inputs),
             projects_page::page(),
             graph_page::page(prefs),
             view3d_page::page(),
@@ -139,7 +143,7 @@ impl PreferencesModel for PrefsDraft<'_> {
         ]
         .into_iter();
         #[cfg(not(target_arch = "wasm32"))]
-        let pages = pages.chain(self.app.agents.as_ref().map(|agents| agents.page(&self.texts.agents)));
+        let pages = pages.chain(self.app.agents.as_ref().map(|agents| agents.page(&self.inputs.agents)));
 
         // The window keeps Reset Section in its footer alongside the other actions
         pages.map(|page| page.resettable(false)).collect()
@@ -159,14 +163,14 @@ impl PreferencesModel for PrefsDraft<'_> {
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
         match page_of(key) {
-            preferences_page::GENERAL => general_page::custom_row(&mut self.draft_mut().prefs, ui, key),
+            preferences_page::GENERAL => general_page::custom_row(self, ui, key),
             preferences_page::PROJECTS => projects_page::custom_row(&mut self.draft_mut().prefs, ui, key),
             preferences_page::GRAPH => graph_page::custom_row(&mut self.draft_mut().prefs, ui, key),
             preferences_page::VIEW3D => view3d_page::custom_row(&mut self.draft_mut().prefs, ui, key),
             preferences_page::LIBRARY => library_page::custom_row(self, ui, key),
             preferences_page::SHORTCUTS => shortcuts_page::rows(self.app, ui, self.page_height, &mut self.shortcut_rules),
             #[cfg(not(target_arch = "wasm32"))]
-            crate::agents::PAGE => self.app.agents.as_mut().is_some_and(|agents| agents.row(ui, key, &self.texts.agents)),
+            crate::agents::PAGE => self.app.agents.as_mut().is_some_and(|agents| agents.row(ui, key, &self.inputs.agents)),
             _ => false,
         }
     }
@@ -248,9 +252,9 @@ pub(crate) fn check(ui: &mut Ui, label: impl Into<craft_ui::runtime::env::Label>
 
 /// A slider and number field over `value` for a custom row, on one line under the row's label. Returns whether the
 /// value changed this pass.
-pub(super) fn slider(ui: &mut Ui, label: &str, value: &mut f64, range: RangeInclusive<f64>, step: f64, decimals: usize) -> bool {
+pub(super) fn slider(ui: &mut Ui, label: &'static str, value: &mut f64, range: RangeInclusive<f64>, step: f64, decimals: usize) -> bool {
     let before = *value;
-    let field = SliderField::new(label.to_owned(), Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals);
+    let field = SliderField::new(label, Bind::bound(value), range).layout(SliderFieldLayout::Inline).step(step).typed_decimals(decimals);
     let _ = crate::properties::show_slider(ui, field);
     *value != before
 }

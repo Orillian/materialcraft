@@ -3,7 +3,7 @@
 
 use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::IconId;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
@@ -16,6 +16,9 @@ use serde_json::json;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::viewport_toolbar::Toolbar;
+
+mod display_controls;
+use display_controls::DisplayControls;
 
 /// The size of the render progress, in points
 const PROGRESS: egui::Vec2 = vec2(88.0, 14.0);
@@ -33,9 +36,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let bar = crate::toolbar::tools("3D view display");
     let _ = bar.trailing(|ui, _| render_progress(ui, side, progress)).show(ui, |ui, _| {
         moving = Toolbar::Display.grip(ui, &mut app.ui.view_toolbars);
-        shading_menu(app, ui);
-        channel_menu(app, ui);
-        color_space_menu(app, ui);
+
+        // A progress update or toolbar drag leaves the three display choices unchanged
+        MemoView::new("display-controls", DisplayControls::new(app), |controls, ui| {
+            shading_menu(controls.app, ui);
+            channel_menu(controls.app, ui);
+            color_space_menu(controls.app, ui);
+        })
+        .shown_out_of_view()
+        .show(ui);
     });
     moving
 }
@@ -115,5 +124,33 @@ fn render_progress(ui: &mut Ui, height: f32, fraction: Option<f32>) {
     if let Some(done) = fraction {
         let filled = Rect::from_min_size(rect.min, vec2(rect.width() * done, rect.height()));
         ui.painter().rect_filled(filled, radius, rgba_color(colors.accent.indicator));
+    }
+}
+
+#[test]
+fn display_controls_follow_changes_from_outside_the_toolbar() {
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+
+    let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+        })
+        .build_ui_state(
+            |ui, app| {
+                show(app, ui);
+            },
+            app,
+        );
+
+    harness.run_steps(3);
+    for (channels, alpha, shown) in [(ViewChannels::Red, false, "Red"), (ViewChannels::Red, true, "Alpha"), (ViewChannels::Blue, false, "Blue")] {
+        let view = &mut harness.state_mut().session.view3d;
+        view.view_channels = channels;
+        view.alpha_view = alpha;
+        harness.run_steps(2);
+
+        let button = harness.get_by_label("Channels shown");
+        assert_eq!(button.accesskit_node().description().as_deref(), Some(shown));
     }
 }

@@ -101,6 +101,12 @@ pub(crate) fn show(
     if !room.is_positive() {
         return;
     }
+    // Bars subdivide the remaining room, but their positions never change
+    // the amount of space taken by the viewport as a whole.
+    if measure::active(ui.ctx()) {
+        ui.advance_cursor_after_rect(room);
+        return;
+    }
 
     let tokens = &Env::of(ui).tokens;
     let side = tokens.size.control.sm + 2.0 * tokens.space.pad.control;

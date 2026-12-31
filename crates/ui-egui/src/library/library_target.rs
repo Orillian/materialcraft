@@ -28,22 +28,19 @@ impl LibraryTarget {
     }
 
     /// Why `entry` can't go into the open graph, when it can't
-    pub(super) fn refusal(&self, entry: &LibraryEntry) -> Option<String> {
+    pub(super) fn refusal<'a>(&self, entry: &'a LibraryEntry) -> Option<&'a str> {
         if let Some(missing) = &entry.missing {
-            return Some(missing.clone());
+            return Some(missing);
         }
 
         if !matches!(entry.canvas, LibraryCanvas::Any | LibraryCanvas::View3d) && entry.canvas != self.canvas {
-            return Some(
-                match entry.canvas {
-                    LibraryCanvas::Any | LibraryCanvas::Material => tr("Open a graph to add this"),
-                    LibraryCanvas::View3d => tr("Drop onto the 3D view to set its environment."),
-                    LibraryCanvas::Function => tr("Open a function graph or a processor's function to add this"),
-                    LibraryCanvas::Pattern => tr("Open an FX-Map to add this"),
-                }
-                .to_string(),
-            );
+            return Some(match entry.canvas {
+                LibraryCanvas::Any | LibraryCanvas::Material => tr("Open a graph to add this"),
+                LibraryCanvas::View3d => tr("Drop onto the 3D view to set its environment."),
+                LibraryCanvas::Function => tr("Open a function graph or a processor's function to add this"),
+                LibraryCanvas::Pattern => tr("Open an FX-Map to add this"),
+            });
         }
-        (!self.takes(entry)).then(|| tr("This function can't use this node").to_string())
+        (!self.takes(entry)).then(|| tr("This function can't use this node"))
     }
 }

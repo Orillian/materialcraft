@@ -53,7 +53,7 @@ impl Overview {
     /// live margin in one event. Recover the topmost card under the pointer
     /// until its native row is present in the hit list again.
     pub(super) fn waking_row(&mut self, ui: &Ui, rects: &[Rect]) -> Option<usize> {
-        let pointer = ui.ctx().pointer_hover_pos().filter(|point| self.view.rect.contains(*point));
+        let pointer = craft_ui::runtime::pointer::hover_point_in(ui.ctx(), self.view.rect);
         let row = pointer.and_then(|point| {
             if ui.ctx().layer_id_at(point).is_some_and(|layer| layer.order > ui.layer_id().order) {
                 return None;

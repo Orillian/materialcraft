@@ -154,9 +154,9 @@ fn preview_at_pointer(ui: &Ui, response: &egui::Response, kind: RampKind) {
     if !response.hovered() && !response.dragged() {
         return;
     }
-    let Some(pointer) = ui.ctx().pointer_hover_pos() else { return };
     let rect = response.rect;
-    if !rect.is_positive() || !rect.contains(pointer) {
+    let Some(pointer) = craft_ui::runtime::pointer::hover_point_in(ui.ctx(), rect) else { return };
+    if !rect.is_positive() {
         return;
     }
     let position = (pointer - rect.min) / rect.size();

@@ -1,6 +1,7 @@
 //! Native ray-traced viewport. The cook and the window share one wgpu device.
 mod geometry;
 mod map_kind;
+mod map_pipelines;
 mod map_texture;
 mod missing_map;
 mod path_accumulation;
@@ -10,7 +11,7 @@ mod source;
 mod uniform;
 mod viewport_frame;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use materialcraft_nodes::atomic::MaterialInput;
 use wgpu::util::DeviceExt;
@@ -18,6 +19,7 @@ use wgpu::util::DeviceExt;
 use crate::{Lighting, Scene, Settings};
 use geometry::Geometry;
 use map_kind::MapKind;
+use map_pipelines::MapPipelines;
 use map_texture::MapTexture;
 use path_accumulation::PathAccumulation;
 
@@ -29,6 +31,8 @@ const CHANNELS: usize = 10;
 const BASE_CUTOUT: usize = CHANNELS;
 const OPACITY_CUTOUT: usize = CHANNELS + 1;
 const MAP_SLOTS: usize = CHANNELS + 2;
+// The displayed output and the next render share this limit with any pending export
+const FRAME_SLOTS: usize = 2;
 // Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each
 const SCALAR_CHANNELS: [usize; 6] = crate::preview::LayerMaps::SCALAR;
 const WORKGROUP_SIDE: u32 = 8;
@@ -52,6 +56,17 @@ fn map_slots<'a>(maps: [Option<MaterialInput<'a>>; CHANNELS], settings: &Setting
     slots
 }
 
+fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, label: &str, entry: &str, constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module,
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
+        cache: None,
+    })
+}
+
 pub struct GpuViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -59,10 +74,7 @@ pub struct GpuViewport {
     frame_wait: std::time::Duration,
     next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
-    unpack: wgpu::ComputePipeline,
-    unpack_scalar: wgpu::ComputePipeline,
-    unpack_cutout: wgpu::ComputePipeline,
-    unpack_color_cutout: wgpu::ComputePipeline,
+    unpack: MapPipelines,
     geometry: Option<Geometry>,
     maps: [Option<MapTexture>; MAP_SLOTS],
     empty: wgpu::TextureView,
@@ -70,7 +82,8 @@ pub struct GpuViewport {
     environment_sampler: wgpu::Sampler,
     environment: Option<(std::sync::Weak<Lighting>, wgpu::TextureView)>,
     panorama: Option<wgpu::TextureView>,
-    frames: [Option<ViewportFrame>; 2],
+    frames: [Option<ViewportFrame>; FRAME_SLOTS],
+    retired: [Weak<wgpu::Texture>; FRAME_SLOTS],
     /// The path tracer's running sum per pixel (RGB and the ray count) and the frame size it is for
     accumulation: Option<PathAccumulation>,
     /// What binding 21 holds when no path tracer pass runs
@@ -113,17 +126,9 @@ impl GpuViewport {
         // Software Vulkan can recompile when a later scene or shader variant is first dispatched
         let frame_wait = if adapter.backend == wgpu::Backend::Vulkan && software_adapter { SOFTWARE_FRAME_WAIT } else { FRAME_WAIT };
         let traversal: &[(&str, f64)] = if software_d3d12 { &[("FORCE_STORED_ORDER", 1.0)] } else { &[] };
-        let pipeline = |label, source: &'static str, entry_point, constants| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: None,
-                module: &module,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-                cache: None,
-            })
-        };
+        let label = "3D material viewport";
+        let source = concat!(include_str!("gpu_viewport/rays.wgsl"), include_str!("gpu_viewport/shade.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let sampler = |address_mode_v| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -140,16 +145,8 @@ impl GpuViewport {
             health,
             frame_wait,
             next_frame_wait: if software_d3d12 { SOFTWARE_FRAME_WAIT } else { frame_wait },
-            pipeline: pipeline(
-                "3D material viewport",
-                concat!(include_str!("gpu_viewport/rays.wgsl"), include_str!("gpu_viewport/shade.wgsl")),
-                "render_viewport",
-                traversal,
-            ),
-            unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
-            unpack_scalar: pipeline("Viewport resident plane to scalar texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_scalar_map", &[]),
-            unpack_cutout: pipeline("Viewport cutout mask", include_str!("gpu_viewport/convert.wgsl"), "unpack_cutout", &[]),
-            unpack_color_cutout: pipeline("Viewport color cutout mask", include_str!("gpu_viewport/convert.wgsl"), "unpack_color_cutout", &[]),
+            pipeline: pipeline(device, &module, label, "render_viewport", traversal),
+            unpack: MapPipelines::default(),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -157,7 +154,8 @@ impl GpuViewport {
             environment_sampler: sampler(wgpu::AddressMode::ClampToEdge),
             environment: None,
             panorama: None,
-            frames: [None, None],
+            frames: Default::default(),
+            retired: Default::default(),
             accumulation: None,
             no_accumulation: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("No path tracer sums"),
@@ -187,6 +185,21 @@ impl GpuViewport {
     /// Release the path-tracing sums when the viewport stops showing that render path.
     pub fn clear_path(&mut self) {
         self.accumulation = None;
+    }
+
+    /// Release the spare output after a full-resolution shrink. A moving preview can still
+    /// reuse the larger frame once the camera rests. Displays and exports keep their leases.
+    pub fn release_oversized_frames(&mut self, shown_size: [u32; 2]) {
+        let pixels = |[width, height]: [u32; 2]| u64::from(width) * u64::from(height);
+        for (slot, retired) in self.frames.iter_mut().zip(&mut self.retired) {
+            if let Some(frame) = slot
+                && pixels(frame.size) > pixels(shown_size)
+            {
+                // An outstanding export reserves its slot until it drops the last copy
+                *retired = frame.lease();
+                *slot = None;
+            }
+        }
     }
 
     /// Uses resident cook buffers directly. Only CPU-generated maps need an upload.
@@ -236,8 +249,18 @@ impl GpuViewport {
             .frames
             .iter()
             .position(|f| f.as_ref().is_some_and(|f| f.reusable() && f.size == size))
-            .or_else(|| self.frames.iter().position(|f| f.as_ref().is_none_or(ViewportFrame::reusable)))
+            .or_else(|| {
+                self.frames.iter().zip(&self.retired).position(|(frame, retired)| match frame {
+                    Some(frame) => frame.reusable(),
+                    None => retired.strong_count() == 0,
+                })
+            })
             .ok_or(RenderError::Timeout)?;
+
+        // Retire the spare before allocating any replacements, including map and path buffers
+        if self.frames[frame_slot].as_ref().is_some_and(|frame| frame.size != size) {
+            self.frames[frame_slot] = None;
+        }
 
         // Displayed frames own their output, so release obsolete maps before allocating replacements
         // A replacement of the same size refills the old texture instead of allocating and clearing a new one
@@ -291,13 +314,7 @@ impl GpuViewport {
                     map_flags |= 1 << (index + 2);
                 }
                 if self.maps[index].is_none() {
-                    let unpack = match kind {
-                        MapKind::Color => &self.unpack,
-                        MapKind::Scalar => &self.unpack_scalar,
-                        MapKind::BaseAlpha | MapKind::Opacity => &self.unpack_cutout,
-                        MapKind::ColorOpacity => &self.unpack_color_cutout,
-                    };
-                    let map = MapTexture::new(&self.device, &mut encoder, unpack, input, kind, reusable[index].take());
+                    let map = MapTexture::new(&self.device, &mut encoder, &mut self.unpack, input, kind, reusable[index].take());
                     converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
                 }
             }
@@ -356,9 +373,6 @@ impl GpuViewport {
         });
 
         let frame = self.frames[frame_slot].get_or_insert_with(|| ViewportFrame::new(&self.device, &self.queue, &self.health, size));
-        if frame.size != size {
-            *frame = ViewportFrame::new(&self.device, &self.queue, &self.health, size);
-        }
 
         let bindings = [
             params.as_entire_binding(),
@@ -805,6 +819,7 @@ mod tests {
             let frame = draw(roughness);
             assert!(frame.iter().zip(&expected).all(|(shown, expected)| shown.abs_diff(*expected) <= 1), "{case} roughness differs from its luminance");
         }
+        assert_eq!(gpu.unpack.compiled(), 1, "resident roughness needs only the scalar conversion");
     }
 
     #[test]
@@ -836,6 +851,7 @@ mod tests {
         };
 
         gpu.render(&scene, [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
+        assert_eq!(gpu.unpack.compiled(), 0, "a blank viewport compiled resident map conversions");
         let without_map = source_allocations();
         let first = gpu.render(&scene, roughness(&smooth), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
         let texture = gpu.maps[2].as_ref().unwrap().texture.clone();
@@ -843,6 +859,7 @@ mod tests {
         let second = gpu.render(&scene, roughness(&rough), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
         let after_recook = source_allocations();
 
+        assert_eq!(gpu.unpack.compiled(), 0, "host uploads compiled resident map conversions");
         assert!(first != second, "the refilled texture kept the old map");
         assert!(gpu.maps[2].as_ref().unwrap().texture == texture, "the same-size recook allocated another texture");
         if let (Some(without_map), Some(with_map), Some(after_recook)) = (without_map, with_map, after_recook) {

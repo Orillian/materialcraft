@@ -1,6 +1,7 @@
 //! Shared styling for the Explorer, Library and Scene Browser trees.
 
 use std::hash::Hash;
+use std::sync::OnceLock;
 
 use craft_behavior::ItemSource;
 use craft_ui::contract::{CollectionResponse, ShowCollection as _, ShownRow};
@@ -34,6 +35,17 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     rows: &dyn ItemSource<K>,
     row: impl Fn(usize) -> ListRow<'static>,
 ) -> CollectionResponse<K, RowEvent> {
+    tree_with_links(ui, list, rows, None, row)
+}
+
+/// A tree that keeps its display order can also keep its branch geometry across repaints.
+pub(crate) fn tree_with_links<K: Clone + Eq + Hash + Send + Sync + 'static>(
+    ui: &mut Ui,
+    list: List<'_, K>,
+    rows: &dyn ItemSource<K>,
+    links: Option<&OnceLock<Vec<Branch>>>,
+    row: impl Fn(usize) -> ListRow<'static>,
+) -> CollectionResponse<K, RowEvent> {
     let env = Env::of(ui);
     if !crate::appearance::is_graphite(&env) {
         return list.show_items(ui, rows, &mut |_, cx| row(cx.at));
@@ -46,7 +58,8 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
     let control = StyleCx::of_env(ui.ctx(), &env).control();
     let rtl = env.view().direction().is_rtl();
     let mut disclosures = Vec::new();
-    let mut links = branch_links(rows);
+    // All three sidebar trees use single selection. Its ink can change without changing the branches.
+    let mut selected = None;
     let show = |ui: &mut Ui| {
         list.tree_leaves(TreeLeaves::Aligned).show_items(ui, rows, &mut |_, cx| {
             // On narrow splits, elide the name before it runs behind the scrollbar
@@ -54,7 +67,9 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
 
             // Selected icons need the lighter row's own foreground
             let item = if cx.row.selected { item } else { item.hue(muted, HueTarget::Icon) };
-            links[cx.at].selected = cx.row.selected;
+            if cx.row.selected {
+                selected = Some(cx.at);
+            }
             if rows.has_children(cx.at) {
                 let offset = control.pad_x + (cx.depth as f32 + 0.5) * control.icon;
                 let x = if rtl { cx.rect.right() - offset } else { cx.rect.left() + offset };
@@ -77,15 +92,26 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
         show(ui)
     };
 
-    ui.ctx().graphics_mut(|layers| {
-        let Some(shapes) = layers.get_mut(layer) else { return };
-        for i in start..shapes.next_idx().0 {
-            shapes.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
-                tree_shape(&mut clipped.shape, &disclosures);
-            });
-        }
-    });
-    branches(ui, &env, rows, &out.shown, &links);
+    if !disclosures.is_empty() {
+        ui.ctx().graphics_mut(|layers| {
+            let Some(shapes) = layers.get_mut(layer) else { return };
+            for i in start..shapes.next_idx().0 {
+                shapes.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
+                    tree_shape(&mut clipped.shape, &disclosures);
+                });
+            }
+        });
+    }
+    if !out.shown.is_empty() {
+        let local;
+        let links = if let Some(links) = links {
+            links.get_or_init(|| branch_links(rows))
+        } else {
+            local = branch_links(rows);
+            &local
+        };
+        branches(ui, &env, rows, &out.shown, links, selected);
+    }
     out
 }
 
@@ -94,7 +120,6 @@ pub(crate) fn tree<K: Clone + Eq + Hash + Send + Sync + 'static>(
 pub(crate) struct Branch {
     pub(crate) parent: Option<usize>,
     pub(crate) continues: bool,
-    selected: bool,
 }
 
 /// Keep the last row at each depth on the current path. A peer continues its branch
@@ -116,7 +141,7 @@ pub(crate) fn branch_links<K>(rows: &dyn ItemSource<K>) -> Vec<Branch> {
 
 /// Keep the elbow to the left of the disclosure, at the same column for every sibling.
 /// The list retains all hit areas, focus and drag handling.
-fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownRow<K>], links: &[Branch]) {
+fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownRow<K>], links: &[Branch], selected: Option<usize>) {
     let control = StyleCx::of_env(ui.ctx(), env).control();
     let colors = &env.tokens.color;
     let rtl = env.view().direction().is_rtl();
@@ -140,7 +165,7 @@ fn branches<K: Eq>(ui: &Ui, env: &Env, rows: &dyn ItemSource<K>, shown: &[ShownR
             if rtl { item.rect.right() - offset } else { item.rect.left() + offset }
         };
         let x = column(depth);
-        let ink = if links[at].selected { selected_ink(env) } else { colors.line.control_edge };
+        let ink = if selected == Some(at) { selected_ink(env) } else { colors.line.control_edge };
         let stroke = egui::Stroke::new(env.tokens.stroke.thin, rgba_color(ink));
         let mut parent = links[at].parent;
         while let Some(ancestor) = parent {

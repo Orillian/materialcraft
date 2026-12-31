@@ -312,6 +312,60 @@ mod tests {
     }
 
     #[test]
+    fn idle_general_sliders_accept_a_drag_and_follow_reset() {
+        use super::super::general_slider::GeneralSlider;
+        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut harness = preferences("general");
+        let runs = last_pass_memo_runs(&harness.ctx);
+        let slider_type = std::any::type_name::<GeneralSlider<'_>>();
+        assert!(runs.iter().any(|(kind, _, run)| *kind == slider_type && *run == MemoRun::Replayed), "{runs:?}");
+
+        let name = "Undo history (steps)";
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, name).accesskit_node().numeric_value().unwrap();
+        let original = shown(&harness);
+        let track = harness.get_by_role_and_label(Role::Slider, name).rect();
+        let recent = harness.get_by_role_and_label(Role::SpinButton, "Recent packages list contains").rect();
+        let language = harness.get_by_role_and_label(Role::ComboBox, "Language").rect();
+        assert!(recent.bottom() <= track.top() && track.bottom() <= language.top());
+        assert!((track.left() - language.left()).abs() <= 1.0 / harness.ctx.pixels_per_point(), "{track:?} and {language:?}");
+
+        let start = track.center();
+        let end = start + egui::vec2(track.width() * 0.25, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        harness.hover_at(start);
+        harness.step();
+        harness.event(button(start, true));
+        harness.step();
+        harness.hover_at(end);
+        harness.step();
+        harness.event(button(end, false));
+        harness.run_steps(4);
+
+        let staged = harness.state().ui.preferences.draft.as_ref().unwrap().prefs.history.undo_limit;
+        assert!(shown(&harness) > original);
+        assert_eq!(shown(&harness), f64::from(staged));
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
+
+        harness.get_by_role_and_label(Role::Button, "Reset Section").click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+
+        harness.get_by_role_and_label(Role::TextInput, "Search settings").click();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("Undo history".into()));
+        harness.run_steps(4);
+        assert!(harness.query_by_role_and_label(Role::ComboBox, "Language").is_none());
+        harness.get_by_role_and_label(Role::Slider, name).focus();
+        harness.run_steps(3);
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_steps(3);
+        assert!(shown(&harness) > original);
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
+    }
+
+    #[test]
     fn page_actions_stay_in_the_footer_and_settings_keep_their_draft() {
         use egui_kittest::kittest::NodeT as _;
 

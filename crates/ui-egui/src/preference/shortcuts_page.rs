@@ -14,7 +14,7 @@ use craft_ui::display::{Elide, Icon, Picture, Shade, Text};
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::ThumbAspect;
 use craft_ui::patterns::preferences::{PageSpec, RowKind, RowSpec};
-use craft_ui::primitives::{IconSpec, Priority, ThumbPaint, ThumbRequest, Thumbnails};
+use craft_ui::primitives::{IconSpec, ThumbPaint, ThumbRequest, Thumbnails};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, TypeRole};
 use craft_ui::text::TextField;
@@ -30,7 +30,7 @@ use crate::graph::editor_target::EditorTarget;
 use crate::i18n::{tr, trf};
 use crate::node_shortcuts::creation;
 use crate::state::Prefs;
-use crate::thumbs::{LibrarySource, LibraryThumb};
+use crate::thumbs::{LibrarySource, LibraryThumb, Thumbs};
 
 const NODES: &str = "shortcuts.nodes";
 /// The side of a row's node picture, in points
@@ -360,14 +360,14 @@ fn bindings(app: &mut MaterialCraftApp, ui: &mut Ui, clear: bool) -> bool {
     } else if let Some(catalog) = catalog {
         let store = app.thumbs.library_thumbs(&ctx);
         let source = app.thumbs.library_source(&app.session.library);
-        let request = ThumbRequest::for_cell(ICON_SIDE, ctx.pixels_per_point());
+        let request = app.thumbs.shortcut_request(&ctx, ICON_SIDE);
         for entry in catalog.iter().filter(|entry| graph.binds(entry)) {
             let command = CommandRef::new(format!("{}{}", graph.node_prefix(), entry.id));
             let category = match &entry.item {
                 LibraryItem::Pattern { .. } => "FX-Map nodes",
                 _ => entry.category.rsplit('/').next().unwrap_or(&entry.category).trim(),
             };
-            row(ui, &command, tr(&entry.label), tr(category), &[], &mut |ui| picture(ui, &store, &source, &request, entry));
+            row(ui, &command, tr(&entry.label), tr(category), &[], &mut |ui| picture(ui, &app.thumbs, &store, &source, &request, entry));
         }
     } else {
         for (group, action, keys) in fixed() {
@@ -405,9 +405,16 @@ fn bindings(app: &mut MaterialCraftApp, ui: &mut Ui, clear: bool) -> bool {
 }
 
 /// Share the library and editor icons for entries without a rendered thumbnail.
-fn picture(ui: &mut Ui, store: &Thumbnails<LibraryThumb>, source: &LibrarySource, request: &ThumbRequest, entry: &materialcraft_engine::LibraryEntry) {
+fn picture(
+    ui: &mut Ui,
+    thumbs: &Thumbs,
+    store: &Thumbnails<LibraryThumb>,
+    source: &LibrarySource,
+    request: &ThumbRequest,
+    entry: &materialcraft_engine::LibraryEntry,
+) {
     let state = match &entry.item {
-        LibraryItem::Node { def } if def != "dot" => Some(store.state(ui.ctx(), source, &LibraryThumb::Node(def.clone()), request, Priority::VISIBLE)),
+        LibraryItem::Node { def } if def != "dot" => Some(thumbs.library_picture(ui.ctx(), store, source, &LibraryThumb::Node(def.clone()), request)),
         _ => None,
     };
     match state.filter(|state| state.shown().is_some()) {
@@ -671,6 +678,68 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
 mod tests {
     use super::*;
     use craft_keymap::{Keymap, Scopes};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn node_shortcuts_reuse_library_pictures_in_either_paint_order() {
+        use crate::state::LibraryIcons;
+        use craft_ui::primitives::ThumbnailOptions;
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::cell::Cell;
+        use std::sync::Arc;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.ui.library_search = "node:uniform".into();
+        app.ui.preferences.shortcut_search = app.ui.library_search.clone();
+        app.ui.preferences.shortcut_tab = ShortcutTab::Nodes;
+        app.ui.preferences.draft = Some(super::super::preferences_state::Draft::of(&app.ui.prefs, &app.ui.shortcut_overrides));
+        let jobs = Arc::new(craft_host::ManualJobs::new());
+        let queue = Arc::clone(&jobs);
+        let shortcuts_first = Cell::new(false);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1600.0, 640.0))
+            .with_context_setup(move |ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+                craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
+                Thumbnails::<LibraryThumb>::in_context(ctx, crate::thumbs::LIBRARY_THUMB_STORE, ThumbnailOptions::new().lanes(1).jobs(queue));
+            })
+            .build_ui_state(
+                |ui, app| {
+                    ui.columns(2, |columns| {
+                        if shortcuts_first.get() {
+                            bindings(app, &mut columns[1], false);
+                        }
+                        crate::library::show(app, &mut columns[0]);
+                        if !shortcuts_first.get() {
+                            bindings(app, &mut columns[1], false);
+                        }
+                    });
+                },
+                app,
+            );
+
+        let store = harness.state().thumbs.library_thumbs(&harness.ctx);
+        let key = LibraryThumb::Node("uniform".into());
+        for (icons, list) in [(LibraryIcons::Medium, false), (LibraryIcons::Small, false), (LibraryIcons::Small, true)] {
+            shortcuts_first.set(false);
+            let prefs = &mut harness.state_mut().ui.prefs;
+            prefs.library_icons = icons;
+            prefs.library_labels = true;
+            prefs.library_list = list;
+            harness.run_steps(2);
+
+            assert!(store.waited(&harness.ctx, &key).is_some());
+            assert!(jobs.run_all() > 0);
+            harness.step();
+            assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Shortcut for Uniform color").is_some());
+            assert!(store.cache().statistics(&harness.ctx).bytes > 0);
+            assert_eq!(jobs.waiting(), 0);
+
+            shortcuts_first.set(true);
+            harness.run_steps(2);
+            assert_eq!(jobs.waiting(), 0, "the two views must keep sharing the same texture");
+        }
+    }
 
     #[test]
     fn application_shortcuts_can_bind_the_color_sampler() {

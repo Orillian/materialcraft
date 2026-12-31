@@ -5,8 +5,7 @@ use egui::pos2;
 use serde_json::{Value, json};
 
 /// Reports whether a graph command is available for the active editor and its parameters.
-pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> Option<bool> {
-    let target = super::editor_target::EditorTarget::resolve(app);
+pub(crate) fn enabled(app: &MaterialCraftApp, target: super::editor_target::EditorTarget, command: &str, params: &Value) -> Option<bool> {
     let refs = || match target {
         super::editor_target::EditorTarget::Material => app.graph.selected_wire_refs(),
         super::editor_target::EditorTarget::Function => app.function_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),

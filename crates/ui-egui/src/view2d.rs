@@ -112,6 +112,7 @@ fn image_name(app: &MaterialCraftApp) -> Option<String> {
 }
 
 pub(crate) use pinned_image::{active_target, is_pinned, pinned_source, toggle_pin};
+pub(crate) use viewport::release_stale_raster;
 pub(crate) use viewport::with_background;
 
 /// Resolve the pin before checking which document still owns the displayed frame.

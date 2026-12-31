@@ -5,7 +5,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use craft_theme::{Rgba, TypeRole, TypeStyle, TypeTokens};
+use craft_theme::{TypeRole, TypeStyle, TypeTokens};
 use craft_ui::primitives::ContentPainterCx;
 use egui::{Align2, Rect, Shape, Stroke, pos2, vec2};
 use materialcraft_engine::View3d;
@@ -118,12 +118,15 @@ pub(super) fn paint(painter: &ContentPainterCx<'_>, ink: &ViewportInk, typograph
 
     if let Some(overlay) = &prepared.overlay {
         painter.clipped(view_rect.intersect(area), |painter| {
-            for line in &overlay.lines {
-                let shape = Shape::line_segment([place(line.from), place(line.to)], Stroke::new(line.width, color32(line.color.of(ink))));
-                if line.share < 1.0 {
-                    painter.faded(line.share, |painter| painter.data_shapes([shape]));
+            // Keep draw order while submitting consecutive lines of equal opacity in one painter call
+            for lines in overlay.lines.chunk_by(|a, b| a.share == b.share) {
+                let shapes =
+                    lines.iter().map(|line| Shape::line_segment([place(line.from), place(line.to)], Stroke::new(line.width, color32(line.color.of(ink)))));
+                let share = lines[0].share;
+                if share < 1.0 {
+                    painter.faded(share, |painter| painter.data_shapes(shapes));
                 } else {
-                    painter.data_shapes([shape]);
+                    painter.data_shapes(shapes);
                 }
             }
             let marks = overlay
@@ -181,12 +184,8 @@ fn overlay_key(app: &MaterialCraftApp, scene: &Arc<materialcraft_render::Scene>,
 fn axes(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: TypeStyle, sight: &Sight, view_rect: Rect, picture_height: f32) {
     let center = view_rect.left_bottom() + vec2(MARGIN + AXIS_ARM + 8.0, -(MARGIN + AXIS_ARM + 8.0));
     let rotation = sight.camera.view();
-    let mut arms: Vec<(Vec3, Rgba, &str)> = [Vec3::X, Vec3::Y, Vec3::Z]
-        .into_iter()
-        .zip(AXES)
-        .zip([tr("X"), tr("Y"), tr("Z")])
-        .map(|((axis, arm), name)| (rotation.transform_vector3(axis), arm.of(ink), name))
-        .collect();
+    let mut arms = [(Vec3::X, AXES[0], tr("X")), (Vec3::Y, AXES[1], tr("Y")), (Vec3::Z, AXES[2], tr("Z"))]
+        .map(|(axis, arm, name)| (rotation.transform_vector3(axis), arm.of(ink), name));
 
     // The arm that points away from the camera is drawn first, under the others
     arms.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
@@ -204,15 +203,12 @@ fn axes(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: TypeStyle, sig
     let end = start + vec2(meters * points_per_meter, 0.0);
 
     // A dark line under the light one keeps the bar readable on a bright picture
-    let mut shapes = Vec::new();
-    for (offset, color) in [(1.0, color32(ink.text_shadow)), (0.0, color32(ink.text))] {
+    let shapes = [(1.0, color32(ink.text_shadow)), (0.0, color32(ink.text))].into_iter().flat_map(|(offset, color)| {
         let shift = vec2(offset, offset);
         let stroke = Stroke::new(1.5, color);
-        shapes.push(Shape::line_segment([start + shift, end + shift], stroke));
-        for x in [start.x, end.x] {
-            shapes.push(Shape::line_segment([pos2(x, start.y - 4.0) + shift, pos2(x, start.y + 4.0) + shift], stroke));
-        }
-    }
+        let tick = |x| Shape::line_segment([pos2(x, start.y - 4.0) + shift, pos2(x, start.y + 4.0) + shift], stroke);
+        [Shape::line_segment([start + shift, end + shift], stroke), tick(start.x), tick(end.x)]
+    });
     painter.data_shapes(shapes);
     write(painter, ink, pos2((start.x + end.x) * 0.5, start.y - 6.0), Align2::CENTER_BOTTOM, &length_label(meters), style, true);
 }

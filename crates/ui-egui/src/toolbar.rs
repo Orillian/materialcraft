@@ -4,6 +4,7 @@ mod button_navigation;
 pub(crate) mod checkbox;
 pub(crate) mod dialog_tabs;
 pub(crate) mod dropdown;
+mod status_readout;
 pub(crate) mod table;
 
 use button_navigation::ButtonNavigation;
@@ -17,6 +18,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::style::{GlyphRole, StyleCx, SurfaceKind, UiTokens};
 use craft_ui::value_drag::AngleDial;
 use egui::Ui;
+pub(crate) use status_readout::StatusReadout;
 
 use crate::MaterialCraftApp;
 use crate::appearance::graphite::ACTIVE_GLYPH;
@@ -416,6 +418,10 @@ pub(crate) fn option_toggle<'a>(label: &'static str, value: &'a mut bool, icon: 
 /// The body of the shell's status slot: the engine state or the last status message, and the engine readout at the
 /// end.
 pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
+    StatusReadout::capture(app, ui.ctx()).show(app, ui);
+}
+
+fn show_status(app: &MaterialCraftApp, ui: &mut Ui, readout: String) {
     let busy = !app.cooker.suspended && app.cooker.busy();
     let exporting = crate::graph::view_export::progress(app);
     let message = if exporting.is_some() {
@@ -435,7 +441,6 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         StatusMessage::new(app.status.clone())
     };
 
-    let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
             if let Some(done) = exporting {
@@ -451,42 +456,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         });
 }
 
-/// Show the available CPU capacity and the route of the selected node's displayed result.
+#[cfg(test)]
 pub(crate) fn readout(app: &MaterialCraftApp) -> String {
-    let cache = match app.session.cache.try_lock() {
-        Ok(cache) => format!("{} MiB", cache.bytes() >> 20),
-        Err(std::sync::TryLockError::WouldBlock) => tr("Updating").to_owned(),
-        Err(std::sync::TryLockError::Poisoned(_)) => tr("Unavailable").to_owned(),
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let route = if let [id] = app.session.selection.as_slice() {
-        let result = crate::view2d::displayed_node(app, *id);
-        let backend = match result {
-            Some(node) if node.error.is_some() => tr("Error"),
-            Some(node) => match node.backend() {
-                "gpu" => tr("GPU"),
-                "cache" => tr("Cache"),
-                _ => tr("CPU"),
-            },
-            None => tr("Awaiting result"),
-        };
-        format!("  |  {}: {backend}", tr("Selected node"))
-    } else {
-        String::new()
-    };
-    let graph_gpu = if app.cooker.busy() || app.session.dirty || app.session.cooked.nodes.is_empty() {
-        String::new()
-    } else {
-        let gpu: usize = app.session.cooked.gpu_work.operations.values().sum();
-        format!(" · {}", crate::i18n::trf("{count} GPU operations", &[("count", &gpu)]))
-    };
-    format!(
-        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {cache}  |  {} {}",
-        tr("Available CPU threads"),
-        tr("Last compute"),
-        app.session.cooked.ms,
-        tr("Cache"),
-        tr("Version"),
-        materialcraft_engine::VERSION,
-    )
+    StatusReadout::capture(app, &egui::Context::default()).text()
 }
