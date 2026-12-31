@@ -20,6 +20,10 @@ Third-party material
 This product bundles third-party material under its own licenses, listed below. The per-file
 list (author, source, license) is in ATTRIBUTION.md.
 
+macOS document and quit events use fmv-macos-events 0.2.0 under the MIT License
+(permission notice and disclaimer in LICENSE-MIT).
+Copyright (c) 2026 FastMarkdownViewer contributors
+
 DDS export uses the following crates under the MIT License (permission notice and disclaimer in LICENSE-MIT).
 dds, Copyright (c) 2025 Michael Schmidt
 bytemuck, Copyright (c) 2019 Daniel "Lokathor" Gee.

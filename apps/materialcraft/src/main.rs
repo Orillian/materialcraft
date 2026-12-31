@@ -379,6 +379,11 @@ fn main() {
     let exit_session = shared_session.clone();
     let exit_notice = unclean_notice_shown.clone();
 
+    // Finder's launch event can arrive before eframe creates the window
+    // Keep the registration on the main thread until the event loop returns
+    #[cfg(target_os = "macos")]
+    let (_registration, inbox) = fmv_macos_events::Registration::install();
+
     let run_result = eframe::run_native(
         os_window::name_for(os_window::identity()),
         options,
@@ -395,6 +400,27 @@ fn main() {
                 }
             }
             let mut app = MaterialCraftApp::with_settings(cc, session, start.frame, settings);
+            #[cfg(target_os = "macos")]
+            {
+                use craft_platform::open::Intake;
+                use fmv_macos_events::Event;
+
+                let ctx = cc.egui_ctx.clone();
+                inbox.set_wake(move || ctx.request_repaint());
+                app.os_requests = Some(Box::new(move || {
+                    inbox
+                        .drain()
+                        .into_iter()
+                        .filter_map(|event| match event {
+                            Event::Open(paths) => Some(Intake::Open(paths)),
+                            Event::Quit => Some(Intake::Quit),
+                            // The bundle declares no URL schemes
+                            _ => None,
+                        })
+                        .collect()
+                }));
+            }
+
             if let Some(error) = worker_error {
                 log::warn!("Could not set the CPU worker limit: {error}");
                 app.toast(materialcraft_ui_egui::i18n::tr("Could not apply the CPU worker limit. Using the available worker pool."), true);

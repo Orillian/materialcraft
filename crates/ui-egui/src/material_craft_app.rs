@@ -91,6 +91,9 @@ pub struct MaterialCraftApp {
     /// The native menu bar (macOS).
     #[cfg(any(target_os = "macos", test))]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
+    /// Drains document and quit requests received since launch or the preceding frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub os_requests: Option<Box<dyn Fn() -> Vec<craft_platform::open::Intake>>>,
     /// The drop under way arrived while input was blocked: its files are refused when they are delivered, which on the
     /// web is after the browser has read them, by when the prompt may have closed.
     drop_refused: bool,
@@ -374,6 +377,8 @@ impl MaterialCraftApp {
             menu_inputs: None,
             #[cfg(any(target_os = "macos", test))]
             native_menu: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            os_requests: None,
             drop_refused: false,
             host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1208,6 +1213,19 @@ impl MaterialCraftApp {
         #[cfg(any(target_os = "macos", test))]
         crate::native_menu::clicks(self, ctx);
         let modality = crate::shell::modality::Modality::capture(self, ctx);
+
+        // Leave requests in the OS inbox until the user can switch documents
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(drain) = &self.os_requests
+            && !modality.is_blocked()
+            && !self.agent_driven()
+            && !self.quit_confirmed
+        {
+            for request in drain() {
+                windows::os_request(self, ctx, request);
+            }
+        }
+
         commands::menu_bar(self, modality);
 
         self.end_inspection_on_selection();

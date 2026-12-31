@@ -53,6 +53,64 @@ mod open_guard_tests {
     use crate::{MaterialCraftApp, state::UiState};
 
     #[test]
+    fn finder_opens_a_package_at_startup_and_again_after_closing_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().canonicalize().unwrap().join("Brick wall.mcraft");
+        let mut source = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        source.run("graph.node.add", serde_json::json!({"def":"uniform"})).unwrap();
+        source.run("file.saveAs", serde_json::json!({"path":path})).unwrap();
+
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        sender.open(vec![path.clone()]);
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+        app.os_requests = Some(Box::new(move || intake.take()));
+        app.step(&ctx);
+
+        assert!(!app.ui.windows.home);
+        assert_eq!(app.session.path.as_deref(), path.to_str());
+        assert_eq!(app.ui.recent.first().map(String::as_str), path.to_str());
+        assert_eq!(app.session.graph().unwrap().nodes.len(), source.session.graph().unwrap().nodes.len());
+
+        app.run("package.close", serde_json::json!({})).unwrap();
+        let original = app.session.document_id;
+        app.session.modified = true;
+        app.ui.windows.preferences = true;
+        sender.open(vec![path.clone()]);
+        app.step(&ctx);
+        assert_eq!(app.session.document_id, original, "a modal keeps its document");
+
+        app.ui.windows.preferences = false;
+        app.step(&ctx);
+        assert_eq!(app.session.path.as_deref(), path.to_str());
+        assert!(app.session.open_packages().iter().any(|&(id, _, _, modified)| id == original && modified));
+    }
+
+    #[test]
+    fn os_quit_requests_a_window_close_and_preserves_unsaved_work() {
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.os_requests = Some(Box::new(move || intake.take()));
+        app.session.modified = true;
+        let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+
+        sender.quit();
+        harness.step();
+        let root = egui::ViewportId::ROOT;
+        assert!(harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close));
+
+        harness.input_mut().viewports.get_mut(&root).unwrap().events.push(egui::ViewportEvent::Close);
+        harness.step();
+        assert_eq!(crate::unsaved::held(harness.state()), Some(&crate::unsaved::Guarded::Quit));
+        assert!(!harness.state().quit_confirmed);
+    }
+
+    #[test]
     fn startup_shows_import_warnings_even_when_the_project_has_no_writable_path() {
         let mut session = materialcraft_engine::new_session();
         session.load_warnings.push("Missing linked graph".into());
