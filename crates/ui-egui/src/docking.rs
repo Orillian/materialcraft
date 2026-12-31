@@ -566,9 +566,22 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
     let room = room.shrink2(vec2(margin, 0.0));
     Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
-        workspace(app, ui, body.clone(), env.tokens.color.surface.panel);
+        filled_room(ui, |ui| workspace(app, ui, body.clone(), env.tokens.color.surface.panel));
     });
     crate::graph::tabs::floating(app, ui, &body);
+}
+
+/// Lay out a dock surface inside its own room. Only the room's bounds contribute to the
+/// surrounding stack's size, so the stack can measure it without visiting its controls.
+pub(crate) fn filled_room(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let room = ui.available_rect_before_wrap();
+    if !room.is_finite() {
+        body(ui);
+    } else if craft_ui::runtime::measure::active(ui.ctx()) {
+        ui.advance_cursor_after_rect(room);
+    } else {
+        craft_ui::runtime::env::in_room(ui, room, body);
+    }
 }
 
 fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, panel: craft_theme::Rgba) {

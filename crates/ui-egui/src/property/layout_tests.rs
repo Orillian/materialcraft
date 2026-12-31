@@ -59,6 +59,28 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
 }
 
 #[test]
+fn resizing_a_bounded_inspector_only_builds_controls_in_the_display_pass() {
+    use craft_ui::runtime::measure::{last_frame_memo_runs_by_pass, last_pass_memo_runs};
+
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "inspector-resize");
+    let seed = || By::new().role(Role::Slider).label("Random seed");
+    let original = h.get(seed()).rect();
+    let inspector = std::any::type_name::<super::GraphInspector<'_>>();
+    h.set_size(egui::vec2(WIDTH + 120.0, 800.0)).step();
+
+    let calls = last_frame_memo_runs_by_pass(&h.ctx);
+    let visible = last_pass_memo_runs(&h.ctx);
+    let last = calls.iter().map(|(pass, ..)| *pass).max().expect("inspector pass");
+    let all = calls.iter().filter(|(pass, name, ..)| *pass == last && *name == inspector).count();
+    let shown = visible.iter().filter(|(name, ..)| *name == inspector).count();
+    assert!(shown > 0 && all == shown);
+    assert!(h.get(seed()).rect().width() > original.width());
+    h.get(seed()).focus();
+    h.run_steps(2);
+    assert!(h.get(seed()).is_focused());
+}
+
+#[test]
 fn hovering_base_parameters_reuses_other_sections_and_keeps_their_edits_current() {
     use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
 

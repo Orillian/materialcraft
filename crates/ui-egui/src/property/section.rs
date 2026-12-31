@@ -26,7 +26,7 @@ struct InspectorStyle {
 
 pub(super) fn themed(ui: &mut Ui, themes: InspectorThemes, mut body: impl FnMut(&mut Ui)) {
     with_choice_style(ui, &themes, |ui| {
-        Stack::new().fill().theme(themes.body.clone()).show(ui, |ui, _| body(ui));
+        Stack::new().fill().theme(themes.body.clone()).show(ui, |ui, _| crate::docking::filled_room(ui, &mut body));
     });
 }
 
