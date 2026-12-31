@@ -370,7 +370,7 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                 let surface = if graphite { SurfaceKind::Panel } else { SurfaceKind::Canvas };
                 Stack::new().surface(surface).gap(Gap::None).show_at(ui, rect, |ui, _| match pane {
                     LibraryPane::Tree => {
-                        heading = tree_actions::toolbar(app, ui);
+                        heading = crate::toolbar::panel_header(ui, |ui| tree_actions::toolbar(app, ui));
 
                         // Widget IDs retain a debug description of every distinct filter revision
                         let version = egui::util::hash((
@@ -393,7 +393,7 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                         });
                     }
                     LibraryPane::Tiles => {
-                        search_bar(app, ui, target);
+                        crate::toolbar::panel_header(ui, |ui| search_bar(app, ui, target));
                         Stack::new()
                             .fill()
                             .show(ui, |ui, _| asset_pane(ui, ui.max_rect(), |ui| crate::docking::list_body(ui, |ui| items(app, ui, all, target))));

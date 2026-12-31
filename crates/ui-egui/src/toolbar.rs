@@ -396,6 +396,27 @@ pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
     if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { bar } else { bar.surface(SurfaceKind::Background) }
 }
 
+/// Offer the first toolbar of a panel just one row. Its memoized controls can then replay when only
+/// the space below changes. Keep the panel's own scope, clip and width for focus, popups and overflow.
+pub(crate) fn panel_header<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let control = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm);
+    let height = control.height.max(field_height(&env.tokens)) + 2.0 * env.tokens.space.pad.control;
+    if !room.is_finite() || room.height() <= height || ui.layout().main_dir != egui::Direction::TopDown || room.top() != ui.max_rect().top() {
+        return show(ui);
+    }
+
+    ui.set_max_height(height);
+    let result = show(ui);
+
+    // Changing the height resets the cursor to the top of the stack. Restore the actual row advance
+    let next = ui.cursor().top();
+    ui.set_max_height((room.bottom() - next).max(0.0));
+    ui.add_space(next - ui.cursor().top());
+    result
+}
+
 /// Finish the last toolbar row inside its own padding, without shifting the content below it.
 pub(crate) fn content_divider(ui: &Ui, content: egui::Rect) {
     if content.is_positive() {

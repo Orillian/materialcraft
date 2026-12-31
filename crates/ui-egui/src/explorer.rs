@@ -407,7 +407,7 @@ const EXPORT_COMMANDS: [&str; 2] = ["ui.export", "file.exportMaterial"];
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut output = None;
     Stack::new().fill().gap(Gap::None).show(ui, |ui, _| {
-        toolbar(app, ui);
+        crate::toolbar::panel_header(ui, |ui| toolbar(app, ui));
         crate::toolbar::content_divider(ui, ui.available_rect_before_wrap());
         output = Stack::new()
             .fill()

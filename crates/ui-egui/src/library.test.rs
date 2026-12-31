@@ -242,6 +242,39 @@ mod panel {
     }
 
     #[test]
+    fn search_replays_when_only_height_changes_and_reflows_at_a_new_width() {
+        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_pixels_per_point(1.0)
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui), app());
+        h.state_mut().ui.library_search = "blur".into();
+        h.run_steps(4);
+        let search = h.get_by_label("Search the library");
+        let id = search.accesskit_node().id();
+        let bounds = search.rect();
+
+        h.set_size(vec2(780.0, 620.0)).step();
+        let runs = last_pass_memo_runs(&h.ctx);
+        assert!(runs.iter().any(|(name, _, run)| *name == std::any::type_name::<SearchTools<'_>>() && *run == MemoRun::Replayed), "{runs:?}");
+        let search = h.get_by_label("Search the library");
+        assert_eq!(search.accesskit_node().id(), id);
+        assert_eq!(search.rect(), bounds);
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
+
+        h.set_size(vec2(440.0, 620.0)).step();
+        let search = h.get_by_label("Search the library");
+        assert!(search.rect().width() < bounds.width());
+        assert_eq!(search.accesskit_node().id(), id);
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
+    }
+
+    #[test]
     fn the_category_highlight_fills_the_same_row_as_hover_without_moving_it() {
         use egui::accesskit::Role;
         use egui_kittest::kittest::NodeT as _;
