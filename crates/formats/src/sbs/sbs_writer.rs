@@ -72,7 +72,7 @@ impl SbsWriter {
         if !graph.attributes.graph_type.is_empty() {
             let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&graph.attributes.graph_type));
         }
-        super::graph_attributes::write(out, graph);
+        super::graph_attributes::write(out, pkg, graph)?;
         super::port_metadata::write_entries(out, &graph.metadata, self);
 
         let mut node_uids: HashMap<NodeId, u64> = HashMap::new();

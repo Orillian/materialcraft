@@ -19,7 +19,7 @@ pub(super) fn read_document(
     let package_name = doc.package_name(name);
 
     // Include one probe byte so a valid inline asset can use the exact retained limit
-    let inflation_work = std::cell::Cell::new(resource_budget.map_or(0, |budget| budget.get().saturating_add(1)));
+    let inflation_work = std::cell::Cell::new(resource_budget.map_or(crate::MAX_RESOURCE, std::cell::Cell::get).saturating_add(1));
     let mut reader = SbsReader {
         inflation_work,
         resource_budget,
@@ -63,8 +63,9 @@ pub(super) fn read_document(
         names.push(name);
     }
 
-    for ((path, graph), name) in graph_elements.iter().zip(names) {
-        let mut graph = reader.read_graph(*graph, name);
+    for ((path, element), name) in graph_elements.iter().zip(names) {
+        let mut graph = reader.read_graph(*element, name);
+        super::graph_icon::read(&mut reader, &mut pkg, &mut graph, *element);
         graph.folder = path.rsplit_once('/').map_or("", |(folder, _)| folder).into();
         pkg.graphs.push(graph);
     }

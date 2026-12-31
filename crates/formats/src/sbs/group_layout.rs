@@ -22,7 +22,7 @@ fn add_folder<'a>(mut path: &'a str, linked: &mut BTreeSet<&'a str>, items: &mut
     }
 }
 
-pub(super) fn write(out: &mut String, package: &Package, writer: &mut SbsWriter, self_uid: u64) -> Result<()> {
+pub(super) fn write(out: &mut String, package: &Package, writer: &mut SbsWriter, self_uid: u64, linked_resources: bool) -> Result<()> {
     let folders = package.folder_paths();
     if folders.iter().any(|path| path.split('/').any(str::is_empty)) {
         return Err(FormatError::BadPackage("SBS folder names must be nonempty".into()));
@@ -45,9 +45,9 @@ pub(super) fn write(out: &mut String, package: &Package, writer: &mut SbsWriter,
     pending.reverse();
     while let Some(item) = pending.pop() {
         match item {
-            Item::Graph(graph) if graph.function.is_some() => super::standalone_function::write(out, graph, writer)?,
+            Item::Graph(graph) if graph.function.is_some() => super::standalone_function::write(out, package, graph, writer)?,
             Item::Graph(graph) => writer.write_graph(out, package, graph, self_uid)?,
-            Item::Resource(resource) => super::resource::write(out, resource, writer)?,
+            Item::Resource(resource) => super::resource::write(out, resource, writer, linked_resources)?,
             Item::Folder(path) => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 let _ = write!(out, "<group><uid v=\"{}\"/><identifier v=\"{}\"/>", writer.next_uid(), xml_escape(name));

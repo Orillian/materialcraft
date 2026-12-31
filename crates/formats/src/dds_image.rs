@@ -1,13 +1,14 @@
 use crate::{FormatError, Result};
-use craft_texture::{Image, ImageError, Kind, Limits, MAX_SIDE, dds, srgb_to_linear};
+use craft_texture::{Image, ImageError, Kind, Limits, dds, srgb_to_linear};
 
-pub(crate) fn decode(bytes: &[u8], linear: bool) -> Result<Image> {
+pub(crate) fn decode(bytes: &[u8], linear: bool, side: u32, budget: u64) -> Result<Image> {
     let format_error = |message: String| FormatError::Image(message);
     let mut limits = Limits::default();
-    limits.max_side = MAX_SIDE;
+    limits.max_side = side;
+    limits.max_bytes = budget;
 
     let decoded = dds::decode_first(bytes, &limits).map_err(|error| match error {
-        dds::DecodeError::Image(ImageError::BadSize(_, _)) => format_error(format!("DDS dimensions must be 1..={MAX_SIDE}")),
+        dds::DecodeError::Image(ImageError::BadSize(_, _)) => format_error(format!("DDS dimensions must be 1..={side}")),
         error => format_error(error.to_string()),
     })?;
 

@@ -17,6 +17,15 @@ pub fn output_format_version(imported: Option<&str>) -> &str {
 }
 
 pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
+    write_document(pkg, false)
+}
+
+/// Project files link resource entries but still need the image bytes for inline graph icons.
+pub(crate) fn write_linked_sbs(pkg: &Package) -> Result<Vec<u8>> {
+    write_document(pkg, true)
+}
+
+fn write_document(pkg: &Package, linked_resources: bool) -> Result<Vec<u8>> {
     let format_version = output_format_version(pkg.format_version.as_deref());
     let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new() };
 
@@ -27,7 +36,7 @@ pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
     }
     super::port_metadata::write_entries(&mut content, &pkg.metadata, &mut writer);
     content.push_str("<content>");
-    super::group_layout::write(&mut content, pkg, &mut writer, SELF_DEPENDENCY_UID)?;
+    super::group_layout::write(&mut content, pkg, &mut writer, SELF_DEPENDENCY_UID, linked_resources)?;
     content.push_str("</content>");
 
     let dependencies = std::iter::once((SELF_DEPENDENCY, SELF_DEPENDENCY_UID)).chain(writer.external_packages.iter().map(|(file, uid)| (file.as_str(), *uid)));
