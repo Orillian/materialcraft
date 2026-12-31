@@ -242,6 +242,80 @@ mod panel {
     }
 
     #[test]
+    fn replayed_entries_keep_selection_and_refresh_after_an_external_filter_change() {
+        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut app = app();
+        app.ui.library_category = "Graph items".into();
+        app.ui.prefs.library_list = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_pixels_per_point(1.0)
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui), app);
+        h.run_steps(5);
+        let row = || By::new().role(egui::accesskit::Role::ListItem).label("Dot node");
+        let id = h.get(row()).accesskit_node().id();
+        let runs = last_pass_memo_runs(&h.ctx);
+        assert!(runs.iter().any(|(name, _, run)| *name == std::any::type_name::<TileView<'_>>() && *run == MemoRun::Replayed), "{runs:?}");
+
+        h.get(row()).click();
+        h.run_steps(3);
+        assert_eq!(h.get(row()).accesskit_node().is_selected(), Some(true));
+        h.state_mut().ui.library_search = "node:blur".into();
+        h.run_steps(2);
+        assert!(h.query(row()).is_none());
+        assert!(h.get_by_role_and_label(egui::accesskit::Role::ListItem, "Blur").rect().is_positive());
+        h.state_mut().ui.library_search.clear();
+        h.run_steps(3);
+        assert_eq!(h.get(row()).accesskit_node().id(), id);
+        assert_eq!(h.get(row()).accesskit_node().is_selected(), Some(true));
+    }
+
+    #[test]
+    fn replayed_grid_replaces_a_placeholder_when_its_picture_arrives() {
+        use craft_ui::primitives::Revision;
+        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+        let mut app = app();
+        app.ui.library_search = "node:blur".into();
+        app.ui.prefs.library_list = false;
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_pixels_per_point(1.0)
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    app.thumbs.library_thumbs(ui.ctx()).hold(true);
+                    show(app, ui);
+                },
+                app,
+            );
+        h.run_steps(5);
+        let replayed = |ctx: &egui::Context| {
+            last_pass_memo_runs(ctx).iter().any(|(name, _, run)| *name == std::any::type_name::<TileView<'_>>() && *run == MemoRun::Replayed)
+        };
+        assert!(replayed(&h.ctx), "{:?}", last_pass_memo_runs(&h.ctx));
+
+        // A stand-in from another revision is immediately visible even when new renders are on hold.
+        let store = h.state().thumbs.library_thumbs(&h.ctx);
+        let key = LibraryThumb::Node("blur".into());
+        let image = egui::ColorImage::filled([16, 16], egui::Color32::GRAY);
+        let texture = store.cache().put(&h.ctx, key, Revision::new(0), image);
+        h.step();
+        let output = h.output();
+        let meshes = h.ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
+        assert!(meshes.iter().any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == texture.id)));
+        h.run_steps(3);
+        assert!(replayed(&h.ctx));
+    }
+
+    #[test]
     fn search_replays_when_only_height_changes_and_reflows_at_a_new_width() {
         use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
         use egui_kittest::kittest::NodeT as _;

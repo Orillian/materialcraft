@@ -1,5 +1,7 @@
+mod tree_view;
+
 use super::{
-    ExplorerState, ExplorerTarget, WarningCache, context_menu,
+    ExplorerState, ExplorerTarget, WarningCache,
     read_only_package::{READ_ONLY_HINT, ReadOnlyPackage},
     row_inputs::RowInputs,
 };
@@ -8,13 +10,12 @@ use crate::{
     graph_drag_payload::GraphDragPayload,
     i18n::{tr, trf},
 };
-use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
+use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, SelectionChange};
 use craft_theme::variant::Tone;
 use craft_ui::{
-    contract::{Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode},
-    list::{List, ListRow},
+    contract::{CollectionEvent, DropAt, LeadSource, Props as _},
+    list::ListRow,
     primitives::IconSpec,
-    runtime::env::Env,
 };
 use egui::Ui;
 use materialcraft_engine::{
@@ -23,7 +24,10 @@ use materialcraft_engine::{
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// What one pass of the tree asks the Explorer to do once the list has been shown.
@@ -66,6 +70,7 @@ struct Row {
 
 /// The rows of every open package, in display order. Only a visible tree keeps the previous pass.
 struct ExplorerRows {
+    revision: u64,
     inputs: RowInputs,
     branches: std::sync::OnceLock<Vec<crate::sidebar::Branch>>,
     rows: Vec<Row>,
@@ -150,7 +155,11 @@ impl ExplorerRows {
         cache.retain(|target, _| graph_paths.contains_key(target));
 
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
-        ExplorerRows { inputs, branches: Default::default(), rows, index, graph_paths: Arc::new(graph_paths) }
+
+        // A retained view can outlive a hidden tree, so an allocation address cannot identify this row set
+        static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+        let revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
+        ExplorerRows { revision, inputs, branches: Default::default(), rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
     fn row(&self, session: &Session, at: usize, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
@@ -354,11 +363,6 @@ pub(super) fn list_id() -> egui::Id {
     egui::Id::NULL.with("materialcraft.explorer.tree")
 }
 
-/// Whether a drop can land on the row: packages and folders take drops.
-fn takes_drops(target: &ExplorerTarget) -> bool {
-    matches!(target, ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. })
-}
-
 /// Shows the open packages as one tree list and reports what the user did.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
@@ -380,53 +384,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         settle(ui.ctx(), Some(list_id()), &intents);
     }
 
-    let list = {
-        let session = &app.session;
-        let state = &app.ui.explorer;
-        let rows = ExplorerRows::shared(session, &state.closed, ui.ctx(), crate::cook::preview_ready(app), &mut app.explorer_warnings);
-
-        // Highlight the open graph until the user picks a row
-        let selected = state.selected.clone().or_else(|| {
-            let open = ExplorerTarget::Graph { document: session.document_id, index: session.graph };
-            rows.index.contains_key(&open).then_some(open)
-        });
-        let mut selection = selected.map_or_else(Selection::default, Selection::single);
-        let paths = Arc::clone(&rows.graph_paths);
-        let ctx = ui.ctx().clone();
-        let list = List::<ExplorerTarget>::new(tr("Explorer"))
-            .id(list_id())
-            .select(SelectMode::Single)
-            .tree(true)
-            .rename(true)
-            .deletable(true)
-            .hover_keys(HoverKeys::ALL)
-            .can_rename(|key| match key {
-                ExplorerTarget::Graph { .. } => true,
-                ExplorerTarget::Folder { .. } => !key.is_resources_root(),
-                _ => false,
-            })
-            .drag_payload(move |drag: &ListDrag<ExplorerTarget>| match &drag.grabbed {
-                ExplorerTarget::Graph { document, .. } => paths.get(&drag.grabbed).map(|name| GraphDragPayload { document: *document, name: name.clone() }),
-                _ => None,
-            })
-            .drag_payload(|drag: &ListDrag<ExplorerTarget>| match &drag.grabbed {
-                ExplorerTarget::Folder { .. } if !drag.grabbed.is_resources_root() => Some(drag.grabbed.clone()),
-                ExplorerTarget::Resource { .. } => Some(drag.grabbed.clone()),
-                _ => None,
-            })
-            .takes_drop(DropKind::new(DropPlace::Onto, |payload: &GraphDragPayload, at: &DropAt<ExplorerTarget>| {
-                matches!(at, DropAt::Onto(target) if takes_drops(target) && !target.is_resources() && target.document() == payload.document)
-            }))
-            .takes_drop(DropKind::new(DropPlace::Onto, |payload: &ExplorerTarget, at: &DropAt<ExplorerTarget>| {
-                matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
-            }))
-            .selection(Bind::bound(&mut selection));
-        let graphite = crate::appearance::is_graphite(&Env::of(ui));
-        crate::sidebar::tree_with_links(ui, list, rows.as_ref(), Some(&rows.branches), |at| rows.row(session, at, &ctx, graphite))
-    };
+    let rows = ExplorerRows::shared(&app.session, &app.ui.explorer.closed, ui.ctx(), crate::cook::preview_ready(app), &mut app.explorer_warnings);
+    let events = tree_view::show(app, ui, &rows);
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
-    for event in list.events {
+    for event in events {
         match event {
             CollectionEvent::Picked { key, .. } => pick(state, &mut out, key),
             CollectionEvent::Selection { change, by, .. } => {
@@ -493,12 +455,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             }
             _ => {}
         }
-    }
-
-    // Menu::context needs the request on every pass while the menu is open
-    if let Some(request) = &list.menu {
-        let target = &request.key;
-        context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, ui.ctx(), target.document()));
     }
 
     out

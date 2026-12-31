@@ -21,7 +21,7 @@ use craft_ui::docking::{SplitArea, SplitFramesCx as _};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{HoverTint, List, ListRow, RowInk, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::primitives::{ContentPainterCx, IconSpec, StrokeWidth, TextureState, ThumbPaint, ThumbRequest, Thumbnails};
+use craft_ui::primitives::{CachedTexture, ContentPainterCx, IconSpec, StrokeWidth, TextureState, ThumbPaint, ThumbRequest, Thumbnails};
 use craft_ui::runtime::env::{Env, Label, ListItemMotion, with_values};
 use craft_ui::style::{DataColor, StyleCx, SurfaceKind, TokenGroup, rgba_color};
 use craft_ui::text::TextField;
@@ -1013,6 +1013,7 @@ struct Pictures<'a> {
     ctx: egui::Context,
     source: crate::thumbs::LibrarySource,
     request: ThumbRequest,
+    visible: &'a std::cell::RefCell<Vec<(LibraryThumb, Option<CachedTexture>)>>,
 }
 
 /// Paints one entry's thumbnail in the rect it is given.
@@ -1027,7 +1028,9 @@ impl Pictures<'_> {
             LibraryItem::Environment { file } => LibraryThumb::Environment(file.clone()),
             _ => return None,
         };
-        Some(self.thumbs.library_picture(&self.ctx, &self.store, &self.source, &key, &self.request))
+        let state = self.thumbs.library_picture(&self.ctx, &self.store, &self.source, &key, &self.request);
+        self.visible.borrow_mut().push((key, state.shown()));
+        Some(state)
     }
 
     fn of(&self, entry: &LibraryEntry) -> Option<ThumbPainter> {
@@ -1120,10 +1123,97 @@ fn entry_menu(
     (add, favorite)
 }
 
-/// Draw matching entries and dispatch compatible additions or favorite changes.
+/// Only the last visible pictures need a live request while Craft replays the collection.
+/// The weak reference tracks reordering without keeping the old catalog or its entries alive.
+#[derive(Default)]
+pub(crate) struct TileCache {
+    order: std::sync::Weak<LibraryRows>,
+    pictures: Vec<(LibraryThumb, Option<CachedTexture>)>,
+    layout: u64,
+    grid: Option<egui::Id>,
+    revision: u64,
+    last_frame: u64,
+}
+
+#[derive(craft_ui::contract::MemoProps)]
+struct TileView<'a> {
+    version: u64,
+    #[memo_props(covered_by = "version", reason = "a cell request depends on the side and the display scale")]
+    request: ThumbRequest,
+    #[memo_props(covered_by = "version", reason = "the current order identifies the catalog and all filters")]
+    order: &'a LibraryRows,
+    #[memo_props(covered_by = "version", reason = "the row cache changes whenever the catalog is replaced")]
+    entries: &'a Arc<Vec<LibraryEntry>>,
+    #[memo_props(covered_by = "version", reason = "the target key covers the editor and its allowed operations")]
+    target: &'a Arc<LibraryTarget>,
+    #[memo_props(covered_by = "version", reason = "selection, badges, captions, layout and live picture changes are keyed separately")]
+    app: &'a mut MaterialCraftApp,
+}
+
 fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry>>, target: &Arc<LibraryTarget>) {
     let order = visible(app, entries, target);
-    let rows = EntryRows { entries, rows: &order };
+    let ctx = ui.ctx();
+    let (icons, labels, list) = (app.ui.prefs.library_icons, app.ui.prefs.library_labels, app.ui.prefs.library_list);
+    let env = Env::of(ui);
+    let side = if list { LIST_ROW } else { picture_size(icons, labels, env.tokens.size.thumb.lg).y };
+    // Shortcuts and the Library share one request size, including on a replay.
+    let request = app.thumbs.library_request(ctx, side);
+    let frame = ctx.cumulative_frame_nr();
+    let cache = &mut app.library_tiles;
+    let space = ui.available_size();
+    let layout = egui::util::hash((
+        std::mem::discriminant(&icons),
+        labels,
+        list,
+        request.side,
+        request.pixels_per_point.to_bits(),
+        space.x.to_bits(),
+        space.y.to_bits(),
+    ));
+    if cache.order.as_ptr() != Arc::as_ptr(&order) || cache.layout != layout || frame.saturating_sub(cache.last_frame) > 1 {
+        // A smaller grid can expose far fewer entries. Never enqueue the old viewport at a new tile size.
+        cache.pictures.clear();
+        cache.order = Arc::downgrade(&order);
+        cache.layout = layout;
+        cache.revision = cache.revision.wrapping_add(1);
+    } else if !cache.pictures.is_empty() {
+        let store = app.thumbs.library_thumbs(ctx);
+        let source = app.thumbs.library_source(&app.session.library);
+        // Keep requests alive while visible. A completed upload or an eviction wakes this view.
+        if cache.pictures.iter().any(|(key, shown)| app.thumbs.library_picture(ctx, &store, &source, key, &request).shown() != *shown) {
+            cache.revision = cache.revision.wrapping_add(1);
+        }
+    }
+    cache.last_frame = frame;
+    let version = egui::util::hash((
+        cache.revision,
+        target.tile_version(),
+        &app.ui.library_selected,
+        &app.ui.library_favorites,
+        app.ui.library_user.get(&order.category).is_some_and(|item| !item.is_filter()),
+        !list
+            && cache.grid.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+            && crate::appearance::is_graphite(&env)
+            && crate::docking::title_controls::keyboard_navigation(ctx),
+    ));
+    let view = TileView { version, order: &order, entries, target, app, request };
+    craft_ui::contract::MemoView::new("library-entries", view, |view, ui| {
+        draw_items(view.app, ui, view.entries, view.target, view.order, view.request);
+    })
+    .shown_out_of_view()
+    .show(ui);
+}
+
+/// Draw matching entries and dispatch compatible additions or favorite changes.
+fn draw_items(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    entries: &Arc<Vec<LibraryEntry>>,
+    target: &Arc<LibraryTarget>,
+    order: &LibraryRows,
+    request: ThumbRequest,
+) {
+    let rows = EntryRows { entries, rows: order };
     let empty = match app.ui.library_category.as_str() {
         FAVORITES if app.ui.library_search.trim().is_empty() => tr("Select an entry and click the star to add it to Favorites"),
         category if app.ui.library_search.trim().is_empty() && app.ui.library_user.get(category).is_some_and(|item| !item.is_filter()) => {
@@ -1140,15 +1230,14 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
     let graphite = crate::appearance::is_graphite(&env);
 
-    // Request the displayed height even when a label widens the cell
-    let picture_side = if app.ui.prefs.library_list { LIST_ROW } else { size.y };
-    let request = app.thumbs.library_request(&ctx, picture_side);
+    let visible = std::cell::RefCell::new(Vec::new());
     let pictures = Pictures {
         thumbs: &app.thumbs,
         store: app.thumbs.library_thumbs(&ctx),
         ctx: ctx.clone(),
         source: app.thumbs.library_source(&app.session.library),
         request,
+        visible: &visible,
     };
     let current = app.ui.library_selected.as_deref().and_then(|id| rows.shared_key(id));
     let selection = current.map_or_else(Selection::default, Selection::single);
@@ -1295,6 +1384,9 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             });
 
         let opener = &out.response.response;
+        if !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx()) {
+            app.library_tiles.grid = Some(opener.id);
+        }
 
         // The grid itself receives the kit's focus ring. Indicate the item Enter will activate
         if focus.is_positive() && opener.has_focus() {
@@ -1310,6 +1402,9 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         entry_events(app, ui, out.response, &rows, target)
     };
 
+    if !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx()) {
+        app.library_tiles.pictures = visible.into_inner();
+    }
     if let Some(id) = favorite {
         toggle_favorite(app, &id);
     }

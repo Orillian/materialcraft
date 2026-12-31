@@ -132,6 +132,7 @@ pub struct MaterialCraftApp {
     /// Node output thumbnails and library previews
     pub thumbs: thumbs::Thumbs,
     pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
+    pub(crate) library_tiles: crate::library::TileCache,
     pub(crate) explorer_warnings: crate::explorer::WarningCache,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
@@ -409,6 +410,7 @@ impl MaterialCraftApp {
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
             library_rows: None,
+            library_tiles: Default::default(),
             explorer_warnings: Default::default(),
             graph: graph::GraphView::default(),
             navigation_drag: None,

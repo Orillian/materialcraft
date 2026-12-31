@@ -8,6 +8,11 @@ pub(crate) struct LibraryTarget {
 }
 
 impl LibraryTarget {
+    /// Two editors of the same kind may accept different operations.
+    pub(super) fn tile_version(&self) -> u64 {
+        egui::util::hash((std::mem::discriminant(&self.canvas), &self.operations))
+    }
+
     /// Resolve the active editor and its permitted operations.
     pub(crate) fn of(app: &MaterialCraftApp) -> LibraryTarget {
         match EditorTarget::resolve(app) {

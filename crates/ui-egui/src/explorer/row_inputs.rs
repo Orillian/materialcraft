@@ -13,7 +13,7 @@ use super::ExplorerTarget;
 pub(super) type OpenPackage<'a> = (u64, &'a Package, Option<&'a str>, bool);
 
 /// Row text and hierarchy depend on the open documents, their presentation and preview diagnostics.
-/// Selection, hover and icons are resolved by the list on every pass.
+/// The retained list also paints each graph's icon. Selection and hover are independent of the row set.
 pub(super) struct RowInputs {
     session: Weak<Mutex<Cache>>,
     metadata: u64,
@@ -22,7 +22,7 @@ pub(super) struct RowInputs {
 }
 
 impl RowInputs {
-    /// The tree uses resource names and file type, never the contents of their image or mesh data.
+    /// Resource bytes have a precomputed hash, so replacing a graph icon invalidates its picture without scanning any image data.
     pub(super) fn metadata(session: &Session, packages: &[OpenPackage<'_>], preview_ready: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
         let preview = preview_ready.then(|| (session.document_id, session.preview_generation()));
@@ -30,7 +30,7 @@ impl RowInputs {
         for (document, package, path, modified) in packages {
             (document, &package.name, path, modified, &package.folders, package.graphs.len(), package.resources.len()).hash(&mut hasher);
             for resource in &package.resources {
-                (&resource.name, &resource.folder, &resource.file, resource.bytes.is_empty()).hash(&mut hasher);
+                (&resource.name, &resource.folder, &resource.file, resource.bytes.content_hash()).hash(&mut hasher);
             }
         }
         hasher.finish()
