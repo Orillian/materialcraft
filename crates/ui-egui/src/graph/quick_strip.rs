@@ -69,6 +69,30 @@ fn extra_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'sta
     plain.chain([dot]).collect()
 }
 
+/// Menus and detached bars need their own layers. A drag also needs the row's live drop targets.
+pub(super) fn version(app: &mut MaterialCraftApp, ui: &Ui) -> u64 {
+    let layout = *layout_for(app);
+    let live = layout.order.iter().any(|&group| layout.floating(group).is_some())
+        || app.graph.parent_size_open
+        || app.graph.alignment_open
+        || app.graph.import_menu.is_some()
+        || craft_ui::runtime::drag::active::<craft_ui::shell::OptionsBarDrag>(ui.ctx()).is_some();
+    let prefs = &app.ui.prefs;
+    let widths = app.graph.strip;
+    let room = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+
+    egui::util::hash((
+        layout.order,
+        app.function_editor.is_some(),
+        (prefs.show_node_toolbar, prefs.show_parent_toolbar, prefs.show_align_tools, prefs.align_stack),
+        (app.ui.parent_size_linked, app.session.graph().ok().map(|graph| graph.size)),
+        [widths.parent.0, widths.parent.1, widths.align.0, widths.align.1, room.width()].map(f32::to_bits),
+        crate::i18n::lang(),
+        crate::docking::title_controls::keyboard_navigation(ui.ctx()),
+        live.then(|| ui.ctx().cumulative_pass_nr()),
+    ))
+}
+
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
     let env = Env::of(ui);
     let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm).icon;

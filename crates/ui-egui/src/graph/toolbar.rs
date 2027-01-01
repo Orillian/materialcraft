@@ -67,7 +67,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     };
 
     if !pattern {
-        super::quick_strip::show(app, ui, annotations);
+        // The bar's grips and overflow buttons usually sit idle together. Keep the command
+        // parameters in the key so a camera or selection change also refreshes annotation tools.
+        let version = super::quick_strip::version(app, ui);
+        let inputs = (version, annotations);
+        MemoView::new("quick-strip", GraphControls { inputs, app }, |controls, ui| {
+            super::quick_strip::show(controls.app, ui, controls.inputs.1.clone());
+        })
+        .shown_out_of_view()
+        .show(ui);
         return;
     }
 
