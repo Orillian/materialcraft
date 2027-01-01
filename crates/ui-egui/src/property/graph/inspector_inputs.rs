@@ -40,7 +40,7 @@ impl InspectorInputs {
         }
     }
 
-    /// Keep a complete layout on first use, edits and accessibility passes. During a width
+    /// Keep a complete layout on first use, edits and accessibility passes. During a size
     /// change the scroll view can reuse its measured offscreen groups and their Tab stops.
     pub fn resizing(&self, ui: &egui::Ui, ports: Option<PortInputs>) -> bool {
         let ctx = ui.ctx();
@@ -48,18 +48,18 @@ impl InspectorInputs {
             return false;
         }
 
-        let id = ui.make_persistent_id("graph-properties-width");
+        let id = ui.make_persistent_id("graph-properties-size");
         let tokens = craft_ui::runtime::env::Env::of(ui).tokens.key();
         let key = craft_ui::contract::MemoKey::of(&(self, ports, tokens, ctx.pixels_per_point().to_bits()));
         let frame = ctx.cumulative_frame_nr();
-        let width = ui.available_width();
+        let size = ui.available_size();
         let resizing = ctx.data_mut(|data| {
-            let previous = data.get_temp_mut_or_insert_with(id, || (key, frame, width, false));
-            let (before, seen, old_width, resizing) = *previous;
+            let previous = data.get_temp_mut_or_insert_with(id, || (key, frame, size, false));
+            let (before, seen, old_size, resizing) = *previous;
 
             // A discard pass belongs to the same resize
-            let changed = before == key && frame.saturating_sub(seen) <= 1 && (width != old_width || seen == frame && resizing);
-            *previous = (key, frame, width, changed);
+            let changed = before == key && frame.saturating_sub(seen) <= 1 && (size != old_size || seen == frame && resizing);
+            *previous = (key, frame, size, changed);
             changed
         });
 
