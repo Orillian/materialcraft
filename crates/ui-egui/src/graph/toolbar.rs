@@ -570,16 +570,41 @@ fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> impl Iter
 }
 
 fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
-    Row::new().show(ui, |ui, _| {
-        if super::subgraph_navigation::can_return(app) {
-            option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
-        }
+    let filter = &app.graph.filter;
+    let prefs = &app.ui.prefs;
+    let parent = super::subgraph_navigation::can_return(app);
+    let missing_root = pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none());
 
-        if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
-            Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
-        }
-        graph_search(app, ui);
-    });
+    // Focus requests can arrive outside this row and the variable list reads the live document
+    let live = app.graph.focus_search || app.graph.variables_open || app.graph.focus_first_variable;
+    let version = egui::util::hash((
+        search_field_id(app),
+        app.function_editor.is_some(),
+        app.pattern_editor.is_some(),
+        crate::i18n::lang(),
+        &filter.text,
+        &filter.kind,
+        filter.matches().map(std::collections::HashSet::len),
+        prefs.search_recursive,
+        prefs.search_fuzzy,
+        live.then(|| ui.ctx().cumulative_pass_nr()),
+    ));
+    let inputs = (version, parent, missing_root);
+    MemoView::new("graph-search", GraphControls { inputs, app }, |controls, ui| {
+        let (_, parent, missing_root) = controls.inputs;
+        Row::new().show(ui, |ui, _| {
+            if parent {
+                option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(tr("Return to parent graph")).show(ui);
+            }
+
+            if missing_root {
+                Text::new(tr("Set a node as the root")).show(ui);
+            }
+            graph_search(controls.app, ui);
+        });
+    })
+    .shown_out_of_view()
+    .show(ui);
 }
 
 pub(super) fn parent_size_label(ui: &egui::Ui) -> Text {
