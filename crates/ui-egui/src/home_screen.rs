@@ -65,18 +65,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let right = pane.with_min_x(split + inset);
             let mut action = None;
             scroll_pane(ui, left, "home-rail", |ui| {
-                // The two headings override the text role after painting. Replaying the buttons
-                // alone drops those headings from the native accessibility tree.
-                if ui.ctx().with_accesskit_parents(|_| ()).is_some() {
-                    rail_actions(ui, &mut action);
-                    return;
-                }
-
-                // The rail depends on the language, independently of recent files and thumbnail updates.
-                // Deliver actions only on activation, never on replay.
+                // Keep the same view and button IDs when a screen reader connects after Home opens.
+                // Rebuild the heading role overrides on every pass that publishes an accessibility tree.
+                let access_pass = ui.ctx().with_accesskit_parents(|_| ()).is_some().then(|| ui.ctx().cumulative_pass_nr());
                 let mut actions = Vec::new();
-                let inputs = (crate::i18n::current().code, Outbox::new(&mut actions));
-                MemoView::new("home-actions", inputs, |(_, events), ui| {
+                let inputs = (crate::i18n::current().code, access_pass, Outbox::new(&mut actions));
+                MemoView::new("home-actions", inputs, |(_, _, events), ui| {
                     let mut selected = None;
                     rail_actions(ui, &mut selected);
                     if let Some(selected) = selected {
