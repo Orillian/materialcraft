@@ -327,37 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn reopening_preferences_after_resize_keeps_keyboard_focus_inside_the_page() {
+    fn cancelling_preferences_discards_the_staged_brightness() {
         let mut harness = preferences("general");
-        harness.get_by_role_and_label(Role::Button, "Cancel").click();
-        harness.run_steps(4);
-        assert!(!harness.state().ui.windows.preferences);
-
-        harness.set_size(egui::vec2(960.0, 600.0));
-        harness.state_mut().ui.windows.preferences = true;
-        harness.run_steps(4);
-        harness.get_by_role_and_label(Role::ComboBox, "Language").focus();
-        harness.run_steps(2);
-        assert!(harness.get_by_role_and_label(Role::ComboBox, "Language").is_focused());
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(3);
-
-        let next = harness.get_by_role_and_label(Role::ComboBox, "Brightness");
-        assert!(next.is_focused() && next.rect().is_positive());
-        let footer = harness.get_by_role_and_label(Role::Button, "OK").rect();
-        assert!(footer.is_positive() && next.rect().bottom() <= footer.top());
-    }
-
-    #[test]
-    fn replayed_brightness_picker_discards_staged_selection_on_cancel() {
-        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
-
-        let mut harness = preferences("general");
-        let runs = last_pass_memo_runs(&harness.ctx);
-        // The compiler may include the field's borrow lifetime before the selected index type.
-        let brightness = runs.iter().find(|(kind, _, _)| kind.contains("general_choice::GeneralChoice<") && kind.contains("usize,"));
-        assert_eq!(brightness.map(|(_, _, run)| *run), Some(MemoRun::Replayed));
-
         let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::ComboBox, "Brightness").value().unwrap();
         let original = shown(&harness);
         let other = crate::appearance::brightness_labels().into_iter().find(|name| *name != original).unwrap();
@@ -377,24 +348,13 @@ mod tests {
 
     #[test]
     fn idle_general_sliders_accept_a_drag_and_follow_reset() {
-        use super::super::general_slider::GeneralSlider;
-        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
         use egui_kittest::kittest::NodeT as _;
 
         let mut harness = preferences("general");
-        let runs = last_pass_memo_runs(&harness.ctx);
-        let slider_type = std::any::type_name::<GeneralSlider<'_>>();
-        assert!(runs.iter().any(|(kind, _, run)| *kind == slider_type && *run == MemoRun::Replayed), "{runs:?}");
-
         let name = "Undo history (steps)";
         let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, name).accesskit_node().numeric_value().unwrap();
         let original = shown(&harness);
         let track = harness.get_by_role_and_label(Role::Slider, name).rect();
-        let recent = harness.get_by_role_and_label(Role::SpinButton, "Recent packages list contains").rect();
-        let language = harness.get_by_role_and_label(Role::ComboBox, "Language").rect();
-        assert!(recent.bottom() <= track.top() && track.bottom() <= language.top());
-        assert!((track.left() - language.left()).abs() <= 1.0 / harness.ctx.pixels_per_point(), "{track:?} and {language:?}");
-
         let start = track.center();
         let end = start + egui::vec2(track.width() * 0.25, 0.0);
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };

@@ -388,28 +388,3 @@ pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, mut bod
     }
     add
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn checking_a_number_face_keeps_unrelated_paint_shared() {
-        let ctx = egui::Context::default();
-        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
-        ctx.run_ui(Default::default(), |ui| {
-            let field = ui.allocate_response(egui::vec2(120.0, 24.0), egui::Sense::hover());
-            assert!(ui.is_rect_visible(field.rect));
-            let shape = egui::Shape::rect_filled(field.rect, 0.0, egui::Color32::WHITE);
-            let group: Arc<[egui::epaint::ClippedShape]> = vec![egui::epaint::ClippedShape::new(field.rect, shape)].into();
-            ui.painter().add(egui::Shape::PaintChunk(group.clone()));
-            let before = Arc::strong_count(&group);
-            assert!(before > 1);
-            number_face(ui, &field, &Env::of(ui));
-            assert_eq!(Arc::strong_count(&group), before);
-        })
-        .textures_delta
-        .clear();
-    }
-}

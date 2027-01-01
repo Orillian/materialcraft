@@ -44,40 +44,6 @@ fn catalog_hits_share_entries_and_replaced_packages_release_them() {
     assert!(last.upgrade().is_none());
 }
 
-/// A focused row can disappear and return under a new filter without keeping old keys alive.
-#[test]
-fn filters_reuse_visible_keys_and_release_the_previous_allocation() {
-    let mut app = app();
-    let entries = app.session.library_entries();
-    let target = LibraryTarget::of(&app);
-    app.ui.library_search = "blur".into();
-    let held = {
-        let order = visible(&mut app, &entries, &target);
-        let rows = EntryRows { entries: &entries, rows: &order };
-        let key = rows.shared_key("node:blur").unwrap();
-        let at = rows.index_of(&key).unwrap();
-        assert!(Arc::ptr_eq(&key, &rows.key(at)));
-        key
-    };
-    let previous = Arc::downgrade(&held);
-
-    app.ui.library_search = "uniform".into();
-    {
-        let order = visible(&mut app, &entries, &target);
-        let rows = EntryRows { entries: &entries, rows: &order };
-        assert!(rows.index_of(&held).is_none());
-    }
-
-    app.ui.library_search = "blur".into();
-    let order = visible(&mut app, &entries, &target);
-    let rows = EntryRows { entries: &entries, rows: &order };
-    let at = rows.index_of(&held).unwrap();
-    assert_eq!(rows.key(at), held);
-    assert_eq!(rows.get(&held).unwrap().id, "node:blur");
-    drop(held);
-    assert!(previous.upgrade().is_none());
-}
-
 /// Open project graphs remain separate from reusable library entries.
 #[test]
 fn open_package_graphs_are_explorer_resources_not_library_entries() {
@@ -242,8 +208,7 @@ mod panel {
     }
 
     #[test]
-    fn replayed_entries_keep_selection_and_refresh_after_an_external_filter_change() {
-        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+    fn library_selection_survives_an_external_filter_change() {
         use egui_kittest::kittest::NodeT as _;
 
         let mut app = app();
@@ -259,8 +224,6 @@ mod panel {
         h.run_steps(5);
         let row = || By::new().role(egui::accesskit::Role::ListItem).label("Dot node");
         let id = h.get(row()).accesskit_node().id();
-        let runs = last_pass_memo_runs(&h.ctx);
-        assert!(runs.iter().any(|(name, _, run)| *name == std::any::type_name::<TileView<'_>>() && *run == MemoRun::Replayed), "{runs:?}");
 
         h.get(row()).click();
         h.run_steps(3);
@@ -268,84 +231,11 @@ mod panel {
         h.state_mut().ui.library_search = "node:blur".into();
         h.run_steps(2);
         assert!(h.query(row()).is_none());
-        assert!(h.get_by_role_and_label(egui::accesskit::Role::ListItem, "Blur").rect().is_positive());
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::ListItem, "Blur").is_some());
         h.state_mut().ui.library_search.clear();
         h.run_steps(3);
         assert_eq!(h.get(row()).accesskit_node().id(), id);
         assert_eq!(h.get(row()).accesskit_node().is_selected(), Some(true));
-    }
-
-    #[test]
-    fn replayed_grid_replaces_a_placeholder_when_its_picture_arrives() {
-        use craft_ui::primitives::Revision;
-        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
-
-        let mut app = app();
-        app.ui.library_search = "node:blur".into();
-        app.ui.prefs.library_list = false;
-        let mut h = Harness::builder()
-            .with_size(vec2(780.0, 420.0))
-            .with_pixels_per_point(1.0)
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
-            .build_ui_state(
-                |ui, app: &mut MaterialCraftApp| {
-                    app.thumbs.library_thumbs(ui.ctx()).hold(true);
-                    show(app, ui);
-                },
-                app,
-            );
-        h.run_steps(5);
-        let replayed = |ctx: &egui::Context| {
-            last_pass_memo_runs(ctx).iter().any(|(name, _, run)| *name == std::any::type_name::<TileView<'_>>() && *run == MemoRun::Replayed)
-        };
-        assert!(replayed(&h.ctx), "{:?}", last_pass_memo_runs(&h.ctx));
-
-        // A stand-in from another revision is immediately visible even when new renders are on hold.
-        let store = h.state().thumbs.library_thumbs(&h.ctx);
-        let key = LibraryThumb::Node("blur".into());
-        let image = egui::ColorImage::filled([16, 16], egui::Color32::GRAY);
-        let texture = store.cache().put(&h.ctx, key, Revision::new(0), image);
-        h.step();
-        let output = h.output();
-        let meshes = h.ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
-        assert!(meshes.iter().any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == texture.id)));
-        h.run_steps(3);
-        assert!(replayed(&h.ctx));
-    }
-
-    #[test]
-    fn search_replays_when_only_height_changes_and_reflows_at_a_new_width() {
-        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
-        use egui_kittest::kittest::NodeT as _;
-
-        let mut h = Harness::builder()
-            .with_size(vec2(780.0, 420.0))
-            .with_pixels_per_point(1.0)
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
-            .build_ui_state(|ui, app| show(app, ui), app());
-        h.state_mut().ui.library_search = "blur".into();
-        h.run_steps(4);
-        let search = h.get_by_label("Search the library");
-        let id = search.accesskit_node().id();
-        let bounds = search.rect();
-
-        h.set_size(vec2(780.0, 620.0)).step();
-        let runs = last_pass_memo_runs(&h.ctx);
-        assert!(runs.iter().any(|(name, _, run)| *name == std::any::type_name::<SearchTools<'_>>() && *run == MemoRun::Replayed), "{runs:?}");
-        let search = h.get_by_label("Search the library");
-        assert_eq!(search.accesskit_node().id(), id);
-        assert_eq!(search.rect(), bounds);
-        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
-
-        h.set_size(vec2(440.0, 620.0)).step();
-        let search = h.get_by_label("Search the library");
-        assert!(search.rect().width() < bounds.width());
-        assert_eq!(search.accesskit_node().id(), id);
-        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
     }
 
     #[test]

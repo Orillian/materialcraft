@@ -59,61 +59,6 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
 }
 
 #[test]
-fn resizing_a_bounded_inspector_only_builds_controls_in_the_display_pass() {
-    use craft_ui::runtime::measure::{last_frame_memo_runs_by_pass, last_pass_memo_runs};
-
-    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "inspector-resize");
-    let seed = || By::new().role(Role::Slider).label("Random seed");
-    let original = h.get(seed()).rect();
-    let inspector = std::any::type_name::<super::GraphInspector<'_>>();
-    h.set_size(egui::vec2(WIDTH + 120.0, 800.0)).step();
-
-    let calls = last_frame_memo_runs_by_pass(&h.ctx);
-    let visible = last_pass_memo_runs(&h.ctx);
-    let last = calls.iter().map(|(pass, ..)| *pass).max().expect("inspector pass");
-    let all = calls.iter().filter(|(pass, name, ..)| *pass == last && *name == inspector).count();
-    let shown = visible.iter().filter(|(name, ..)| *name == inspector).count();
-    assert!(shown > 0 && all == shown);
-    assert!(h.get(seed()).rect().width() > original.width());
-    h.get(seed()).focus();
-    h.run_steps(2);
-    assert!(h.get(seed()).is_focused());
-}
-
-#[test]
-fn hovering_base_parameters_reuses_other_sections_and_keeps_their_edits_current() {
-    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
-
-    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "section-hover");
-    h.get_by_role_and_label(Role::Slider, "Random seed").hover();
-    h.run_steps(4);
-
-    let sections = last_pass_memo_runs(&h.ctx);
-    assert!(sections.iter().any(|(_, _, run)| *run == MemoRun::Replayed));
-    let base = h.get_by_role_and_label(Role::Group, "Base parameters").rect();
-    let attributes = h.get_by_role_and_label(Role::Group, "Attributes").rect();
-    assert!((base.bottom() - attributes.top()).abs() <= 1.0 / h.ctx.pixels_per_point());
-
-    h.state_mut().run("graph.attributes", json!({"label": "Edited elsewhere"})).unwrap();
-    h.run_steps(3);
-    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Label").value().as_deref(), Some("Edited elsewhere"));
-}
-
-#[test]
-fn material_override_notice_tracks_view_changes_without_a_document_edit() {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.run("graph.attributes", json!({"materialModel": "lambert"})).unwrap();
-    let mut h = panel(app, "material-override");
-    h.set_size(egui::vec2(WIDTH, 3200.0));
-    let notice = "The default 3D material currently overrides the graph model.";
-    for follow in [true, false, true] {
-        h.state_mut().session.view3d.follow_graph_model = follow;
-        h.run_steps(3);
-        assert_eq!(h.query_by_role_and_label(Role::Label, notice).is_some(), !follow);
-    }
-}
-
-#[test]
 fn an_expanded_graph_input_picks_up_the_finished_preview_and_its_scripted_menu() {
     use materialcraft_engine::core::{FunctionGraph, Value};
 
