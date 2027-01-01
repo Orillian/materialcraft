@@ -36,6 +36,26 @@ const BUILT_VERSION: &str = env!("MATERIALCRAFT_BUILT_VERSION");
 /// The commit this build was made from, empty when the build could not tell.
 const BUILD_SHA: &str = env!("MATERIALCRAFT_BUILD_SHA");
 
+#[cfg(windows)]
+struct ChildWindowFrame;
+
+#[cfg(windows)]
+impl eframe::ViewportHooks for ChildWindowFrame {
+    fn window_created(&self, viewport: egui::ViewportId, window: &winit::window::Window) {
+        use winit::platform::windows::{CornerPreference, WindowExtWindows as _};
+
+        if viewport == egui::ViewportId::ROOT || window.is_decorated() || window.fullscreen().is_some() {
+            return;
+        }
+
+        // The undecorated shadow reserves one non-client pixel above our title.
+        // Give Craft the entire frame and let Windows clip its rounded corners.
+        window.set_undecorated_shadow(false);
+        window.set_border_color(None);
+        window.set_corner_preference(CornerPreference::Round);
+    }
+}
+
 fn version() -> String {
     let date = env!("MATERIALCRAFT_BUILD_DATE");
     let short = BUILD_SHA.get(..7).unwrap_or(BUILD_SHA);
@@ -347,7 +367,14 @@ fn main() {
 
     // Only a regular stable run uses the Launcher's agent setting
     let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
-    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+    let mut options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        persistence_path,
+        #[cfg(windows)]
+        viewport_hooks: Some(std::sync::Arc::new(ChildWindowFrame)),
+        ..Default::default()
+    };
 
     // The material worker shares the presentation device and its buffer limits
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
@@ -387,9 +414,13 @@ fn main() {
             if let Some(window) = cc.winit_window().filter(|window| !window.is_decorated()) {
                 use winit::platform::windows::{CornerPreference, WindowExtWindows as _};
 
+                // Fixed-size prompts lack a resize frame. Keep their compositor
+                // frame on backends where it won't displace the client surface.
+                let backend = cc.wgpu_render_state.as_ref().map(|state| state.adapter.get_info().backend);
+                craft_window::native::set_draws_through_opengl(backend.map(|backend| backend == eframe::wgpu::Backend::Gl));
                 // Keep Windows from clipping the square corners of the integrated title bar.
                 window.set_corner_preference(CornerPreference::DoNotRound);
-                if cc.wgpu_render_state.as_ref().is_some_and(|state| state.adapter.get_info().backend == eframe::wgpu::Backend::Dx12) {
+                if backend == Some(eframe::wgpu::Backend::Dx12) {
                     // DXGI stretches the surface over the extra pixel from the undecorated shadow.
                     window.set_undecorated_shadow(false);
                 }
