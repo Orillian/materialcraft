@@ -75,6 +75,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         let panels = ([view.uv, view.information, view.histogram], Outbox::new(&mut acts));
         MemoView::new("image-panels", panels, |(switches, acts), ui| {
             let [enabled, information, histogram] = *switches;
+
             // Only the Scene menu can enable UV display
             let mut uv = enabled;
             let mut arrow = icon("chevron_down");

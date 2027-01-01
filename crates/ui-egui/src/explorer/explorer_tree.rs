@@ -412,7 +412,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
 
-                // Enter also inspects images. Activating a mesh still opens it in the 3D view
+                // Enter inspects images and opens meshes in the 3D view
                 ExplorerTarget::Resource { document, ref name } => {
                     if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
                         out.action = Some((target, "view.3d.useResource"));

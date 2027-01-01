@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod lib_tests {
+pub(crate) mod lib_tests {
     use crate::MaterialCraftApp;
     use crate::state::UiState;
     use materialcraft_engine::sample_session;
@@ -69,7 +69,7 @@ mod lib_tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn render_dialog_children(inspect: impl Fn(&egui::FullOutput) + 'static) {
+    pub(crate) fn render_dialog_children(inspect: impl Fn(&egui::FullOutput) + 'static) {
         use egui::{Context, Pos2, RawInput, Rect, ViewportInfo, vec2};
 
         // Run the child pass inside its parent's pass, as the desktop host does
@@ -100,13 +100,15 @@ mod lib_tests {
         MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.ui.windows.home = true;
-        // Give the child its opening layout and font passes, then observe it with no input.
+
+        // Allow the initial layout and font passes to settle
         for _ in 0..6 {
             settled.set(false);
             let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
             eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
             ctx.run_ui(raw, |ui| crate::windows::show(&mut app, ui)).drop_without_applying_deltas();
         }
+
         assert!(app.ui.windows.home && settled.get(), "Home kept the native window repainting while idle");
     }
 
@@ -131,8 +133,8 @@ mod lib_tests {
         MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
         ctx.enable_accesskit();
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-        for _ in 0..4 {
-            child.borrow_mut().clear();
+
+        let mut draw = || {
             let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
             eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
             let mut output = ctx.run_ui(raw, |ui| {
@@ -140,9 +142,24 @@ mod lib_tests {
                 let _ = crate::appearance::dialog::alert(ui, TITLE, "Save this package?".into(), vec![cancel]);
             });
             output.textures_delta.clear();
-            assert!(alerts(&output).is_empty(), "the opener must not expose a second alert");
+            alerts(&output)
+        };
+
+        for _ in 0..4 {
+            child.borrow_mut().clear();
+            assert!(draw().is_empty(), "the opener must not expose a second alert");
         }
+
         assert_eq!(child.borrow().as_slice(), &[Some(TITLE.to_owned())]);
+
+        ctx.set_embed_viewports(true);
+        child.borrow_mut().clear();
+        for _ in 0..3 {
+            draw();
+        }
+
+        assert_eq!(draw(), [Some(TITLE.to_owned())]);
+        assert!(child.borrow().is_empty());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

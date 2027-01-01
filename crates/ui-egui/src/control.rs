@@ -1512,6 +1512,47 @@ mod tests {
         assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_open_window_agent_can_inspect_and_create_a_graph_without_control() {
+        use crate::agents::Agents;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = app();
+        app.ui.windows.home = false;
+        app.agents = Some(Agents::new(
+            None,
+            "MaterialCraft test".into(),
+            craft_automation::agents::AgentSwitch::fixed(true, true),
+            Default::default(),
+            Box::new(|_| Ok(())),
+        ));
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1600.0, 960.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            cc.egui_ctx.set_embed_viewports(false);
+            app
+        });
+        crate::material_craft_app::tests::lib_tests::render_dialog_children(|_| {});
+        WindowHost::of(&h.ctx).keep_access_tree();
+        h.run_steps(4);
+        h.state_mut().agents.as_mut().unwrap().attach_test_channel(rx);
+        let packages = h.state().session.open_packages().len();
+
+        let opened = request(&mut h, &tx, "ui.menu.invoke", json!({"id": "ui.newGraph"}));
+        assert_eq!(opened["ok"], true, "{opened}");
+        h.run_steps(4);
+        let inspected = request(&mut h, &tx, "ui.inspect", json!({"query": "Create"}));
+        let widgets = inspected["result"]["widgets"].as_array().unwrap();
+        assert!(widgets.iter().any(|widget| widget["label"] == "Create"), "{inspected}");
+
+        let clicked = request(&mut h, &tx, "ui.click", json!({"label": "Create"}));
+        assert_eq!(clicked["ok"], true, "{clicked}");
+        h.run_steps(4);
+
+        assert!(!h.state().ui.windows.new_graph);
+        assert_eq!(h.state().session.open_packages().len(), packages + 1);
+    }
+
     #[test]
     fn graph_tab_shortcuts_and_control_ids_follow_the_saved_graph_across_deletions() {
         let (mut h, tx) = channel_harness();

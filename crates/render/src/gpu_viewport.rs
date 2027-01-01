@@ -31,6 +31,7 @@ const CHANNELS: usize = 10;
 const BASE_CUTOUT: usize = CHANNELS;
 const OPACITY_CUTOUT: usize = CHANNELS + 1;
 const MAP_SLOTS: usize = CHANNELS + 2;
+
 // The displayed output and the next render share this limit with any pending export
 const FRAME_SLOTS: usize = 2;
 // Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each

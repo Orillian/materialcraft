@@ -8,25 +8,8 @@ use craft_ui::runtime::focus::Initial;
 use craft_ui::sections::{DialogRole, FooterButton};
 use egui::Ui;
 
-// Craft reports the dialog after its body runs. A native child finishes its
-// accessibility tree before show returns to the opener, so mark it in that pass.
-#[derive(Default)]
-struct NativeAlert(Option<(egui::ViewportId, egui::Id)>);
-
-impl egui::Plugin for NativeAlert {
-    fn debug_name(&self) -> &'static str {
-        "NativeAlert"
-    }
-
-    fn on_end_pass(&mut self, ui: &mut Ui) {
-        if let Some((viewport, id)) = self.0
-            && viewport == ui.ctx().viewport_id()
-        {
-            self.0 = None;
-            mark_alert(ui, id);
-        }
-    }
-}
+mod native_alert;
+use native_alert::NativeAlert;
 
 fn mark_alert(ui: &Ui, id: egui::Id) {
     if ui.ctx().has_accesskit_node(id) {
@@ -42,6 +25,7 @@ pub(crate) fn alert(ui: &mut Ui, title: &'static str, message: String, buttons: 
     let letters = craft_keymap::mnemonic::assign(&captions, &env.folder());
     let actions: Vec<_> =
         buttons.into_iter().zip(letters).map(|(button, letter)| if let Some((ch, _)) = letter { button.letter(ch) } else { button }).collect();
+
     let mut open = true;
     let mut choice = None;
     let opener = ui.ctx().viewport_id();
@@ -57,6 +41,7 @@ pub(crate) fn alert(ui: &mut Ui, title: &'static str, message: String, buttons: 
                     choice = super::actions::button_group(ui, &actions, true).map(FooterButton::role);
                 });
             });
+
             if choice.is_some() {
                 cx.request_close();
             }
@@ -68,10 +53,12 @@ pub(crate) fn alert(ui: &mut Ui, title: &'static str, message: String, buttons: 
             {
                 native.lock().0 = Some((viewport, cx.resolved.id));
             }
+
             super::body().show(ui, |ui, _| {
                 Text::new(message.clone()).show(ui);
             });
         });
+
     mark_alert(ui, shown.output.response.id);
     choice.or_else(|| (!open || shown.output.closed.is_some()).then_some(DialogRole::Cancel))
 }

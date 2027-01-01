@@ -65,8 +65,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let right = pane.with_min_x(split + inset);
             let mut action = None;
             scroll_pane(ui, left, "home-rail", |ui| {
-                // Keep the same view and button IDs when a screen reader connects after Home opens.
-                // Rebuild the heading role overrides on every pass that publishes an accessibility tree.
+                // Preserve the button IDs when a screen reader connects
+                // Apply heading roles to each new accessibility tree
                 let access_pass = ui.ctx().with_accesskit_parents(|_| ()).is_some().then(|| ui.ctx().cumulative_pass_nr());
                 let mut actions = Vec::new();
                 let inputs = (crate::i18n::current().code, access_pass, Outbox::new(&mut actions));
@@ -96,8 +96,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnMut(&mut Ui)) {
-    // Each pane already has its own rectangle. Asking both for a share of the parent
-    // also makes the native dialog retry its layout on every idle frame.
+    // Requesting parent space for these fixed rectangles keeps Home repainting
     Stack::new().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
         // Keep the padding between the scrollbar and the contents, even on narrow screens
         dialog::inset_sides().show(ui, |ui, _| contents(ui));
@@ -107,8 +106,7 @@ fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnM
 fn heading(ui: &mut Ui, label: &'static str, role: TypeRole) {
     let text = Text::new(tr(label)).role(role).show(ui);
 
-    // A sizing pass has no text node yet. Creating one here would attach it to the window
-    // before the scroll pane can register it as a child
+    // Wait for the scroll pane to register its own heading node
     if ui.ctx().has_accesskit_node(text.id) {
         ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
     }
@@ -119,10 +117,12 @@ fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
         if Button::new(tr("New Graph...")).variant(Variant::PRIMARY).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::New);
         }
+
         if Button::new(tr("Open Package...")).variant(Variant::SECONDARY).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::Open);
         }
     });
+
     for (title, links) in LINKS {
         dialog::separator(ui);
         Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
@@ -177,6 +177,7 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
             let folder = std::path::Path::new(&label).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
             ListRow::new(file_name(&label)).detail(folder).detail_after().tooltip(label)
         });
+
         for event in out.events {
             if let CollectionEvent::Activate(path) = event {
                 *action = Some(StartAction::OpenRecent(path.into()));
@@ -208,6 +209,7 @@ fn run_action(app: &mut MaterialCraftApp, ctx: &egui::Context, action: StartActi
                 begin_with(app, card);
             }
         }
+
         // Home offers no actions for pinned folders or removing files
         _ => {}
     }
@@ -264,6 +266,7 @@ mod tests {
         let dialog = harness.get_by_role_and_label(Role::Dialog, "Home");
         let heading = harness.get_by_role_and_label(Role::Heading, "Learn");
         let button = harness.get_by_role_and_label(Role::Button, "Tutorials");
+
         assert!(dialog.query_all_by_role(Role::Group).any(|group| {
             let pane = group.accesskit_node();
             heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)

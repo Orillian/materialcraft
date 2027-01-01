@@ -38,6 +38,12 @@ use crate::i18n::{tr, trf};
 use crate::state::LibraryIcons;
 use crate::thumbs::LibraryThumb;
 
+mod search_tools;
+use search_tools::SearchTools;
+mod tile_cache;
+pub(crate) use tile_cache::TileCache;
+mod tile_view;
+use tile_view::TileView;
 mod editor_strip;
 mod filter_rule;
 mod library_target;
@@ -327,7 +333,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     Stack::new().fill().gap(Gap::None).show(ui, |ui, _| {
         Stack::new().fill().show(ui, |ui, _| {
-            // The split fills its allocation. Measuring its controls cannot change that size.
+            // The split fills its allocation regardless of the controls
             let room = ui.available_rect_before_wrap();
             if craft_ui::runtime::measure::active(ui.ctx()) && room.is_finite() {
                 ui.advance_cursor_after_rect(room);
@@ -335,6 +341,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 panes(app, ui, &all, &target);
             }
         });
+
         if app.ui.library_editor && !app.ui.library_category.is_empty() {
             editor_strip::show(app, ui);
         }
@@ -432,21 +439,11 @@ fn tools_width(tokens: &Tokens, buttons: u8) -> f32 {
     f32::from(buttons) * (tokens.size.control.sm + tokens.space.gap.tight) + 2.0 * tokens.space.pad.control + 2.5 * tokens.size.control.sm
 }
 
-/// Result scrolling and preview arrivals don't change the search controls. Let the
-/// runtime track text focus, keyboard input, hover, popup layers and available room.
-#[derive(craft_ui::contract::MemoProps)]
-struct SearchTools<'a> {
-    version: u64,
-    #[memo_props(covered_by = "version", reason = "the search hint depends on the active editor")]
-    canvas: LibraryCanvas,
-    #[memo_props(covered_by = "version", reason = "the search controls read only the query, view, filters and favorite state")]
-    app: &'a mut MaterialCraftApp,
-}
-
 fn search_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
     let selected = app.ui.library_selected.as_ref();
     let favorite = selected.is_some_and(|id| app.ui.library_favorites.contains(id));
-    // The filter automation hook must see every visible pass until its request closes.
+
+    // The filter automation hook must see every visible pass until its request closes
     let request = app.hooks.library_filter.map(|open| (open, ui.ctx().cumulative_pass_nr()));
     let version = egui::util::hash((
         std::mem::discriminant(&target.canvas),
@@ -1032,7 +1029,9 @@ impl Pictures<'_> {
     fn state(&self, entry: &LibraryEntry) -> Option<TextureState> {
         let key = match &entry.item {
             LibraryItem::Node { def } if entry.missing.is_none() && def != "dot" => LibraryThumb::Node(def.clone()),
-            LibraryItem::Instance { package, graph } if entry.missing.is_none() => LibraryThumb::Graph { package: package.clone(), graph: graph.clone() },
+            LibraryItem::Instance { package, graph } | LibraryItem::FunctionInstance { package, graph } if entry.missing.is_none() => {
+                LibraryThumb::Graph { package: package.clone(), graph: graph.clone() }
+            }
             LibraryItem::Environment { file } => LibraryThumb::Environment(file.clone()),
             _ => return None,
         };
@@ -1131,40 +1130,14 @@ fn entry_menu(
     (add, favorite)
 }
 
-/// Only the last visible pictures need a live request while Craft replays the collection.
-/// The weak reference tracks reordering without keeping the old catalog or its entries alive.
-#[derive(Default)]
-pub(crate) struct TileCache {
-    order: std::sync::Weak<LibraryRows>,
-    pictures: Vec<(LibraryThumb, Option<CachedTexture>)>,
-    layout: u64,
-    grid: Option<egui::Id>,
-    revision: u64,
-    last_frame: u64,
-}
-
-#[derive(craft_ui::contract::MemoProps)]
-struct TileView<'a> {
-    version: u64,
-    #[memo_props(covered_by = "version", reason = "a cell request depends on the side and the display scale")]
-    request: ThumbRequest,
-    #[memo_props(covered_by = "version", reason = "the current order identifies the catalog and all filters")]
-    order: &'a LibraryRows,
-    #[memo_props(covered_by = "version", reason = "the row cache changes whenever the catalog is replaced")]
-    entries: &'a Arc<Vec<LibraryEntry>>,
-    #[memo_props(covered_by = "version", reason = "the target key covers the editor and its allowed operations")]
-    target: &'a Arc<LibraryTarget>,
-    #[memo_props(covered_by = "version", reason = "selection, badges, captions, layout and live picture changes are keyed separately")]
-    app: &'a mut MaterialCraftApp,
-}
-
 fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry>>, target: &Arc<LibraryTarget>) {
     let order = visible(app, entries, target);
     let ctx = ui.ctx();
     let (icons, labels, list) = (app.ui.prefs.library_icons, app.ui.prefs.library_labels, app.ui.prefs.library_list);
     let env = Env::of(ui);
     let side = if list { LIST_ROW } else { picture_size(icons, labels, env.tokens.size.thumb.lg).y };
-    // Shortcuts and the Library share one request size, including on a replay.
+
+    // Shortcuts and the Library share one request size, including on a replay
     let request = app.thumbs.library_request(ctx, side);
     let frame = ctx.cumulative_frame_nr();
     let cache = &mut app.library_tiles;
@@ -1179,7 +1152,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         space.y.to_bits(),
     ));
     if cache.order.as_ptr() != Arc::as_ptr(&order) || cache.layout != layout || frame.saturating_sub(cache.last_frame) > 1 {
-        // A smaller grid can expose far fewer entries. Never enqueue the old viewport at a new tile size.
+        // Discard old requests before a smaller grid changes tile sizes
         cache.pictures.clear();
         cache.order = Arc::downgrade(&order);
         cache.layout = layout;
@@ -1187,7 +1160,8 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     } else if !cache.pictures.is_empty() {
         let store = app.thumbs.library_thumbs(ctx);
         let source = app.thumbs.library_source(&app.session.library);
-        // Keep requests alive while visible. A completed upload or an eviction wakes this view.
+
+        // Invalidate the view on upload or eviction
         if cache.pictures.iter().any(|(key, shown)| app.thumbs.library_picture(ctx, &store, &source, key, &request).shown() != *shown) {
             cache.revision = cache.revision.wrapping_add(1);
         }

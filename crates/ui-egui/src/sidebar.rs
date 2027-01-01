@@ -58,7 +58,8 @@ pub(crate) fn tree_with_links<K: Clone + Eq + Hash + Send + Sync + 'static>(
     let control = StyleCx::of_env(ui.ctx(), &env).control();
     let rtl = env.view().direction().is_rtl();
     let mut disclosures = Vec::new();
-    // All three sidebar trees use single selection. Its ink can change without changing the branches.
+
+    // Selection ink can change independently of the branches
     let mut selected = None;
     let show = |ui: &mut Ui| {
         list.tree_leaves(TreeLeaves::Aligned).show_items(ui, rows, &mut |_, cx| {

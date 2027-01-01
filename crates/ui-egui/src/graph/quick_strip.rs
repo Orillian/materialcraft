@@ -26,7 +26,7 @@ use egui::{Color32, Painter, Rect, Shape, Ui, Vec2, vec2};
 use serde_json::json;
 use std::sync::LazyLock;
 
-// Creation tools keep their resting face under the pointer. Craft still paints keyboard focus.
+// Keep the resting face on hover while preserving keyboard focus
 const NODE_TILE: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-node-tile", |tokens| {
     let mut look = Variant::GHOST.resolve(tokens);
     look.edge = None;
@@ -58,7 +58,8 @@ static ATOMIC_TILES: LazyLock<Vec<QuickNodeTile>> = LazyLock::new(|| {
 
 fn extra_tiles(function: bool, annotations: Vec<(&'static str, CommandRef, &'static str)>) -> Vec<QuickNodeTile> {
     let plain = annotations.into_iter().map(|(icon, command, label)| QuickNodeTile { icon, command, label: Some(label), node: None });
-    // Function and processor graphs use a passthrough for the routing Dot.
+
+    // Function and processor graphs use a passthrough for the routing Dot
     let (def, icon, label, node) = if function {
         let op = "passthrough";
         (op, crate::function::library::operation_icon(op), "Dot", NodeType::Function(op))
@@ -77,6 +78,7 @@ pub(super) fn version(app: &mut MaterialCraftApp, ui: &Ui) -> u64 {
         || app.graph.alignment_open
         || app.graph.import_menu.is_some()
         || craft_ui::runtime::drag::active::<craft_ui::shell::OptionsBarDrag>(ui.ctx()).is_some();
+
     let prefs = &app.ui.prefs;
     let widths = app.graph.strip;
     let room = ui.available_rect_before_wrap().intersect(ui.clip_rect());
@@ -126,6 +128,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
         docked(QuickGroup::Parent).then_some(widths.parent),
         docked(QuickGroup::Align).then_some(widths.align),
     );
+
     let mut moving = None;
     let mut docked_rects = Vec::new();
     let row = bar("Quick nodes")
@@ -153,6 +156,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
             row.height(),
         )
     };
+
     for group in layout.order.into_iter().filter(|&group| visible(group)) {
         let Some(at) = layout.floating(group) else { continue };
         let rect = crate::viewport_toolbar::floating_rect(room, at, size(group));
@@ -172,6 +176,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
             });
         });
     }
+
     if let Some(group) = moving {
         let target = QuickGroupTarget { group, room, row, docked: &docked_rects, size: size(group) };
         if let Some((landing, _)) = crate::viewport_toolbar::drop_in(ui, room, &target) {
@@ -188,7 +193,8 @@ fn bar(label: &'static str) -> Bar<'static> {
 fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[&QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
     let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
-    // A folded row's measured width cannot constrain the controls when the group expands.
+
+    // A folded row's measured width cannot constrain the controls when the group expands
     let expanded = match group {
         QuickGroup::Nodes => plan.tiles == tiles.len(),
         QuickGroup::Parent => plan.parent_whole,
@@ -204,8 +210,8 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                     let (shown, folded) = tiles.split_at(plan.tiles);
                     let count = if app.function_editor.is_some() { 0 } else { shown.len().min(ATOMIC_TILES.len()) };
                     if count != 0 {
-                        // Craft tracks the buttons' command states, style, focus and input.
-                        // Only the number of visible shortcuts changes when this group folds.
+                        // Craft tracks the buttons' command states, style, focus and input
+                        // Only the number of visible shortcuts changes when this group folds
                         craft_ui::contract::MemoView::new("atomic-shortcuts", count, |count, ui| {
                             let gap = Env::of(ui).tokens.space.gap.tight;
                             for (index, tile) in ATOMIC_TILES[..*count].iter().enumerate() {
@@ -218,12 +224,14 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                         .shown_out_of_view()
                         .show(ui);
                     }
+
                     for (index, tile) in shown.iter().enumerate().skip(count) {
                         if index > 0 {
                             ui.add_space(Env::of(ui).tokens.space.gap.tight);
                         }
                         show_tile(ui, tile);
                     }
+
                     if !folded.is_empty() {
                         ui.add_space(Env::of(ui).tokens.space.gap.tight);
                         more_tiles(ui, folded.iter().copied());
@@ -247,8 +255,8 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
             }
         })
         .output;
-    // An invisible measurement pass can return an empty row. Keep the last useful
-    // width so the next pass still reserves space for the group's overflow button.
+
+    // Preserve overflow space when an invisible pass measures an empty row
     let width = row.rect.width();
     if width <= 0.0 {
         return (row.rect, moving);
@@ -265,6 +273,7 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
             *(if plan.align_whole { &mut widths.0 } else { &mut widths.1 }) = width;
         }
     }
+
     (row.rect, moving)
 }
 

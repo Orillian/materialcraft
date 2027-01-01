@@ -230,6 +230,7 @@ impl MaterialCraftApp {
         // Consume recorded trackpad input before the runtime scrolls the preferences page
         ctx.add_plugin(crate::preferences::TrackpadCapture::default());
         craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
+
         // Let the native event loop skip motion within an unchanged hover target
         // Canvas readouts and other position-dependent surfaces opt in to every move
         craft_ui::runtime::pointer::gate_pointer_moves(ctx);
@@ -757,6 +758,7 @@ impl MaterialCraftApp {
                 | "graph.port.remove"
                 | "graph.rename"
                 | "folder.rename"
+                | "folder.attributes"
                 | "explorer.move"
                 | "file.reload"
                 | "file.newAtomicSample"
@@ -881,6 +883,7 @@ impl MaterialCraftApp {
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
+
         // Closing a background tab must preserve the current editor and view
         let shown = (self.session.document_id, self.session.graph);
         let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
@@ -1096,11 +1099,13 @@ impl eframe::App for MaterialCraftApp {
             self.fired.extend(output.fired);
             commands::states(self, ctx);
             let mut root = appearance::root_env(&self.ui.prefs);
-            // Let desktop dialogs move beyond their parent, like detached docks. Control sessions
-            // capture one window. Craft falls back to that same layer when a child cannot open.
-            if !cfg!(target_arch = "wasm32") && self.control.is_none() {
+
+            // Both automation channels inspect and operate the root viewport
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.control.is_none() && !self.agents.as_ref().is_some_and(crate::agents::Agents::allowed) {
                 root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
             }
+
             #[cfg(not(target_arch = "wasm32"))]
             crate::updates_ui::layout::prepare(&mut root, self);
             root.values.set(navigation);
@@ -1286,6 +1291,7 @@ impl MaterialCraftApp {
         let update = false;
         #[cfg(not(target_arch = "wasm32"))]
         let deferred = std::cell::Cell::new(None);
+
         // Use the same snapshot for the status key and its text, even if the cache lock changes hands
         let readout = toolbar::StatusReadout::capture(self, ui.ctx());
         let shell = craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
@@ -1418,4 +1424,4 @@ mod exit_hook_tests;
 
 #[cfg(test)]
 #[path = "material_craft_app.test.rs"]
-mod tests;
+pub(crate) mod tests;

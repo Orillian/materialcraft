@@ -67,8 +67,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     };
 
     if !pattern {
-        // The bar's grips and overflow buttons usually sit idle together. Keep the command
-        // parameters in the key so a camera or selection change also refreshes annotation tools.
+        // Camera and selection changes affect the annotation command parameters
         let version = super::quick_strip::version(app, ui);
         let inputs = (version, annotations);
         MemoView::new("quick-strip", GraphControls { inputs, app }, |controls, ui| {
@@ -99,7 +98,7 @@ fn search_field_id(app: &MaterialCraftApp) -> egui::Id {
 
 /// The field owns arrow keys while editing. Route Alt+Down to its variable list before the text editor takes the key.
 pub(crate) fn variables_shortcut(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &egui::RawInput) {
-    // The menu bar must see the Down press too, so releasing Alt ends a chord instead of focusing File.
+    // The menu bar needs the Down press to avoid focusing File on Alt release
     let shortcut = raw.events.iter().any(|event| {
         matches!(event, egui::Event::Key {
         key: egui::Key::ArrowDown, pressed: true, repeat: false, modifiers, ..
@@ -137,12 +136,14 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if crate::appearance::is_graphite(&Env::of(ui)) {
             field = field.trailing_arrow();
         }
+
         let field = field.show(ui);
         if navigate && field.submitted {
             super::find::submit(app, ui.ctx());
         }
         variable_menu(app, ui, &field.response);
     });
+
     if app.graph.focus_search && focus::request(ui.ctx(), FocusTarget::Doc(SEARCH_FIELD)) {
         app.graph.focus_search = false;
     }
@@ -162,6 +163,7 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             }
         }
     });
+
     let options = tr("Search options");
     let button = menu_button(ui, tool_icon("mc-menu"), options);
     dropdown::show(ui, options, &button, |ui| {
@@ -191,8 +193,7 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
     let label = tr("Variables");
     let env = Env::of(ui);
     let arrow = if crate::appearance::is_graphite(&env) {
-        // The field reserves its trailing slot after the clear button. Keep the menu button inside
-        // its frame, with its own accessible name and keyboard stop.
+        // The trailing slot keeps the menu button inside the field with its own focus stop
         let square = dropdown::arrow_slot(&env, field.rect);
         let glyph = dropdown::arrow_face(ui.painter(), &env, field, square, app.graph.variables_open);
         let button = option_button(glyph)
@@ -201,6 +202,7 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
             .variant(craft_theme::Variant::Custom(SEARCH_ARROW))
             .selected(app.graph.variables_open)
             .popup(PopupKind::Menu);
+
         // Keep the real button's selection and keyboard ring above the shared arrow backing
         with_values(
             ui,
@@ -273,7 +275,7 @@ fn node_types(app: &MaterialCraftApp) -> Vec<(&'static str, &'static str)> {
             types.insert(def.id, tr(def.label));
         }
     } else if app.pattern_editor.is_some() {
-        // A search criterion even though no current pattern node has this type.
+        // No current pattern node has this type
         types.insert("multi_switch", tr("Multi-switch"));
         for kind in materialcraft_engine::core::PatternNodeKind::ALL {
             types.insert(kind.native_id(), tr(kind.label()));
@@ -597,6 +599,7 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
         prefs.search_fuzzy,
         live.then(|| ui.ctx().cumulative_pass_nr()),
     ));
+
     let inputs = (version, parent, missing_root);
     MemoView::new("graph-search", GraphControls { inputs, app }, |controls, ui| {
         let (_, parent, missing_root) = controls.inputs;

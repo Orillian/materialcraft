@@ -37,7 +37,8 @@ impl Frames {
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
         let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
-        // Keep the Library in the layout without cooking unrelated material previews.
+
+        // Keep the Library in the layout without cooking unrelated material previews
         app.ui.library_category = "Graph items".into();
         let mut f =
             Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, textured: Vec::new(), size: vec2(1600.0, 960.0) };
@@ -90,6 +91,7 @@ impl Frames {
                 _ => None,
             })
             .collect();
+
         self.textured.clear();
         visit_paint(&output.shapes, Rect::EVERYTHING, TSTransform::IDENTITY, &mut |shape, clip, placement| {
             let bounds = match shape {
@@ -97,6 +99,7 @@ impl Frames {
                 egui::Shape::Rect(rect) if shape.texture_id() != egui::TextureId::default() => rect.rect,
                 _ => return,
             };
+
             let bounds = placement * bounds;
             if clip.intersects(bounds) {
                 self.textured.push(bounds);

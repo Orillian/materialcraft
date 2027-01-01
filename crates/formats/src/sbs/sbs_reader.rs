@@ -300,8 +300,10 @@ impl<'text> SbsReader<'text, '_> {
 
         let mut read_nodes: HashMap<String, ReadNode> = HashMap::new();
         let comp_nodes: Vec<XmlNode> = child_element(element, "compNodes").into_iter().flat_map(|c| children_named(c, "compNode")).collect();
-        let initial = comp_nodes.len().min(MAX_INITIAL_NODES);
+        // Missing IDs cannot produce nodes, even in a large sparse graph
+        let initial = comp_nodes.iter().take(MAX_INITIAL_NODES).filter(|node| child_value(**node, "uid").is_some()).count();
         graph.nodes.reserve_exact(initial);
+
         for comp_node in &comp_nodes {
             let Some(uid) = child_value(*comp_node, "uid").map(str::to_string) else { continue };
 
@@ -356,7 +358,7 @@ impl<'text> SbsReader<'text, '_> {
             read_nodes.insert(uid, node);
         }
 
-        // Missing and duplicate uids can leave most of the reservation unused
+        // Duplicate IDs can leave most of the reservation unused
         if graph.nodes.len() < initial {
             graph.nodes.shrink_to_fit();
         }

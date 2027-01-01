@@ -274,6 +274,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
     let dragging_value = ctx.input(|input| input.pointer.any_down());
     let content_drag = content_changed && dragging_value && !moving && !resized;
+
     // Defer checking shader settings when a finished frame may already match
     let quick_full = content_drag.then(|| quick_full_frame(app, ctx, key));
     if quick_full == Some(false) {
@@ -540,11 +541,14 @@ fn prepared(_app: &mut MaterialCraftApp, _ctx: &egui::Context) -> bool {
 pub(super) fn view_result<T: Send + 'static>(ctx: &egui::Context) -> (impl FnOnce(T) + Send + 'static, std::sync::mpsc::Receiver<T>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+
     let deliver = move |result| {
         if tx.send(result).is_ok() {
+            // A zero delay makes egui schedule an extra settling pass
             repaint.request_repaint_after_for(craft_ui::runtime::egui::repaint::NEXT_FRAME, viewport);
         }
     };
+
     (deliver, rx)
 }
 
@@ -1024,7 +1028,7 @@ fn start_gpu(
         return false;
     }
 
-    // A busy viewport has no queue. Its completion wakes the UI to prepare the latest view.
+    // Completion wakes the UI to prepare the latest view
     if app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
         return true;
     }
@@ -1216,6 +1220,38 @@ mod tests {
 
     pub(super) fn built_here() {
         BUILT_HERE.with(|built| built.set(built.get() + 1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_delivered_frame_wakes_its_viewport() {
+        let ctx = egui::Context::default();
+        let child = egui::ViewportId::from_hash_of("detached view");
+        let mut input = egui::RawInput { viewport_id: child, ..Default::default() };
+        input.viewports.insert(child, egui::ViewportInfo { parent: Some(egui::ViewportId::ROOT), ..Default::default() });
+        ctx.begin_pass(input);
+        let (discard, cancelled) = view_result::<Arc<Scene>>(&ctx);
+        let (deliver, live) = view_result(&ctx);
+        ctx.end_pass().drop_without_applying_deltas();
+        let (wake, requests) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |info| wake.send((info.viewport_id, info.delay)).unwrap());
+        let discarded = Arc::new(Scene::builtin("sphere"));
+        let weak = Arc::downgrade(&discarded);
+        drop(cancelled);
+
+        discard(discarded);
+
+        assert!(weak.upgrade().is_none());
+        assert!(requests.try_recv().is_err());
+
+        let scene = Arc::new(Scene::builtin("cube"));
+        deliver(scene.clone());
+
+        assert!(Arc::ptr_eq(&scene, &live.try_recv().unwrap()));
+        let (viewport, delay) = requests.try_recv().unwrap();
+        assert_eq!(viewport, child);
+        assert!(!delay.is_zero());
+        assert!(requests.try_recv().is_err());
     }
 
     /// Wait for a worker's build and leave it for the next frame to collect, as a finished worker

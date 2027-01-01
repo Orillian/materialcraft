@@ -226,6 +226,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     // Hold one snapshot for the whole pass so the kinds can borrow their authored data
     let Ok(graph) = app.session.graph() else { return };
+
     // Port hints, annotation handles and view badges use the exact pointer position
     if !graph.nodes.is_empty() || !graph.frames.is_empty() || !graph.comments.is_empty() || !graph.pins.is_empty() {
         craft_ui::runtime::pointer::follows_pointer(&ctx, viewport);
@@ -238,7 +239,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some(topology) = app.graph.material_topology.clone() else { return };
     let mut list = node_list(app, graph, &topology, &layers, moving, graphite);
 
-    // A sizing pass does not publish its camera. Preserve the Explorer jump for the visible canvas
+    // Preserve the Explorer jump until the visible canvas publishes its camera
     if !craft_ui::runtime::measure::active(&ctx)
         && let Some((target, node)) = app.graph.center_output.take()
         && target == materialcraft_engine::GraphTarget::active(&app.session)
@@ -394,6 +395,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         publish(app, &mut list, &view, &response.annotation_rects);
         if graphite && app.ui.prefs.display_node_badges && !exporting {
             view_indicators::paint(app, ui, canvas_rect, view.zoom as f32, list.topology, &response);
+        } else {
+            view_indicators::hide_hint(ui, &response);
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);

@@ -109,7 +109,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
 }
 
 pub fn find(id: &str) -> Option<&'static CommandSpec> {
-    // The editor checks every registered command each frame. Keep listing order separate from lookup
+    // Keep registration order while indexing per-frame lookups
     static BY_ID: LazyLock<HashMap<&str, &CommandSpec>> = LazyLock::new(|| {
         let mut index = HashMap::with_capacity(command_specs().len());
         for spec in command_specs() {

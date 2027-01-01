@@ -99,8 +99,8 @@ fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
     let choice = &prefs.appearance;
     let pair = choice.theme.as_ref().unwrap_or(&defaults.theme);
     let mode = choice.mode.unwrap_or(defaults.mode);
-    // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
-    // app's own fallback mode.
+
+    // The system mode uses the app’s dark fallback
     let id = if mode == ModeChoice::Light { &pair.light } else { &pair.dark };
     (id.clone(), mode, choice.size.unwrap_or(defaults.size))
 }

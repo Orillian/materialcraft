@@ -272,7 +272,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 
     if let Some(selection) = app.session.annotation_selection.filter(|_| EditorTarget::annotation_active(app)) {
-        // Pin ids are local to a document, graph and embedded canvas.
+        // Pin ids are local to a document, graph and embedded canvas
         let salt = (materialcraft_engine::GraphTarget::active(&app.session), app.session.annotation_target.clone(), format!("{selection:?}"));
         inspect(app, ui, salt, |app, ui| crate::annotation::show(app, ui, selection));
         return;
@@ -293,6 +293,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             });
             return;
         }
+
         let result = app.session.cooked.nodes.get(&id);
         let view = NodeInspector {
             document: app.session.document_id,
@@ -308,9 +309,8 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
             app,
         };
-        // A slider gesture changes the document on every move. Keep the last
-        // measurements for this inspector while drawing the new values. Craft
-        // remeasures in a discard pass when a dependent row changes size.
+
+        // Keep measurements during a slider drag until a dependent row changes size
         let layout = egui::Id::unique((view.document, view.graph, view.node, view.library, &view.language));
         craft_ui::contract::MemoView::new("node-properties", view, draw_node).layout_version(layout.value()).show(ui);
     } else {

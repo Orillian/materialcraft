@@ -1,6 +1,8 @@
 //! Ordered text and resource references on packages, graphs and graph ports.
 #[path = "metadata_field_edit.rs"]
 mod metadata_field_edit;
+mod metadata_tables;
+pub(crate) use metadata_tables::MetadataTables;
 mod owner;
 #[cfg(test)]
 mod tests;
@@ -21,30 +23,12 @@ use egui::Ui;
 use materialcraft_engine::core::{MetadataEntry, MetadataKind};
 use metadata_field_edit::MetadataFieldEdit;
 pub(in crate::properties) use owner::Owner;
-use std::collections::HashMap;
 
 #[derive(Default)]
 struct TableState {
     keys: Vec<usize>,
     next: usize,
     focus: Option<usize>,
-}
-
-/// Row ids and pending focus belong to an inspector and its open document.
-/// Leave an empty, untouched table out of the map entirely.
-#[derive(Default)]
-pub(crate) struct MetadataTables(HashMap<egui::Id, (u64, u64, TableState)>);
-
-impl MetadataTables {
-    pub(in crate::properties) fn refresh(&mut self, session: &materialcraft_engine::Session, command: &str) {
-        if self.0.is_empty() || !matches!(command, "file.open" | "file.reload" | "package.close" | "package.closeAll" | "file.newAtomicSample") {
-            return;
-        }
-        self.0.retain(|_, (document, generation, _)| session.document_generation(*document) == Some(*generation));
-        if self.0.is_empty() {
-            self.0 = HashMap::new();
-        }
-    }
 }
 
 pub(in crate::properties) fn section(app: &mut MaterialCraftApp, ui: &mut Ui, owner: Owner) {
@@ -70,7 +54,8 @@ pub(in crate::properties) fn section(app: &mut MaterialCraftApp, ui: &mut Ui, ow
     if let Owner::Port(target, node) = owner {
         app.node_controls.entry((target, node)).or_default().metadata_keys = std::mem::take(&mut state.keys);
     }
-    // Keep the sequence even after deleting the last row so its editor is never reused.
+
+    // Keep the sequence even after deleting the last row so its editor is never reused
     if (state.next != 0 || state.focus.is_some())
         && let Some(generation) = generation
     {

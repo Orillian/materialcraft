@@ -58,6 +58,7 @@ impl Overview {
             if ui.ctx().layer_id_at(point).is_some_and(|layer| layer.order > ui.layer_id().order) {
                 return None;
             }
+
             let at = super::to_graph(&self.view, point);
             rects.iter().rposition(|rect| rect.contains(at)).filter(|&row| self.asleep.get(row).copied().unwrap_or(false))
         });

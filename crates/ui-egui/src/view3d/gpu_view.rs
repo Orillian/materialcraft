@@ -204,7 +204,7 @@ impl GpuView {
 
         match pending.result.try_recv() {
             Ok(mut finished) => {
-                // A job can finish after release. Do not reinstall its cached textures on a disabled viewport.
+                // A late job must not restore textures on a disabled viewport
                 if !gpu.available() || !app.session.cook_resources.gpu_filters {
                     app.view3d.path_progress = None;
                     return;

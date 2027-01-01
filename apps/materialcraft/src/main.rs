@@ -43,24 +43,9 @@ const BUILT_VERSION: &str = env!("MATERIALCRAFT_BUILT_VERSION");
 const BUILD_SHA: &str = env!("MATERIALCRAFT_BUILD_SHA");
 
 #[cfg(windows)]
-struct ChildWindowFrame;
-
+mod child_window_frame;
 #[cfg(windows)]
-impl eframe::ViewportHooks for ChildWindowFrame {
-    fn window_created(&self, viewport: egui::ViewportId, window: &winit::window::Window) {
-        use winit::platform::windows::{CornerPreference, WindowExtWindows as _};
-
-        if viewport == egui::ViewportId::ROOT || window.is_decorated() || window.fullscreen().is_some() {
-            return;
-        }
-
-        // The undecorated shadow reserves one non-client pixel above our title.
-        // Give Craft the entire frame and let Windows clip its rounded corners.
-        window.set_undecorated_shadow(false);
-        window.set_border_color(None);
-        window.set_corner_preference(CornerPreference::Round);
-    }
-}
+use child_window_frame::ChildWindowFrame;
 
 fn version() -> String {
     let date = env!("MATERIALCRAFT_BUILD_DATE");
@@ -420,14 +405,14 @@ fn main() {
             if let Some(window) = cc.winit_window().filter(|window| !window.is_decorated()) {
                 use winit::platform::windows::{CornerPreference, WindowExtWindows as _};
 
-                // Fixed-size prompts lack a resize frame. Keep their compositor
-                // frame on backends where it won't displace the client surface.
+                // Fixed prompts can keep their compositor frame without shifting the surface
                 let backend = cc.wgpu_render_state.as_ref().map(|state| state.adapter.get_info().backend);
                 craft_window::native::set_draws_through_opengl(backend.map(|backend| backend == eframe::wgpu::Backend::Gl));
-                // Keep Windows from clipping the square corners of the integrated title bar.
+
+                // Preserve the integrated title bar’s square corners
                 window.set_corner_preference(CornerPreference::DoNotRound);
                 if backend == Some(eframe::wgpu::Backend::Dx12) {
-                    // DXGI stretches the surface over the extra pixel from the undecorated shadow.
+                    // DXGI stretches the surface over the extra shadow pixel
                     window.set_undecorated_shadow(false);
                 }
             }

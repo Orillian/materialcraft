@@ -164,6 +164,7 @@ fn background_preview<T: Send>(workers: &PreviewWorkers, render: impl FnOnce() -
         }
         shared.clone()
     };
+
     match pool {
         Some(pool) => pool.install(render),
         None => render(),
@@ -192,9 +193,22 @@ fn library_pixels(
     if cancel.is_cancelled() {
         return None;
     }
+
     if let Some(pixels) = graph_icon_pixels(library, key, side, cancel) {
         return (!cancel.is_cancelled()).then_some(pixels);
     }
+
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    // Functions have no material output to cook
+    if let LibraryThumb::Graph { package, graph } = key
+        && library.packages.get(package).and_then(|source| source.graph_by_name(graph)).is_some_and(|(_, graph)| graph.function.is_some())
+    {
+        return None;
+    }
+
     let disk = persistence.and_then(preview_disk_cache::PreviewDiskCache::configured);
     let fingerprint = disk.as_ref().filter(|disk| disk.enabled()).and_then(|_| match key {
         LibraryThumb::Node(id) => {
@@ -404,8 +418,8 @@ impl Thumbs {
         let Some(last) = pending.get() else { return };
         match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {
             0 => {}
-            // A tile can return during the loader's grace frame. One more pass
-            // retires the job without scheduling a second idle repaint.
+
+            // One more pass retires jobs after the loader’s grace frame
             1 => ctx.request_repaint_after(craft_ui::runtime::egui::repaint::NEXT_FRAME),
             _ => {
                 let store = store();
@@ -458,8 +472,7 @@ impl Thumbs {
     /// No cook jobs or disk I/O, so this store remains available while a
     /// foreground job has paused the live template queue.
     pub(crate) fn bundled_templates(&self, ctx: &egui::Context) -> Thumbnails<ThumbKey> {
-        // The shared upload limit can otherwise defer pictures even after
-        // synchronous decoding. Keep the normal byte budget for this store.
+        // Allow all bundled cards to upload together within the normal byte budget
         let cards = materialcraft_engine::samples::STARTERS.len();
         let mut options = ThumbnailOptions::new().max_side(template_preview::PREVIEW_SIDE).lanes(0).renders_per_pass(cards);
         options.store.budget.uploads_per_pass = cards;
@@ -814,17 +827,33 @@ mod tests {
     fn a_library_fallback_limits_nested_worker_jobs_without_changing_the_foreground_pool() {
         for workers in [1, 4] {
             let foreground = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+            let thumbs = Thumbs::default();
+            let pool = &thumbs.preview_workers;
+            let source = thumbs.library_source(&Arc::new(NodeLibrary::default()));
+
             foreground.install(|| {
-                let (first, second) = background_preview(&PreviewWorkers::default(), || rayon::join(rayon::current_num_threads, rayon::current_num_threads));
+                let (first, second) = background_preview(pool, || rayon::join(rayon::current_num_threads, rayon::current_num_threads));
                 assert_eq!(first, second);
                 if workers > 1 {
                     assert!(first < workers);
+                    let shared = Arc::downgrade(pool.lock().unwrap().as_ref().unwrap());
+                    let next = background_preview(&source.preview_workers, rayon::current_num_threads);
+
+                    assert_eq!(next, first);
+                    assert!(std::sync::Weak::ptr_eq(&shared, &Arc::downgrade(pool.lock().unwrap().as_ref().unwrap())));
                 } else {
                     assert_eq!(first, workers);
+                    assert!(pool.lock().unwrap().is_none());
                 }
 
                 assert_eq!(rayon::current_num_threads(), workers);
             });
+
+            let shared = pool.lock().unwrap().as_ref().map(Arc::downgrade);
+            drop(source);
+            drop(thumbs);
+
+            assert!(shared.is_none_or(|pool| pool.upgrade().is_none()));
         }
     }
 

@@ -59,6 +59,7 @@ pub(super) fn refresh(app: &mut MaterialCraftApp, command: &str) {
             | "graph.rename"
             | "folder.remove"
             | "folder.rename"
+            | "folder.attributes"
             | "explorer.move"
             | "explorer.paste"
             | "edit.undo"

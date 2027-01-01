@@ -155,6 +155,42 @@ fn editing_and_reverting_function_json_keeps_another_graphs_draft() {
 }
 
 #[test]
+fn renaming_a_folder_in_properties_keeps_the_original_function_draft_after_duplication() {
+    use materialcraft_engine::core::Value;
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let original = GraphTarget::active(&app.session);
+    let graph = app.session.graph_mut().unwrap();
+    graph.folder = "Before".into();
+    let node = graph.add_node("blur", [0.0; 2]);
+    graph.node_mut(node).unwrap().params.insert("p".into(), Value::Function(Box::default()));
+    let owner = FunctionGraphTarget::Parameter { node, parameter: "p".into() };
+    let draft = super::FunctionDraft::new(&app.session, original, "pending JSON".into()).unwrap();
+    app.function_json.insert((original, owner.clone()), draft);
+
+    app.run("folder.attributes", json!({"folder":"Before", "identifier":"After"})).unwrap();
+    app.run("graph.duplicate", json!({})).unwrap();
+    app.run("graph.open", json!({"graph":original.graph})).unwrap();
+
+    assert_eq!(app.session.graph().unwrap().folder, "After");
+    assert_eq!(app.function_json[&(original, owner)].text, "pending JSON");
+    assert_eq!(app.function_json.len(), 1);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::function_card::show(app, ui, node, "p", &FunctionGraph::default()), app);
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, "Edit function as text").click();
+    harness.run();
+
+    let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).unwrap();
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("pending JSON"));
+}
+
+#[test]
 fn deleting_a_graph_or_node_releases_its_drafts_without_retargeting_a_survivor() {
     use materialcraft_engine::core::{BaseParameter, Value};
 

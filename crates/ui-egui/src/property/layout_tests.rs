@@ -80,9 +80,11 @@ fn resizing_reuses_offscreen_graph_groups_until_the_reader_attaches() {
 
     draw(WIDTH + 60.0, 240.0).drop_without_applying_deltas();
     assert!(skipped());
+
     ctx.enable_accesskit();
     let output = draw(WIDTH, 200.0);
     let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+
     assert!(!skipped());
     assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Button && node.label() == Some("Add output")));
     output.drop_without_applying_deltas();

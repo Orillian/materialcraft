@@ -301,6 +301,7 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
             if groups.is_empty() {
                 Text::new(tr("No templates match these filters.")).show(ui);
             }
+
             let measuring = craft_ui::runtime::measure::active(ui.ctx());
             for (title, entries) in &groups {
                 if !heading(ui, title, draft) {
@@ -311,10 +312,12 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
                 while let Some(row) = rows.next() {
                     let height = if draft.list { library::LIST_ROW } else { tile.y + gap };
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-                    // Row geometry is fixed. Keep every card in the real pass for keyboard navigation.
+
+                    // Fixed rows need individual focus targets only in the display pass
                     if measuring {
                         continue;
                     }
+
                     for (column, card) in row.iter().enumerate() {
                         let rect = if draft.list {
                             line
@@ -356,6 +359,7 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
                     crate::sidebar::branch(ui.painter(), line, start, if rtl { -arm } else { arm }, rows.peek().is_some(), stroke);
                 }
             }
+
             if let Some((marker, _, _)) = &details
                 && marker.gained_focus()
             {
@@ -393,6 +397,7 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
     if let Some(card) = picked {
         draft.choose(card);
     }
+
     (activated, details)
 }
 
@@ -421,6 +426,7 @@ fn heading(ui: &mut Ui, title: &str, draft: &NewGraph) -> bool {
         expanded = !expanded;
         ui.data_mut(|data| data.insert_temp(id, expanded));
     }
+
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(egui::Role::Button);
         node.set_expanded(expanded);

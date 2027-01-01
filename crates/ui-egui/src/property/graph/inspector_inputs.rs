@@ -35,6 +35,7 @@ impl InspectorInputs {
             environment: (session.environment.time_seconds.to_bits(), session.environment.uv_tile, session.environment.normal_format),
             preset: app.preset_name.clone(),
             language: app.ui.prefs.language.clone(),
+
             // A draft needs its editor every pass until blur, commit or cancellation
             live_edit: (app.pending_text.is_some() || app.property_reveal.is_some()).then(|| ctx.cumulative_pass_nr()),
         }

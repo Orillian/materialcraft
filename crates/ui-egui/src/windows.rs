@@ -263,6 +263,7 @@ pub(crate) fn package_path_label(path: &str) -> String {
             _ => {}
         }
     }
+
     path.to_owned()
 }
 

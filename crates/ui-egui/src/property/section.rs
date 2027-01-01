@@ -147,6 +147,7 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     if craft_ui::runtime::measure::active(ui.ctx()) || !ui.is_rect_visible(field.rect) {
         return;
     }
+
     let layer = field.layer_id;
     let run = ui.ctx().graphics_mut(|layers| {
         let list = layers.get_mut(layer)?;
@@ -166,11 +167,13 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     if !field.rect.contains(before.center()) || text.galley.elided || !job.text.chars().any(char::is_numeric) {
         return;
     }
+
     let font = FontId::monospace(env.tokens.typography.mono.size);
     let Some(mono) = ui.ctx().fonts_mut(|fonts| {
         if !fonts.has_glyphs(&font, &job.text) {
             return None;
         }
+
         let mut job = (**job).clone();
         for section in &mut job.sections {
             section.format.font_id = font.clone();
@@ -186,8 +189,8 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     if text.galley.elided || !field.rect.contains_rect(bounds) {
         return;
     }
-    // The editor clips to its original proportional run. Allow room for the leading
-    // digit of the wider mono run, staying inside both the field and the scroll viewport.
+
+    // Allow wider digits within the field and scroll viewport
     let visible = bounds.intersect(ui.clip_rect());
     ui.ctx().graphics_mut(|layers| {
         if let Some(list) = layers.get_mut(layer) {
@@ -285,10 +288,11 @@ pub(super) fn before_heading(ui: &mut Ui) {
     }
 }
 
-// Keep the translated group name in the accessibility tree. Only the disclosure uses display capitals.
+// Capitalize only the disclosure text to preserve the accessible name
 fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut(&mut Ui)) {
     before_heading(ui);
     let env = Env::of(ui);
+
     // Inset the disclosure and title controls while the fill spans the full dock width
     let room = ui.available_rect_before_wrap();
     let height = env.tokens.size.panel_header.max(env.tokens.size.bar.options);

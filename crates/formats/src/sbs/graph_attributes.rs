@@ -19,10 +19,10 @@ pub(super) fn read(element: Node<'_, '_>) -> Attributes {
     }
 }
 
-pub(super) fn write(output: &mut String, package: &Package, graph: &Graph) -> crate::Result<()> {
+pub(super) fn write(output: &mut String, package: &Package, graph: &Graph, writer: &mut super::sbs_writer::SbsWriter) -> crate::Result<()> {
     output.push_str("<attributes>");
     write_fields(output, &graph.attributes);
-    super::graph_icon::write(output, package, graph)?;
+    super::graph_icon::write(output, package, graph, writer)?;
     if graph.function.is_none() && graph.physical_size != [0.0; 3] {
         let [x, y, z] = graph.physical_size;
         let _ = write!(output, "<physicalSize v=\"{x} {y} {z}\"/>");

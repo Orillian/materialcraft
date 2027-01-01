@@ -238,7 +238,8 @@ pub(super) fn custom_row(model: &mut PrefsDraft<'_>, ui: &mut Ui, key: &str) -> 
             if !super::slider(ui, tr("CPU worker limit"), &mut shown, 1.0..=f64::from(available), 1.0, 0) {
                 return false;
             }
-            // The end of the slider follows available CPUs on the next machine too.
+
+            // The end of the slider follows available CPUs on the next machine too
             let threads = shown.round() as u32;
             prefs.cook_resources.work_threads = if threads == available { 0 } else { threads };
             true
