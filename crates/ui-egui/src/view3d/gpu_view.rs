@@ -299,13 +299,12 @@ impl GpuView {
             return true;
         }
 
-        let (sender, result) = mpsc::channel();
+        let (deliver, result) = super::frame::view_result(ctx);
         let device = self.display.device.clone();
         let queue = self.display.queue.clone();
         let health = self.health.clone();
         let viewport = self.viewport.take();
         let warming = self.warming.take();
-        let (repaint, viewport_id) = (ctx.clone(), ctx.viewport_id());
         let (key, area, full, content) = (job.key, job.area, job.full, job.content);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
@@ -343,8 +342,7 @@ impl GpuView {
             if let Some(summed) = summed {
                 scene.view.samples = summed;
             }
-            let _ = sender.send(Finished { viewport, frame, scene, milliseconds, summed, passes });
-            repaint.request_repaint_of(viewport_id);
+            deliver(Finished { viewport, frame, scene, milliseconds, summed, passes });
         });
         if worker.is_err() {
             self.retry = None;

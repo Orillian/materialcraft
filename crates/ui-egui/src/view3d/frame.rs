@@ -534,15 +534,25 @@ fn prepared(_app: &mut MaterialCraftApp, _ctx: &egui::Context) -> bool {
     true
 }
 
+/// Wake the owning viewport once when the worker delivers its result. Resizing or closing
+/// the view can drop the receiver before the worker finishes, leaving nothing to display.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn view_result<T: Send + 'static>(ctx: &egui::Context) -> (impl FnOnce(T) + Send + 'static, std::sync::mpsc::Receiver<T>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+    let deliver = move |result| {
+        if tx.send(result).is_ok() {
+            repaint.request_repaint_after_for(craft_ui::runtime::egui::repaint::NEXT_FRAME, viewport);
+        }
+    };
+    (deliver, rx)
+}
+
 /// Build `T` on a worker thread that repaints the view when it is done; `None` when no thread starts
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_build<T: Send + Sync + 'static>(ctx: &egui::Context, key: String, build: impl FnOnce() -> T + Send + 'static) -> Option<BuildJob<T>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || {
-        let _ = tx.send(Arc::new(build()));
-        repaint.request_repaint_of(viewport);
-    });
+    let (deliver, rx) = view_result(ctx);
+    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || deliver(Arc::new(build())));
 
     match spawned {
         Ok(_) => Some(BuildJob { key, rx }),
@@ -749,12 +759,8 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
 /// Run `build` on the relief worker; the scene it gives becomes the displaced scene of `key` while that is still wanted
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, build: impl FnOnce() -> Option<Arc<Scene>> + Send + 'static) -> std::io::Result<()> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
-        let _ = tx.send(build());
-        repaint.request_repaint_of(viewport);
-    })?;
+    let (deliver, rx) = view_result(ctx);
+    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || deliver(build()))?;
 
     app.view3d.relief_job = Some(ReliefJob { key, rx });
     Ok(())
@@ -1129,8 +1135,8 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
     let Some((scene, light, maps, settings)) = inputs(app, ctx, samples, true) else { return };
     let (width, height) = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (stop, repaint, viewport) = (cancel.clone(), ctx.clone(), ctx.viewport_id());
+    let (deliver, rx) = view_result(ctx);
+    let stop = cancel.clone();
     let spawned = std::thread::Builder::new().name("materialcraft-view3d".into()).spawn(move || {
         let started = crate::now_ms();
 
@@ -1140,8 +1146,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
             let pixels = materialcraft_render::render_cancellable(&scene.scene, &maps, &light, &settings, width, height, &stop)?;
             Some(Frame { width, height, pixels, milliseconds: (crate::now_ms() - started) as f32, scene })
         });
-        let _ = tx.send(rendered);
-        repaint.request_repaint_of(viewport);
+        deliver(rendered);
     });
 
     match spawned {
@@ -1203,6 +1208,27 @@ mod reducing_plane;
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_live_view_result_wakes_the_window_and_it_settles_after_delivery() {
+        let ctx = egui::Context::default();
+        // Settle the initial font upload and the startup repaints.
+        for _ in 0..3 {
+            ctx.run_ui(Default::default(), |_| ()).textures_delta.clear();
+        }
+        assert!(!ctx.has_requested_repaint());
+
+        let (stale, cancelled) = view_result(&ctx);
+        let (deliver, current) = view_result(&ctx);
+        drop(cancelled);
+        stale("old size");
+        assert!(!ctx.has_requested_repaint());
+        deliver("new size");
+        assert!(ctx.has_requested_repaint());
+        ctx.run_ui(Default::default(), |_| assert_eq!(current.try_recv().unwrap(), "new size")).textures_delta.clear();
+        assert!(!ctx.has_requested_repaint());
+    }
 
     thread_local! {
         /// Plain scenes and lighting built on this thread

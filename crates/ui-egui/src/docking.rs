@@ -810,11 +810,9 @@ impl DockPanels<Panel> for Panels<'_> {
         }
 
         Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
-            // The dock supplies the outer bounds. Inspectors and lists measure their own scrolling
-            // contents in the real pass, where controls can also handle input and focus
-            Panel::Graph | Panel::View3d | Panel::View2d | Panel::Explorer | Panel::Library | Panel::Properties
-                if craft_ui::runtime::measure::active(ui.ctx()) =>
-            {
+            // The dock supplies the outer bounds. Measure scrolling content in the display pass
+            // so sizing a split avoids copying the console log or preparing image tools twice.
+            _ if craft_ui::runtime::measure::active(ui.ctx()) && ui.available_rect_before_wrap().is_finite() => {
                 ui.advance_cursor_after_rect(ui.available_rect_before_wrap());
             }
             Panel::Graph => {
