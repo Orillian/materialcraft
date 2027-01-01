@@ -21,6 +21,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, editor: EditorTarget, command: &st
     if command == "ui.graph.parent" {
         return Some(super::subgraph_navigation::can_return(app));
     }
+
     match editor {
         EditorTarget::Function => crate::function::enabled(app, command),
         EditorTarget::Pattern => crate::pattern::enabled(app, command),

@@ -233,7 +233,7 @@ pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelT
     let mut buttons = ui.new_child(egui::UiBuilder::new().id_salt("title actions").max_rect(bounds).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let mut actions = Vec::new();
 
-    // Replay idle rails with their focus stops and accessible states. A click belongs to a single pass
+    // Replay focus stops and accessible states without repeating clicks
     let inputs = (controls, sizes, Outbox::new(&mut actions));
     MemoView::new(("title-buttons", target), inputs, |(controls, sizes, actions), ui| {
         if let (Some(action), _) = draw_buttons(ui, controls, *sizes) {

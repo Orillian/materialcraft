@@ -101,8 +101,8 @@ pub(crate) fn show(
     if !room.is_positive() {
         return;
     }
-    // Bars subdivide the remaining room, but their positions never change
-    // the amount of space taken by the viewport as a whole.
+
+    // Moving a bar never changes the viewport bounds
     if measure::active(ui.ctx()) {
         ui.advance_cursor_after_rect(room);
         return;
@@ -140,7 +140,7 @@ pub(crate) fn show(
         }
     }
 
-    // The fixed row meets the canvas when the movable tools are elsewhere.
+    // The fixed row meets the canvas when the movable tools are elsewhere
     crate::toolbar::content_divider(ui, room.with_min_y(remaining.top()));
     if remaining.is_positive() {
         scene(app, &mut child(ui, remaining, "scene"));

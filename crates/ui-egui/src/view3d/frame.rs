@@ -274,6 +274,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
     let dragging_value = ctx.input(|input| input.pointer.any_down());
     let content_drag = content_changed && dragging_value && !moving && !resized;
+
     // Defer checking shader settings when a finished frame may already match
     let quick_full = content_drag.then(|| quick_full_frame(app, ctx, key));
     if quick_full == Some(false) {
@@ -1018,7 +1019,7 @@ fn start_gpu(
         return false;
     }
 
-    // A busy viewport has no queue. Its completion wakes the UI to prepare the latest view.
+    // Completion wakes the UI to prepare the latest view
     if app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
         return true;
     }

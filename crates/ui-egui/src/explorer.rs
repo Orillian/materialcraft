@@ -371,7 +371,7 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let (document, save) = inactive_package_save(app).unwrap_or_else(|| (app.session.document_id, craft_keymap::CommandRef::new("file.save")));
     let saveable = has_package && !bundled(app, ui.ctx(), document);
 
-    // Include the command parameters so selecting a different background package retargets Save.
+    // Include the command parameters so selecting a different background package retargets Save
     MemoView::new("explorer-tools", (save, saveable, has_package), |(save, saveable, exportable), ui| {
         crate::toolbar::section(ui, "Explorer tools").show(ui, |ui, _| {
             IconButton::command(IconSpec::svg(IconId::new("save")), save.clone()).tooltip(tr("Save selected element")).enabled(*saveable).show(ui);

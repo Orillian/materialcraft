@@ -664,6 +664,7 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
         if conflict.in_defaults || conflict.kind != craft_keymap::ConflictKind::Clash {
             continue;
         }
+
         let (a, b) = (&conflict.a.0, &conflict.b.0);
         let holder = if independent(a, b) {
             b

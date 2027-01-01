@@ -249,6 +249,7 @@ pub(crate) fn release_stale_raster(app: &mut MaterialCraftApp, ctx: &egui::Conte
     if state.host_raster.is_none() && state.device_shown.is_none() {
         return;
     }
+
     if state.shown_revision.is_some() && app.ui.dock.is_open(crate::docking::Panel::View2d) {
         return;
     }

@@ -3,6 +3,8 @@
 //! and push it into the session, Cancel (or closing the window) drops it. Language, theme and scale take effect on
 //! Apply, never as a preview.
 
+mod page_inputs;
+use page_inputs::PageInputs;
 mod classic;
 mod general_choice;
 mod general_page;
@@ -76,35 +78,12 @@ pub(crate) fn discard(app: &mut MaterialCraftApp) {
     app.ui.preferences.capturing = None;
 }
 
-/// Values the page descriptions and controls share across layout and paint in one pass.
-struct PageInputs {
-    /// Where the autosaved copies go (desktop only).
-    #[cfg(not(target_arch = "wasm32"))]
-    autosave_help: String,
-    #[cfg(not(target_arch = "wasm32"))]
-    agents: crate::agents::PageLabels,
-    #[cfg(not(target_arch = "wasm32"))]
-    available_threads: u32,
-}
-
-impl PageInputs {
-    fn new(_ui: &Ui) -> Self {
-        Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            agents: crate::agents::PageLabels::new(_ui),
-            #[cfg(not(target_arch = "wasm32"))]
-            autosave_help: format!("{} {}", tr("The copies are numbered files in"), crate::user_dir("autosave").display()),
-            #[cfg(not(target_arch = "wasm32"))]
-            available_threads: materialcraft_engine::CookResources::available_threads(),
-        }
-    }
-}
-
 /// The window's model for one call of `show`: the rows read and write the draft at `app.ui.preferences.draft`.
 pub(crate) struct PrefsDraft<'a> {
     app: &'a mut MaterialCraftApp,
     ctx: egui::Context,
     inputs: PageInputs,
+
     // Classic extends these dividers across the pane
     shortcut_rules: [Option<f32>; 3],
     page_height: f32,
@@ -221,6 +200,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
         // `apply_prefs` bounds some values; the draft starts again from what was committed, so Apply disables itself
         let ui = &mut self.app.ui;
         ui.preferences.draft = Some(Draft::of(&ui.prefs, &ui.shortcut_overrides));
+
         // A failed agent-settings save keeps its edits on the AI Agents page and the window open with the message
         apply_agent_settings(self.app)
     }

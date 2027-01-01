@@ -59,3 +59,34 @@ fn parallel_save_reports_the_first_missing_resource_in_path_order() {
         assert!(error.to_string().contains("First"), "{error}");
     }
 }
+
+#[test]
+fn inline_icons_count_toward_the_expanded_archive_limit() {
+    let mut package = Package::new("Large");
+    package.graphs.push(Graph::new("Tile"));
+    let mut png = Cursor::new(Vec::new());
+    image::RgbImage::new(8, 8).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    package.resources.push(Resource::new("preview", "preview.png", ResourceBytes::new(png.into_inner())));
+
+    // Distinct archive members can share a small test allocation
+    let chunk = ResourceBytes::new(vec![0; 4 << 20]);
+    let limit = super::super::MAX_TOTAL_EXPANDED_BYTES as usize;
+    for index in 1..limit / chunk.len() {
+        package.resources.push(Resource::new(format!("part{index}"), "part.bin", chunk.clone()));
+    }
+    package.resources.push(Resource::new("last", "last.bin", ResourceBytes::new(vec![0])));
+
+    // Adjust just the final member to fill the space left by the serialized XML
+    let files = ProjectFiles::build(&package, "large.mcraft", true).unwrap();
+    let used: usize = files.files.values().map(ResourceBytes::len).sum();
+    package.resources.last_mut().unwrap().bytes = ResourceBytes::new(vec![0; limit - used + 1]);
+
+    let full = ProjectFiles::build(&package, "large.mcraft", true).unwrap();
+
+    assert_eq!(full.files.values().map(ResourceBytes::len).sum::<usize>(), limit);
+
+    package.graphs[0].icon = "preview".into();
+
+    assert!(ProjectFiles::build(&package, "large.mcraft", true).is_err());
+    assert!(ProjectFiles::build(&package, "large.sbs", false).is_ok());
+}

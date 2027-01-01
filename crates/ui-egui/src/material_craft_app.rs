@@ -230,6 +230,7 @@ impl MaterialCraftApp {
         // Consume recorded trackpad input before the runtime scrolls the preferences page
         ctx.add_plugin(crate::preferences::TrackpadCapture::default());
         craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
+
         // Let the native event loop skip motion within an unchanged hover target
         // Canvas readouts and other position-dependent surfaces opt in to every move
         craft_ui::runtime::pointer::gate_pointer_moves(ctx);
@@ -757,6 +758,7 @@ impl MaterialCraftApp {
                 | "graph.port.remove"
                 | "graph.rename"
                 | "folder.rename"
+                | "folder.attributes"
                 | "explorer.move"
                 | "file.reload"
                 | "file.newAtomicSample"
@@ -881,6 +883,7 @@ impl MaterialCraftApp {
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
+
         // Closing a background tab must preserve the current editor and view
         let shown = (self.session.document_id, self.session.graph);
         let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
@@ -1281,6 +1284,7 @@ impl MaterialCraftApp {
         let update = false;
         #[cfg(not(target_arch = "wasm32"))]
         let deferred = std::cell::Cell::new(None);
+
         // Use the same snapshot for the status key and its text, even if the cache lock changes hands
         let readout = toolbar::StatusReadout::capture(self, ui.ctx());
         let shell = craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())

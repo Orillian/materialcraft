@@ -810,8 +810,7 @@ impl DockPanels<Panel> for Panels<'_> {
         }
 
         Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
-            // The dock supplies the outer bounds. Inspectors and lists measure their own scrolling
-            // contents in the real pass, where controls can also handle input and focus
+            // Scrolling panels measure their contents inside the dock bounds
             Panel::Graph | Panel::View3d | Panel::View2d | Panel::Explorer | Panel::Library | Panel::Properties
                 if craft_ui::runtime::measure::active(ui.ctx()) =>
             {
@@ -840,6 +839,7 @@ impl DockPanels<Panel> for Panels<'_> {
 pub(crate) fn list_body<R: Default>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let room = ui.available_rect_before_wrap();
     let measuring = craft_ui::runtime::measure::active(ui.ctx());
+
     // The detached list fills the stack below its toolbar and never advances the parent's cursor
     if measuring && room.is_finite() {
         return R::default();

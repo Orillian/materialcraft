@@ -54,6 +54,11 @@ pub(super) fn read_document(
     // Name every graph first so instances can refer to graphs defined later in the file
     let mut names: Vec<String> = Vec::new();
     for (path, graph) in &graph_elements {
+        // Reserve unresolved references before any inline image can claim their names
+        if let Some(icon) = child_value(*graph, "materialcraftGraphIcon").filter(|name| !name.is_empty()) {
+            reader.used_resource_names.insert(icon.to_owned());
+        }
+
         let identifier = child_value(*graph, "identifier").unwrap_or("").trim();
         let name = if identifier.is_empty() { "Graph" } else { identifier }.to_string();
         reader.graph_names.insert(path.clone());
@@ -63,9 +68,10 @@ pub(super) fn read_document(
         names.push(name);
     }
 
+    let mut checked_icons = HashMap::new();
     for ((path, element), name) in graph_elements.iter().zip(names) {
         let mut graph = reader.read_graph(*element, name);
-        super::graph_icon::read(&mut reader, &mut pkg, &mut graph, *element);
+        super::graph_icon::read(&mut reader, &mut pkg, &mut graph, *element, &mut checked_icons);
         graph.folder = path.rsplit_once('/').map_or("", |(folder, _)| folder).into();
         pkg.graphs.push(graph);
     }

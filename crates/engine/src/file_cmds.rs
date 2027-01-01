@@ -437,7 +437,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
     let mut pending = vec![source.to_string()];
     while let Some(key) = pending.pop() {
         let package = session.pkg.dependencies.get(&key)?;
-        if package.graphs.is_empty() || !package.resources.is_empty() {
+        if package.graphs.is_empty() {
             return None;
         }
 
@@ -449,6 +449,14 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
                 read_package_bytes(&bytes, package_uri, &linked_files(package_uri)).ok()?.pkg
             }
         };
+
+        // Inline previews become private resources on import
+        // Preserve the file link for any edited icon or ordinary asset
+        if package.resources != reference.resources
+            || package.resources.iter().any(|resource| !resource.source.is_empty() || !package.graphs.iter().any(|graph| graph.icon == resource.name))
+        {
+            return None;
+        }
 
         let mut normalized = (**package).clone();
         for instance in normalized.graphs.iter_mut().flat_map(|graph| graph.instances_mut()).filter(|instance| !instance.package.is_empty()) {

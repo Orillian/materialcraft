@@ -1,6 +1,7 @@
 //! What the library tree's toolbar and row menu do: add a folder, add a filter, open the editor strip, rename and
 //! remove, as the reference's library does.
 
+mod tree_action;
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{MemoView, Outbox, Props as _, Show as _, ShowContainer as _};
@@ -8,6 +9,7 @@ use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use egui::{Response, Ui};
 use materialcraft_engine::node_library::CATEGORIES;
+use tree_action::TreeAction;
 
 use super::{FAVORITES, LibraryUserItems};
 use crate::MaterialCraftApp;
@@ -29,12 +31,6 @@ pub(super) fn can_add_filter(app: &MaterialCraftApp, key: &str) -> bool {
         Some(item) => !item.is_filter(),
         None => !key.contains('/') && CATEGORIES.iter().any(|(top, _)| *top == key),
     }
-}
-
-enum TreeAction {
-    AddFolder,
-    AddFilter,
-    Edit,
 }
 
 /// The buttons depend only on the actions allowed for the selected row. Keep the

@@ -208,6 +208,45 @@ mod panel {
     }
 
     #[test]
+    fn both_layouts_request_a_packaged_function_icon() {
+        use materialcraft_engine::{
+            NodeLibrary, Session,
+            core::{Graph, Package, Resource, ResourceBytes},
+        };
+
+        let mut library = NodeLibrary::default();
+        let mut package = Package::new("Functions");
+        let mut graph = Graph::new("CustomFunction");
+        graph.function = Some(Default::default());
+        graph.icon = "preview".into();
+        package.graphs.push(graph);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([20, 40, 80])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        package.resources.push(Resource::new("preview", "preview.png", ResourceBytes::new(png.into_inner())));
+        library.packages.insert("sbs://custom.sbs".into(), Arc::new(package));
+        let session = Session::with_library(Package::new("Test"), Arc::new(library));
+        let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+        app.ui.library_search = "CustomFunction".into();
+        app.ui.library_show_other = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui), app);
+
+        for list in [false, true] {
+            h.state_mut().ui.prefs.library_list = list;
+            h.run_steps(3);
+
+            assert!(
+                h.state().library_tiles.pictures.iter().any(|(key, _)| matches!(key, LibraryThumb::Graph { graph, .. } if graph == "CustomFunction")),
+                "list={list}"
+            );
+        }
+    }
+
+    #[test]
     fn library_selection_survives_an_external_filter_change() {
         use egui_kittest::kittest::NodeT as _;
 

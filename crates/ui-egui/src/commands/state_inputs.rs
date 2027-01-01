@@ -52,8 +52,7 @@ impl StateInputs {
         let defs = app.catalog.defs();
         let catalog_changed = self.generation != Some(generation);
         if catalog_changed {
-            // The catalog ends with a shortcut for each bindable Library entry. Those commands
-            // all depend on the same three facts, independent of selection, history and hover
+            // Library shortcuts share the same availability inputs
             self.live_count = defs.iter().rposition(|def| creation(&def.command.id).is_none()).map_or(0, |index| index + 1);
             self.generation = Some(generation);
         }
@@ -64,8 +63,7 @@ impl StateInputs {
         self.flags.resize(self.live_count + self.explorer.len() + usize::from(self.inactive_save.is_some()), CommandFlags::DEFAULT);
         let mut states = rebuild.then(CommandStates::new);
 
-        // Several commands share an id with different parameters. Compare in place to avoid
-        // looking up each one among all the other variants of the same id on every frame
+        // Compare flags in place to avoid repeated lookups among parameter variants
         let (live, shortcuts) = defs.split_at(self.live_count);
         let rows = self.explorer.iter().map(|command| (command, self.selected.as_ref()));
         let save = self.inactive_save.as_ref().map(|(target, command)| (command, Some(target)));

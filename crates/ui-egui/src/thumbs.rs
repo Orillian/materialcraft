@@ -169,9 +169,22 @@ fn library_pixels(
     if cancel.is_cancelled() {
         return None;
     }
+
     if let Some(pixels) = graph_icon_pixels(library, key, side, cancel) {
         return (!cancel.is_cancelled()).then_some(pixels);
     }
+
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    // Functions have no material output to cook
+    if let LibraryThumb::Graph { package, graph } = key
+        && library.packages.get(package).and_then(|source| source.graph_by_name(graph)).is_some_and(|(_, graph)| graph.function.is_some())
+    {
+        return None;
+    }
+
     let disk = persistence.and_then(preview_disk_cache::PreviewDiskCache::configured);
     let fingerprint = disk.as_ref().filter(|disk| disk.enabled()).and_then(|_| match key {
         LibraryThumb::Node(id) => {
@@ -381,8 +394,8 @@ impl Thumbs {
         let Some(last) = pending.get() else { return };
         match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {
             0 => {}
-            // A tile can return during the loader's grace frame. One more pass
-            // retires the job without scheduling a second idle repaint.
+
+            // One more pass retires jobs after the loader’s grace frame
             1 => ctx.request_repaint_after(craft_ui::runtime::egui::repaint::NEXT_FRAME),
             _ => {
                 let store = store();

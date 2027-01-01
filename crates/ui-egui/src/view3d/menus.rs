@@ -27,7 +27,7 @@ const MENUS: &[(&str, MenuBody)] = &[
 ];
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // Share the section height with the fixed 2D row, keeping the menu's overflow behavior.
+    // Share the section height with the fixed 2D row, keeping the menu's overflow behavior
     let env = craft_ui::runtime::env::Env::of(ui);
     let height = env.tokens.size.bar.options;
     let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
