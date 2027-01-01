@@ -301,6 +301,7 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
             if groups.is_empty() {
                 Text::new(tr("No templates match these filters.")).show(ui);
             }
+            let measuring = craft_ui::runtime::measure::active(ui.ctx());
             for (title, entries) in &groups {
                 if !heading(ui, title, draft) {
                     continue;
@@ -310,6 +311,10 @@ fn templates<'a>(app: &mut MaterialCraftApp, ui: &mut Ui, viewport: Rect, draft:
                 while let Some(row) = rows.next() {
                     let height = if draft.list { library::LIST_ROW } else { tile.y + gap };
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                    // Row geometry is fixed. Keep every card in the real pass for keyboard navigation.
+                    if measuring {
+                        continue;
+                    }
                     for (column, card) in row.iter().enumerate() {
                         let rect = if draft.list {
                             line
@@ -399,6 +404,10 @@ fn heading(ui: &mut Ui, title: &str, draft: &NewGraph) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let id = ui.scope_id().with(("heading", title));
     let mut expanded = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
+
+    if craft_ui::runtime::measure::active(ui.ctx()) {
+        return expanded;
+    }
 
     // Keep the Library tree's edge-to-edge row, with one disclosure action across the entire heading
     let icon = if draft.grouping == Some(TemplateGrouping::Package) { "mc-cube" } else { "mc-folder" };
