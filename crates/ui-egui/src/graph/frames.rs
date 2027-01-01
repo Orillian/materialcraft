@@ -1,7 +1,19 @@
 use crate::MaterialCraftApp;
 use craft_ui::testing::access::{AccessTree, tree_of};
-use egui::{Pos2, Rect, vec2};
+use egui::{Pos2, Rect, emath::TSTransform, epaint::ClippedShape, vec2};
 use materialcraft_engine::core::NodeId;
+
+/// Inspect direct and retained paint alike, including the clip and placement of the replay.
+fn visit_paint(shapes: &[ClippedShape], clip: Rect, placement: TSTransform, inspect: &mut impl FnMut(&egui::Shape, Rect, TSTransform)) {
+    for shape in shapes {
+        let clip = clip.intersect(placement * shape.clip_rect);
+        let placement = placement * shape.transform_after_tessellation;
+        match &shape.shape {
+            egui::Shape::PaintChunk(children) => visit_paint(children, clip, placement, inspect),
+            item => inspect(item, clip, placement),
+        }
+    }
+}
 
 /// The whole app in an offscreen egui context, driven one frame at a time
 pub(super) struct Frames {
@@ -78,15 +90,18 @@ impl Frames {
                 _ => None,
             })
             .collect();
-        self.textured = output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => Some(mesh.calc_bounds()),
-                egui::Shape::Rect(rect) if shape.shape.texture_id() != egui::TextureId::default() => Some(rect.rect),
-                _ => None,
-            })
-            .collect();
+        self.textured.clear();
+        visit_paint(&output.shapes, Rect::EVERYTHING, TSTransform::IDENTITY, &mut |shape, clip, placement| {
+            let bounds = match shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => mesh.calc_bounds(),
+                egui::Shape::Rect(rect) if shape.texture_id() != egui::TextureId::default() => rect.rect,
+                _ => return,
+            };
+            let bounds = placement * bounds;
+            if clip.intersects(bounds) {
+                self.textured.push(bounds);
+            }
+        });
 
         // These interaction tests inspect shapes without uploading textures
         output.textures_delta.clear();
@@ -119,10 +134,14 @@ impl Frames {
         let cx = craft_ui::style::StyleCx::of_env(&self.ctx, &env);
         let tone = craft_ui::style::rgba_color(super::NodePalette::from_style(&cx).tone(node));
         let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
-        shapes.iter().any(|shape| match &shape.shape {
-            egui::Shape::Rect(fill) => bounds.expand(1.0).contains_rect(fill.rect) && shape.clip_rect.intersects(fill.rect) && fill.fill == tone,
-            _ => false,
-        })
+        let mut painted = false;
+        visit_paint(&shapes, Rect::EVERYTHING, TSTransform::IDENTITY, &mut |shape, clip, placement| {
+            if let egui::Shape::Rect(fill) = shape {
+                let rect = placement * fill.rect;
+                painted |= bounds.expand(1.0).contains_rect(rect) && clip.intersects(rect) && fill.fill == tone;
+            }
+        });
+        painted
     }
 
     /// Verifies the glyph, ink and coloured square together. The expected icon uses the active icon pack and atlas.
