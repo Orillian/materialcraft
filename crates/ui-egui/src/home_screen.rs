@@ -78,7 +78,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnMut(&mut Ui)) {
-    Stack::new().fill().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
+    // Each pane already has its own rectangle. Asking both for a share of the parent
+    // also makes the native dialog retry its layout on every idle frame.
+    Stack::new().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
         // Keep the padding between the scrollbar and the contents, even on narrow screens
         dialog::inset_sides().show(ui, |ui, _| contents(ui));
     });

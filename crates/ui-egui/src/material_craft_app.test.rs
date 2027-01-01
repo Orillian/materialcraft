@@ -85,6 +85,33 @@ mod lib_tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn an_idle_home_window_stops_requesting_immediate_repaints() {
+        use egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
+        use std::{cell::Cell, rc::Rc};
+
+        let settled = Rc::new(Cell::new(false));
+        let observed = Rc::clone(&settled);
+        render_dialog_children(move |output| {
+            observed.set(output.viewport_output.iter().any(|(id, window)| *id != ViewportId::ROOT && !window.repaint_delay.is_zero()));
+        });
+
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+        // Give the child its opening layout and font passes, then observe it with no input.
+        for _ in 0..6 {
+            settled.set(false);
+            let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            ctx.run_ui(raw, |ui| crate::windows::show(&mut app, ui)).drop_without_applying_deltas();
+        }
+        assert!(app.ui.windows.home && settled.get(), "Home kept the native window repainting while idle");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn new_graph_opens_in_its_own_window_unless_embedded_or_controlled() {
         use craft_ui::contract::Role;
         use craft_ui::runtime::windows::WindowHost;
