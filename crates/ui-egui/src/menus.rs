@@ -4,6 +4,7 @@ use craft_keymap::{Chord, CommandRef};
 use serde_json::Value;
 
 use crate::MaterialCraftApp;
+use crate::graph::editor_target::EditorTarget;
 
 pub use crate::menu_item::Row;
 
@@ -271,11 +272,11 @@ pub(crate) fn release_submenu_hover(ctx: &egui::Context, raw: &mut egui::RawInpu
 
 /// Whether an item can run now
 pub fn enabled(app: &MaterialCraftApp, id: &str) -> bool {
-    enabled_with(app, id, &Value::Null)
+    enabled_with(app, EditorTarget::resolve(app), id, &Value::Null)
 }
 
 /// Whether the command `id` with `params` can run now; [`enabled`] is this with no parameters.
-pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> bool {
+pub(crate) fn enabled_with(app: &MaterialCraftApp, editor: EditorTarget, id: &str, params: &Value) -> bool {
     if let Some(enabled) = crate::graph::view_tabs::enabled(app, id) {
         return enabled;
     }
@@ -284,12 +285,15 @@ pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> 
         return enabled;
     }
 
-    if let Some(enabled) = crate::graph::editor_actions::enabled(app, id) {
-        return enabled;
-    }
+    // The board checks the entire catalog together. Unrelated commands need no editor or wire queries
+    if id.starts_with("graph.") || id.starts_with("ui.graph.") || id.starts_with("edit.") {
+        if let Some(enabled) = crate::graph::editor_actions::enabled(app, editor, id) {
+            return enabled;
+        }
 
-    if let Some(enabled) = crate::graph::actions::enabled(app, id, params) {
-        return enabled;
+        if let Some(enabled) = crate::graph::actions::enabled(app, editor, id, params) {
+            return enabled;
+        }
     }
 
     if id == "ui.cook.cancel" {

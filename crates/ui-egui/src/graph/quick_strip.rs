@@ -164,7 +164,8 @@ fn bar(label: &'static str) -> Bar<'static> {
 fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[&QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
     let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
-    // A folded row's measured width cannot constrain the controls when the group expands.
+
+    // A folded row's measured width cannot constrain the controls when the group expands
     let expanded = match group {
         QuickGroup::Nodes => plan.tiles == tiles.len(),
         QuickGroup::Parent => plan.parent_whole,
@@ -180,8 +181,8 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                     let (shown, folded) = tiles.split_at(plan.tiles);
                     let count = if app.function_editor.is_some() { 0 } else { shown.len().min(ATOMIC_TILES.len()) };
                     if count != 0 {
-                        // Craft tracks the buttons' command states, style, focus and input.
-                        // Only the number of visible shortcuts changes when this group folds.
+                        // Craft tracks the buttons' command states, style, focus and input
+                        // Only the number of visible shortcuts changes when this group folds
                         craft_ui::contract::MemoView::new("atomic-shortcuts", count, |count, ui| {
                             let gap = Env::of(ui).tokens.space.gap.tight;
                             for (index, tile) in ATOMIC_TILES[..*count].iter().enumerate() {
@@ -214,13 +215,17 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: 
                 }
                 QuickGroup::Align => {
                     stack_checkbox(app, ui);
-                    if plan.align_whole { alignment_tools(ui) } else { folded_alignment_tools(app, ui) }
+                    if plan.align_whole {
+                        craft_ui::contract::MemoView::new("alignment-tools", (), |_, ui| alignment_tools(ui)).shown_out_of_view().show(ui);
+                    } else {
+                        folded_alignment_tools(app, ui);
+                    }
                 }
             }
         })
         .output;
-    // An invisible measurement pass can return an empty row. Keep the last useful
-    // width so the next pass still reserves space for the group's overflow button.
+
+    // Preserve overflow space when an invisible pass measures an empty row
     let width = row.rect.width();
     if width <= 0.0 {
         return (row.rect, moving);

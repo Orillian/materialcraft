@@ -134,13 +134,12 @@ mod tests {
         graph.nodes[0].children[1] = Some(child);
         graph.nodes[0].parameters.insert("opacity".into(), Value::Float(-0.3125));
         graph.nodes[1].parameters.insert("opacity".into(), original_swatch.clone());
-        let mut writer = SbsWriter { last_uid: 10, external_packages: BTreeMap::new() };
+        let mut writer = SbsWriter { last_uid: 10, external_packages: BTreeMap::new(), inline_icons: BTreeMap::new() };
         let xml = write(&graph, &mut writer).unwrap();
         let document = roxmltree::Document::parse(&xml).unwrap();
         let stored = read(document.root_element().first_element_child().unwrap()).unwrap();
 
-        // A literal swatch accepts four components. A one-component function keeps scalar
-        // luminosity semantics in both color modes, including values outside the unit range.
+        // One-component functions keep scalar luminosity outside the unit range
         let Value::Function(function) = &stored.nodes[0].parameters["opacity"] else { panic!("expected a scalar function") };
         let scalar = function.node(function.output.unwrap()).unwrap();
         assert_eq!(scalar.op, "const_float1");

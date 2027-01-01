@@ -4,6 +4,7 @@ mod button_navigation;
 pub(crate) mod checkbox;
 pub(crate) mod dialog_tabs;
 pub(crate) mod dropdown;
+mod status_readout;
 pub(crate) mod table;
 
 use button_navigation::ButtonNavigation;
@@ -17,6 +18,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::style::{GlyphRole, StyleCx, SurfaceKind, UiTokens};
 use craft_ui::value_drag::AngleDial;
 use egui::Ui;
+pub(crate) use status_readout::StatusReadout;
 
 use crate::MaterialCraftApp;
 use crate::appearance::graphite::ACTIVE_GLYPH;
@@ -394,6 +396,27 @@ pub(crate) fn section<'a>(ui: &Ui, label: &'static str) -> Bar<'a> {
     if crate::appearance::is_graphite(&craft_ui::runtime::env::Env::of(ui)) { bar } else { bar.surface(SurfaceKind::Background) }
 }
 
+/// Offer the first toolbar of a panel just one row. Its memoized controls can then replay when only
+/// the space below changes. Keep the panel's own scope, clip and width for focus, popups and overflow.
+pub(crate) fn panel_header<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let env = craft_ui::runtime::env::Env::of(ui);
+    let control = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Sm);
+    let height = control.height.max(field_height(&env.tokens)) + 2.0 * env.tokens.space.pad.control;
+    if !room.is_finite() || room.height() <= height || ui.layout().main_dir != egui::Direction::TopDown || room.top() != ui.max_rect().top() {
+        return show(ui);
+    }
+
+    ui.set_max_height(height);
+    let result = show(ui);
+
+    // Changing the height resets the cursor to the top of the stack. Restore the actual row advance
+    let next = ui.cursor().top();
+    ui.set_max_height((room.bottom() - next).max(0.0));
+    ui.add_space(next - ui.cursor().top());
+    result
+}
+
 /// Finish the last toolbar row inside its own padding, without shifting the content below it.
 pub(crate) fn content_divider(ui: &Ui, content: egui::Rect) {
     if content.is_positive() {
@@ -416,6 +439,10 @@ pub(crate) fn option_toggle<'a>(label: &'static str, value: &'a mut bool, icon: 
 /// The body of the shell's status slot: the engine state or the last status message, and the engine readout at the
 /// end.
 pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
+    StatusReadout::capture(app, ui.ctx()).show(app, ui);
+}
+
+fn show_status(app: &MaterialCraftApp, ui: &mut Ui, readout: String) {
     let busy = !app.cooker.suspended && app.cooker.busy();
     let exporting = crate::graph::view_export::progress(app);
     let message = if exporting.is_some() {
@@ -435,7 +462,6 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         StatusMessage::new(app.status.clone())
     };
 
-    let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
             if let Some(done) = exporting {
@@ -451,42 +477,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
         });
 }
 
-/// Show the available CPU capacity and the route of the selected node's displayed result.
+#[cfg(test)]
 pub(crate) fn readout(app: &MaterialCraftApp) -> String {
-    let cache = match app.session.cache.try_lock() {
-        Ok(cache) => format!("{} MiB", cache.bytes() >> 20),
-        Err(std::sync::TryLockError::WouldBlock) => tr("Updating").to_owned(),
-        Err(std::sync::TryLockError::Poisoned(_)) => tr("Unavailable").to_owned(),
-    };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let route = if let [id] = app.session.selection.as_slice() {
-        let result = crate::view2d::displayed_node(app, *id);
-        let backend = match result {
-            Some(node) if node.error.is_some() => tr("Error"),
-            Some(node) => match node.backend() {
-                "gpu" => tr("GPU"),
-                "cache" => tr("Cache"),
-                _ => tr("CPU"),
-            },
-            None => tr("Awaiting result"),
-        };
-        format!("  |  {}: {backend}", tr("Selected node"))
-    } else {
-        String::new()
-    };
-    let graph_gpu = if app.cooker.busy() || app.session.dirty || app.session.cooked.nodes.is_empty() {
-        String::new()
-    } else {
-        let gpu: usize = app.session.cooked.gpu_work.operations.values().sum();
-        format!(" · {}", crate::i18n::trf("{count} GPU operations", &[("count", &gpu)]))
-    };
-    format!(
-        "{}: {threads}  |  {}: {:.0} ms{graph_gpu}{route}  |  {}: {cache}  |  {} {}",
-        tr("Available CPU threads"),
-        tr("Last compute"),
-        app.session.cooked.ms,
-        tr("Cache"),
-        tr("Version"),
-        materialcraft_engine::VERSION,
-    )
+    StatusReadout::capture(app, &egui::Context::default()).text()
 }

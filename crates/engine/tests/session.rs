@@ -287,6 +287,18 @@ fn saving_in_place_keeps_a_file_reference_to_a_bundled_graph() {
 
     let xml = std::fs::read_to_string(copy).unwrap();
     assert!(xml.contains(r#"<filename v="sbs://blend_switch.sbs""#));
+
+    let dependency = std::sync::Arc::make_mut(reopened.pkg.dependencies.get_mut(source.to_str().unwrap()).unwrap());
+    let icon = dependency.graphs.iter().find(|graph| !graph.icon.is_empty()).unwrap().icon.clone();
+    let resource = dependency.resources.iter_mut().find(|resource| resource.name == icon).unwrap();
+    resource.bytes = materialcraft_engine::core::ResourceBytes::new(vec![1, 2, 3]);
+    let edited = directory.file("edited.sbs");
+
+    run(&mut reopened, "file.saveCopyAs", json!({"path": edited}));
+
+    let mut check = sample_session();
+    run(&mut check, "file.open", json!({"path": edited}));
+    assert_eq!(check.pkg.graphs[0].instances().next().unwrap().package, source.to_str().unwrap());
 }
 
 #[test]

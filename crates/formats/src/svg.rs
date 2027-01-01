@@ -44,15 +44,19 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree> {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Image> {
+    decode_limited(bytes, MAX_SIDE, DRAW_BUDGET)
+}
+
+pub(crate) fn decode_limited(bytes: &[u8], side: u32, budget: u64) -> Result<Image> {
     let tree = parse(bytes)?;
     let size = tree.size().to_int_size();
     let (width, height) = (size.width(), size.height());
 
-    if width > MAX_SIDE || height > MAX_SIDE {
-        return Err(FormatError::Image(format!("SVG exceeds {MAX_SIDE} pixels")));
+    if width > side || height > side {
+        return Err(FormatError::Image(format!("SVG exceeds {side} pixels")));
     }
 
-    let pixels = draw::render(&tree, usvg::Transform::identity(), width, height, 0, DRAW_BUDGET)
+    let pixels = draw::render(&tree, usvg::Transform::identity(), width, height, 0, budget)
         .map_err(|refusal| FormatError::Image(format!("SVG not drawn: {}", refusal.message)))?;
 
     // Release geometry before allocating the float pixel plane

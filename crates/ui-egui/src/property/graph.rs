@@ -22,6 +22,14 @@ use materialcraft_engine::core::{
 use materialcraft_engine::graph_visibility::GraphVisibility;
 use serde_json::{Value as JsonValue, json};
 
+mod inspector_group;
+mod inspector_inputs;
+mod port_inputs;
+
+use inspector_group::InspectorGroup;
+pub(super) use inspector_inputs::InspectorInputs;
+pub(super) use port_inputs::PortInputs;
+
 /// The command parameters for `target`: every graph command carries the document and graph it edits.
 pub(super) fn params(target: GraphTarget, mut parameters: JsonValue) -> JsonValue {
     parameters["document"] = json!(target.document);
@@ -94,6 +102,35 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     };
 
     let snapshot = Snapshot::of(&graph);
+    base(app, ui, target, &snapshot);
+    super::graph_attributes::show(app, ui, target);
+    details(app, ui, target, &snapshot);
+}
+
+/// A pointer over the inspector wakes the panel. Only the groups it reaches need to
+/// rebuild their controls. Keep offscreen controls in the accessibility and Tab order.
+pub(super) fn show_active(app: &mut MaterialCraftApp, ui: &mut Ui, inputs: &InspectorInputs, ports: Option<PortInputs>) {
+    let Ok(graph) = inputs.target.get(&app.session).cloned() else {
+        let _ = Text::new(tr("No graph is open")).show(ui);
+        return;
+    };
+
+    let snapshot = Snapshot::of(&graph);
+    let layout = inputs.layout();
+    let mut group = |name: &'static str, ports, draw: fn(&mut InspectorGroup<'_, '_>, &mut Ui)| {
+        // The first heading in the fresh child Ui cannot see the preceding group's bottom edge
+        super::section::before_heading(ui);
+        let view = InspectorGroup { inputs, ports, snapshot: &snapshot, app: &mut *app };
+        craft_ui::contract::MemoView::new(name, view, draw).layout_version(layout).shown_out_of_view().show(ui);
+    };
+    group("base", None, |view, ui| base(view.app, ui, view.inputs.target, view.snapshot));
+    group("attributes", None, |view, ui| super::graph_attributes::fields(view.app, ui, view.inputs.target, view.snapshot.graph));
+    group("presentation", None, |view, ui| super::graph_attributes::presentation(view.app, ui, view.inputs.target, view.snapshot.graph));
+    group("details", ports.filter(|_| !snapshot.inputs.is_empty()), |view, ui| details(view.app, ui, view.inputs.target, view.snapshot));
+}
+
+fn base(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>) {
+    let graph = snapshot.graph;
     if let Some(function) = &graph.function {
         section(ui, "graph-result", tr("Result"), |ui| {
             let declared = materialcraft_engine::core::ValueType::from_code(graph.function_type);
@@ -116,17 +153,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             }
         });
     } else {
-        base_parameters(app, ui, target, &snapshot);
+        base_parameters(app, ui, target, snapshot);
     }
+}
 
-    super::graph_attributes::show(app, ui, target);
+fn details(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>) {
+    let graph = snapshot.graph;
     let active = target == GraphTarget::active(&app.session);
-    input_parameters(app, ui, target, &snapshot, &graph.name, active);
+    input_parameters(app, ui, target, snapshot, &graph.name, active);
     if graph.function.is_none() {
         ports(app, ui, target, "graph-ports-in", tr("Inputs"), &snapshot.inputs);
         ports(app, ui, target, "graph-outputs", tr("Outputs"), &snapshot.outputs);
         parent_size(app, ui, target);
-        section_closed(ui, "graph-base-functions", tr("Graph base functions"), |ui| base_functions(app, ui, target, &graph));
+        section_closed(ui, "graph-base-functions", tr("Graph base functions"), |ui| base_functions(app, ui, target, graph));
     }
     section_closed(ui, "graph-origin", tr("Document"), |ui| {
         let path = app.session.open_packages().into_iter().find(|(id, ..)| *id == target.document).and_then(|(_, _, path, _)| path);
@@ -177,11 +216,11 @@ fn base_functions(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
         let label = param.label();
         ui.push_id((target, param), |ui| {
             super::caption::variable(ui, tr(label), false);
-            let key = ui.make_persistent_id(("graph-function", target, param));
+            let key = (target, materialcraft_engine::FunctionGraphTarget::GraphBase { parameter: param });
             let Some(function) = driver else {
                 if super::action_button(ui, tr("Create function from stored value")).show(ui).clicked() {
                     open_base_function(app, target, param);
-                    ui.data_mut(|data| data.remove::<String>(key));
+                    app.function_json.remove(&key);
                 }
                 return;
             };
@@ -189,31 +228,32 @@ fn base_functions(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
             if super::action_button(ui, tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).show(ui).clicked() {
                 open_base_function(app, target, param);
             }
-            let mut draft = ui.data(|data| data.get_temp::<String>(key)).unwrap_or_else(|| serde_json::to_string_pretty(function).unwrap_or_default());
             let name = format!("{} · {}", tr(label), tr("Function JSON"));
-            let field = TextField::new(name, Bind::bound(&mut draft)).lines(8).mono().show(ui);
-            if !field.events.is_empty() {
-                ui.data_mut(|data| data.insert_temp(key, draft.clone()));
-            }
-            Row::new().show(ui, |ui, _| {
-                if super::action_button(ui, tr("Apply")).show(ui).clicked() {
-                    match serde_json::from_str::<FunctionGraph>(&draft) {
-                        Ok(function) => {
-                            if app.run("graph.baseFunction", params(target, json!({"param":param,"function":function}))).is_some() {
-                                ui.data_mut(|data| data.remove::<String>(key));
-                            }
-                        }
-                        Err(error) => app.toast(format!("{} · {error}", tr("Bad function")), true),
-                    }
-                }
-                if Button::new(tr("Revert")).show(ui).clicked() {
-                    ui.data_mut(|data| data.remove::<String>(key));
-                }
-                if Button::new(tr("Remove function")).show(ui).clicked() {
-                    app.run("graph.baseFunction", params(target, json!({"param":param,"function":null})));
-                    ui.data_mut(|data| data.remove::<String>(key));
-                }
+            let draft = super::function_draft::edit(app, &key, function, |text| {
+                TextField::new(name, Bind::bound(text)).lines(8).mono().show(ui).events.value().is_some()
             });
+            let (mut apply, mut revert, mut remove) = (false, false, false);
+            Row::new().show(ui, |ui, _| {
+                apply = super::action_button(ui, tr("Apply")).show(ui).clicked();
+                revert = Button::new(tr("Revert")).show(ui).clicked();
+                remove = Button::new(tr("Remove function")).show(ui).clicked();
+            });
+            if apply {
+                match serde_json::from_str::<FunctionGraph>(&draft) {
+                    Ok(function) => {
+                        if app.run("graph.baseFunction", params(target, json!({"param":param,"function":function}))).is_some() {
+                            app.function_json.remove(&key);
+                        }
+                    }
+                    Err(error) => app.toast(format!("{} · {error}", tr("Bad function")), true),
+                }
+            }
+            if revert {
+                app.function_json.remove(&key);
+            }
+            if remove {
+                app.run("graph.baseFunction", params(target, json!({"param":param,"function":null})));
+            }
         });
     }
 }

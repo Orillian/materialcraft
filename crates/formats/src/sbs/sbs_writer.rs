@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 pub(super) struct SbsWriter {
+    pub(super) inline_icons: BTreeMap<String, std::ops::Range<usize>>,
     pub(super) last_uid: u64,
     pub(super) external_packages: BTreeMap<String, u64>,
 }
@@ -72,7 +73,7 @@ impl SbsWriter {
         if !graph.attributes.graph_type.is_empty() {
             let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&graph.attributes.graph_type));
         }
-        super::graph_attributes::write(out, graph);
+        super::graph_attributes::write(out, pkg, graph, self)?;
         super::port_metadata::write_entries(out, &graph.metadata, self);
 
         let mut node_uids: HashMap<NodeId, u64> = HashMap::new();

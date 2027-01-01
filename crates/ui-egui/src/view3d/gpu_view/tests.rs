@@ -74,6 +74,32 @@ fn hidden_3d_view_recovers_the_worker_viewport_without_publishing_its_frame() {
 }
 
 #[test]
+fn disabling_gpu_display_drops_a_late_viewport_while_an_export_stays_readable() {
+    let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+    let mut gpu = GpuView::new(&display).unwrap();
+    let mut viewport = GpuViewport::new(&display.device, &display.queue, gpu.health.clone());
+    let scene = FrameScene { scene: Arc::new(Scene::builtin("plane")), view: View3d::default(), label: "Plane".into() };
+    let light = Arc::new(Lighting::new("studio"));
+    let frame = viewport.render(&scene.scene, [None; 10], &light, &Settings::for_view(&scene.view), [16; 2]).unwrap();
+    let export = frame.clone();
+    let pixels = export.read_rgba8().unwrap();
+    let (send, result) = mpsc::channel();
+    gpu.pending = Some(Pending { key: 1, full: true, area: (16, 16), content: 1, renders: 0, result });
+    app.view3d.gpu = Some(gpu);
+
+    app.session.cook_resources.gpu_filters = false;
+    app.view3d.release_gpu();
+    send.send(Finished { viewport, frame: Ok(frame), scene, milliseconds: 1.0, summed: None, passes: 1 }).unwrap();
+    GpuView::collect(&mut app, &egui::Context::default(), 1, None);
+
+    let gpu = app.view3d.gpu.as_ref().unwrap();
+    assert!(!gpu.busy());
+    assert!(gpu.viewport.is_none() && gpu.texture().is_none());
+    assert_eq!(export.read_rgba8().unwrap(), pixels);
+}
+
+#[test]
 fn a_finished_frame_cannot_republish_a_relief_after_its_host_read_failed() {
     let Some((_adapter, display)) = crate::native_adapter_test(display) else { return };
 

@@ -4,7 +4,7 @@ use craft_texture::{Image, Kind};
 use materialcraft_nodes::atomic::MaterialInput;
 use wgpu::util::DeviceExt;
 
-use super::{RenderError, WORKGROUP_SIDE, map_kind::MapKind, missing_map::MissingMap, source::Source};
+use super::{RenderError, WORKGROUP_SIDE, map_kind::MapKind, map_pipelines::MapPipelines, missing_map::MissingMap, source::Source};
 use crate::compute::material_device::resident_plane;
 
 pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -86,7 +86,7 @@ impl MapTexture {
     pub fn new(
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::ComputePipeline,
+        pipelines: &mut MapPipelines,
         input: MaterialInput<'_>,
         slot: MapKind,
         reuse: Option<wgpu::Texture>,
@@ -109,7 +109,7 @@ impl MapTexture {
         let map = Self { source, size, kind, texture, view };
         if let MaterialInput::Device(image) = input {
             let (pixels, layout) = resident_plane(image, device)?;
-            unpack(device, encoder, pipeline, pixels, layout, &map, slot)?;
+            unpack(device, encoder, pipelines.get(device, slot), pixels, layout, &map, slot)?;
         }
         Some(map)
     }

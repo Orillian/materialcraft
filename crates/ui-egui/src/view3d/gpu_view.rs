@@ -154,7 +154,7 @@ impl GpuView {
         reading: impl FnOnce() -> bool,
     ) -> bool {
         // Another device frame reports back first and repaints when it does
-        if self.pending.is_some() {
+        if self.pending.is_some() || !self.memory_wait.is_waiting() {
             return false;
         }
 
@@ -194,24 +194,34 @@ impl GpuView {
     }
 
     fn poll(app: &mut MaterialCraftApp, target: Option<(&egui::Context, u64, Option<u64>)>) {
+        if !app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
+            return;
+        }
+
         let previous_renderer = super::renderer_label(app);
         let Some(gpu) = &mut app.view3d.gpu else { return };
         let Some(pending) = gpu.pending.take() else { return };
 
         match pending.result.try_recv() {
             Ok(mut finished) => {
+                // A late job must not restore textures on a disabled viewport
+                if !gpu.available() || !app.session.cook_resources.gpu_filters {
+                    app.view3d.path_progress = None;
+                    return;
+                }
+
                 let current =
                     target.is_some_and(|(_, wanted, moving_content)| pending.key == wanted || !pending.full && moving_content == Some(pending.content));
 
                 // A frame of another view still replaces an older picture when nothing was shown since it started
                 let newer = target.is_some() && finished.frame.is_ok() && app.view3d.renders == pending.renders;
-                let allowed = (current || newer) && !finished.scene.scene.host_copy_failed() && gpu.available() && app.session.cook_resources.gpu_filters;
+                let allowed = (current || newer) && !finished.scene.scene.host_copy_failed();
                 if !allowed || finished.frame.is_err() {
                     finished.viewport.clear_path();
                     app.view3d.path_progress = None;
                 }
 
-                gpu.viewport = Some(finished.viewport);
+                let viewport = gpu.viewport.insert(finished.viewport);
                 if let Some((ctx, ..)) = target.filter(|_| allowed) {
                     let frame = match finished.frame {
                         Ok(frame) => frame,
@@ -241,7 +251,12 @@ impl GpuView {
                     }
                     drop(renderer);
 
+                    let size = frame.size;
                     gpu.shown = Some(frame);
+                    if current && pending.full {
+                        viewport.release_oversized_frames(size);
+                    }
+
                     app.view3d.tex = None;
                     app.view3d.shown = None;
                     app.view3d.render_ms = finished.milliseconds;

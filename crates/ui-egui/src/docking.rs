@@ -566,9 +566,22 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
     let room = room.shrink2(vec2(margin, 0.0));
     Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
-        workspace(app, ui, body.clone(), env.tokens.color.surface.panel);
+        filled_room(ui, |ui| workspace(app, ui, body.clone(), env.tokens.color.surface.panel));
     });
     crate::graph::tabs::floating(app, ui, &body);
+}
+
+/// Lay out a dock surface inside its own room. Only the room's bounds contribute to the
+/// surrounding stack's size, so the stack can measure it without visiting its controls.
+pub(crate) fn filled_room(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let room = ui.available_rect_before_wrap();
+    if !room.is_finite() {
+        body(ui);
+    } else if craft_ui::runtime::measure::active(ui.ctx()) {
+        ui.advance_cursor_after_rect(room);
+    } else {
+        craft_ui::runtime::env::in_room(ui, room, body);
+    }
 }
 
 fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, panel: craft_theme::Rgba) {
@@ -797,6 +810,12 @@ impl DockPanels<Panel> for Panels<'_> {
         }
 
         Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
+            // Scrolling panels measure their contents inside the dock bounds
+            Panel::Graph | Panel::View3d | Panel::View2d | Panel::Explorer | Panel::Library | Panel::Properties
+                if craft_ui::runtime::measure::active(ui.ctx()) =>
+            {
+                ui.advance_cursor_after_rect(ui.available_rect_before_wrap());
+            }
             Panel::Graph => {
                 if let Some(id) = crate::graph::view_tabs::docked_id(app) {
                     crate::graph::tabs::canvas(app, ui, id);
@@ -817,13 +836,21 @@ impl DockPanels<Panel> for Panels<'_> {
 /// The splitter's generous drag target overlaps its neighbours. Give the collection its own
 /// clipped layer so a press on the edge of its scrollbar belongs to the collection. Keep the
 /// parent UI for command scope, focus, theme and accessibility.
-pub(crate) fn list_body<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+pub(crate) fn list_body<R: Default>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let measuring = craft_ui::runtime::measure::active(ui.ctx());
+
+    // The detached list fills the stack below its toolbar and never advances the parent's cursor
+    if measuring && room.is_finite() {
+        return R::default();
+    }
+
+    let rect = room.intersect(ui.clip_rect());
     let parent = ui.layer_id();
     let id = ui.scope_id().with("dock collection");
     let layer = egui::LayerId::new(parent.order, id);
-    if !rect.is_positive() || craft_ui::runtime::measure::active(ui.ctx()) {
-        // Keep the child scope and layer identical between measurement and painting
+    if !rect.is_positive() || measuring {
+        // Keep the same child scope for an unbounded measurement or a fully clipped list
         return contents(&mut ui.new_child(egui::UiBuilder::new().layer_id(layer)));
     }
 

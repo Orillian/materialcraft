@@ -4,6 +4,38 @@ use craft_texture::{Image, Kind, Limits, MAX_SIDE, linear_to_srgb, srgb_to_linea
 use materialcraft_nodes::BitmapColorSpace;
 
 const MAX_DECODE_BYTES: u64 = 1 << 30;
+pub(crate) const MAX_ICON_PIXELS: u64 = 1024 * 1024;
+const ICON_DECODE_BYTES: u64 = 32 << 20;
+const MAX_RASTER_SIDE: u32 = 2048;
+
+fn inline_png_side(bytes: &[u8]) -> Option<u32> {
+    let (width, height, _) = craft_image_codecs::png_probe::header_with_max_pixels(bytes, MAX_ICON_PIXELS).ok()?;
+    let side = width.max(height);
+    (side <= MAX_SIDE).then_some(side)
+}
+
+pub(crate) fn valid_inline_png(bytes: &[u8]) -> bool {
+    inline_png_side(bytes).is_some_and(|side| read_limited(bytes, side, ICON_DECODE_BYTES).is_ok())
+}
+
+/// Named rasters have their own side limit. Narrow inline PNGs can exceed it within the pixel budget.
+pub fn graph_icon_raster_side(bytes: &[u8]) -> u32 {
+    inline_png_side(bytes).unwrap_or_default().max(MAX_RASTER_SIDE)
+}
+
+pub(crate) fn valid_named_icon(resource: &materialcraft_core::Resource) -> bool {
+    let bytes = resource.bytes.as_slice();
+    match crate::resource_kind(&resource.file) {
+        crate::ResourceKind::Svg => is_svg(bytes) && decode_graph_icon(bytes).is_ok(),
+        crate::ResourceKind::Bitmap if !is_svg(bytes) => match craft_image_codecs::detect(bytes) {
+            None | Some(Format::Dds | Format::Hdr | Format::OpenExr | Format::Tga) => decode_graph_icon(bytes).is_ok(),
+
+            // The tile uses raster samples directly, without a full-size float plane
+            _ => read_limited(bytes, graph_icon_raster_side(bytes), ICON_DECODE_BYTES).is_ok(),
+        },
+        _ => false,
+    }
+}
 
 /// Decode image file bytes into a linear float image (8-bit color is sRGB-decoded; grayscale files stay grayscale)
 pub fn decode(bytes: &[u8], linear: bool) -> Result<Image> {
@@ -12,19 +44,35 @@ pub fn decode(bytes: &[u8], linear: bool) -> Result<Image> {
 
 /// Decode a bitmap using its file transfer or an explicit interpretation of its stored channels.
 pub fn decode_with_color_space(bytes: &[u8], space: BitmapColorSpace) -> Result<Image> {
+    decode_limited(bytes, space, MAX_SIDE, MAX_DECODE_BYTES)
+}
+
+/// A package icon can use any of the resource image formats. Limit its float plane and the
+/// decoder's working budget independently of the much larger limits for a material texture.
+pub fn decode_graph_icon(bytes: &[u8]) -> Result<Image> {
+    const MAX_FALLBACK_SIDE: u32 = 1024;
+    let side = match craft_image_codecs::detect(bytes) {
+        Some(Format::Png | Format::Hdr | Format::OpenExr) => graph_icon_raster_side(bytes),
+        _ => MAX_FALLBACK_SIDE,
+    };
+    decode_limited(bytes, BitmapColorSpace::Srgb, side, ICON_DECODE_BYTES)
+}
+
+fn decode_limited(bytes: &[u8], space: BitmapColorSpace, side: u32, budget: u64) -> Result<Image> {
     if bytes.starts_with(b"DDS ") {
-        return guard(|| crate::dds_image::decode(bytes, space == BitmapColorSpace::Linear), || FormatError::Image("DDS decoder failed".into()));
+        return guard(|| crate::dds_image::decode(bytes, space == BitmapColorSpace::Linear, side, budget), || FormatError::Image("DDS decoder failed".into()));
     }
 
     if is_svg(bytes) {
-        return guard(|| crate::svg::decode(bytes), || FormatError::Image("SVG decoder failed".into()));
+        return guard(|| crate::svg::decode_limited(bytes, side, budget), || FormatError::Image("SVG decoder failed".into()));
     }
 
-    let (format, decoded, limits) = read_pixels(bytes)?;
+    let (format, decoded, limits) = read_limited(bytes, side, budget)?;
     let (w, h) = decoded.dimensions();
-    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-        return Err(FormatError::Image(format!("{w}x{h} is outside 1..={MAX_SIDE} pixels")));
+    if w == 0 || h == 0 || w > side || h > side {
+        return Err(FormatError::Image(format!("{w}x{h} is outside 1..={side} pixels")));
     }
+
     let png = if space == BitmapColorSpace::FromFile && format == Format::Png { materialcraft_core::png_raster_info(bytes) } else { None };
     let stored = match space {
         BitmapColorSpace::Linear => true,
@@ -73,7 +121,11 @@ pub(crate) fn is_svg(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn read_pixels(bytes: &[u8]) -> Result<(Format, craft_image_codecs::Image, CodecLimits)> {
-    let limits = CodecLimits::new(MAX_SIDE, MAX_SIDE, u64::from(MAX_SIDE) * u64::from(MAX_SIDE), MAX_DECODE_BYTES);
+    read_limited(bytes, MAX_SIDE, MAX_DECODE_BYTES)
+}
+
+fn read_limited(bytes: &[u8], side: u32, budget: u64) -> Result<(Format, craft_image_codecs::Image, CodecLimits)> {
+    let limits = CodecLimits::new(side, side, u64::from(side) * u64::from(side), budget);
     let opts = DecodeOptions { limits, keep_orientation: true };
     let format = craft_image_codecs::detect(bytes).unwrap_or(Format::Tga);
     let failed = || FormatError::Image("the decoder failed on this file".into());

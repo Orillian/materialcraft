@@ -102,6 +102,12 @@ pub(crate) fn show(
         return;
     }
 
+    // Moving a bar never changes the viewport bounds
+    if measure::active(ui.ctx()) {
+        ui.advance_cursor_after_rect(room);
+        return;
+    }
+
     let tokens = &Env::of(ui).tokens;
     let side = tokens.size.control.sm + 2.0 * tokens.space.pad.control;
     let mut remaining = room;
@@ -134,7 +140,7 @@ pub(crate) fn show(
         }
     }
 
-    // The fixed row meets the canvas when the movable tools are elsewhere.
+    // The fixed row meets the canvas when the movable tools are elsewhere
     crate::toolbar::content_divider(ui, room.with_min_y(remaining.top()));
     if remaining.is_positive() {
         scene(app, &mut child(ui, remaining, "scene"));

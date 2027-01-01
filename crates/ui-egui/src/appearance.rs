@@ -31,14 +31,15 @@ fn app_sizes() -> &'static Arc<AppSizes> {
 }
 
 /// What MaterialCraft shows where the suite has chosen nothing: the ArtCraft theme in both slots, dark, compact.
-pub(crate) fn app_defaults() -> AppDefaults {
-    AppDefaults {
+pub(crate) fn app_defaults() -> &'static AppDefaults {
+    static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(|| AppDefaults {
         theme: ThemePair::same(theme(ARTCRAFT)),
         mode: ModeChoice::Dark,
         size: Size::Compact,
         sizes: AppSizes::clone(app_sizes()),
         set: ComponentSet::Creative,
-    }
+    });
+    &DEFAULTS
 }
 
 impl Brightness {
@@ -94,14 +95,14 @@ pub(crate) fn popup_frame(ui: &egui::Ui) -> egui::Frame {
 }
 
 fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
-    static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(app_defaults);
+    let defaults = app_defaults();
     let choice = &prefs.appearance;
-    let pair = choice.theme.as_ref().unwrap_or(&DEFAULTS.theme);
-    let mode = choice.mode.unwrap_or(DEFAULTS.mode);
-    // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
-    // app's own fallback mode.
+    let pair = choice.theme.as_ref().unwrap_or(&defaults.theme);
+    let mode = choice.mode.unwrap_or(defaults.mode);
+
+    // The system mode uses the app’s dark fallback
     let id = if mode == ModeChoice::Light { &pair.light } else { &pair.dark };
-    (id.clone(), mode, choice.size.unwrap_or(DEFAULTS.size))
+    (id.clone(), mode, choice.size.unwrap_or(defaults.size))
 }
 
 /// Dock bodies use the two bar surfaces for sections and tools. The outer shell keeps its window fill.

@@ -26,6 +26,8 @@ pub struct View2dState {
     pub(crate) viewport_side: Option<u32>,
     /// RGBA8 backing pixels at the native size of the last displayed source; none while the device draws it
     pub shown: Option<(u32, u32, Arc<Vec<u8>>)>,
+    /// The raster component that owns the host picture's base and detail textures in the UI context
+    pub(super) host_raster: Option<egui::Id>,
     /// The device image the window draws instead, with the settings it was drawn with, for an explicit readback
     pub(super) device_shown: Option<(Arc<MaterialImage>, View2d)>,
     /// Draws resident images on the window's own device; none without a native GPU window
@@ -164,6 +166,7 @@ impl Default for View2dState {
             viewport: egui::Rect::NOTHING,
             viewport_side: None,
             shown: None,
+            host_raster: None,
             device_shown: None,
             #[cfg(not(target_arch = "wasm32"))]
             suspended_preview: None,

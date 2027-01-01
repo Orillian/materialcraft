@@ -208,6 +208,76 @@ mod panel {
     }
 
     #[test]
+    fn both_layouts_request_a_packaged_function_icon() {
+        use materialcraft_engine::{
+            NodeLibrary, Session,
+            core::{Graph, Package, Resource, ResourceBytes},
+        };
+
+        let mut library = NodeLibrary::default();
+        let mut package = Package::new("Functions");
+        let mut graph = Graph::new("CustomFunction");
+        graph.function = Some(Default::default());
+        graph.icon = "preview".into();
+        package.graphs.push(graph);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([20, 40, 80])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        package.resources.push(Resource::new("preview", "preview.png", ResourceBytes::new(png.into_inner())));
+        library.packages.insert("sbs://custom.sbs".into(), Arc::new(package));
+        let session = Session::with_library(Package::new("Test"), Arc::new(library));
+        let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+        app.ui.library_search = "CustomFunction".into();
+        app.ui.library_show_other = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui), app);
+
+        for list in [false, true] {
+            h.state_mut().ui.prefs.library_list = list;
+            h.run_steps(3);
+
+            assert!(
+                h.state().library_tiles.pictures.iter().any(|(key, _)| matches!(key, LibraryThumb::Graph { graph, .. } if graph == "CustomFunction")),
+                "list={list}"
+            );
+        }
+    }
+
+    #[test]
+    fn library_selection_survives_an_external_filter_change() {
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut app = app();
+        app.ui.library_category = "Graph items".into();
+        app.ui.prefs.library_list = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(780.0, 420.0))
+            .with_pixels_per_point(1.0)
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app| show(app, ui), app);
+        h.run_steps(5);
+        let row = || By::new().role(egui::accesskit::Role::ListItem).label("Dot node");
+        let id = h.get(row()).accesskit_node().id();
+
+        h.get(row()).click();
+        h.run_steps(3);
+        assert_eq!(h.get(row()).accesskit_node().is_selected(), Some(true));
+        h.state_mut().ui.library_search = "node:blur".into();
+        h.run_steps(2);
+        assert!(h.query(row()).is_none());
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::ListItem, "Blur").is_some());
+        h.state_mut().ui.library_search.clear();
+        h.run_steps(3);
+        assert_eq!(h.get(row()).accesskit_node().id(), id);
+        assert_eq!(h.get(row()).accesskit_node().is_selected(), Some(true));
+    }
+
+    #[test]
     fn the_category_highlight_fills_the_same_row_as_hover_without_moving_it() {
         use egui::accesskit::Role;
         use egui_kittest::kittest::NodeT as _;
@@ -429,6 +499,26 @@ mod panel {
 
     /// The list view selects a row, stars it with the star button, adds it from its context menu, and the icon view
     /// marks the favourite.
+    #[test]
+    fn external_search_and_favorite_changes_reach_the_toolbar_without_pointer_input() {
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut h = harness();
+        h.state_mut().ui.library_selected = Some("node:blur".into());
+        h.state_mut().ui.library_search = "blur".into();
+        h.run_steps(3);
+        assert!(h.query_by_label("Add to favorites").is_some());
+        let search = h.get_by_label("Search the library");
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blur"));
+
+        h.state_mut().ui.library_favorites.push("node:blur".into());
+        h.state_mut().ui.library_search = "blu".into();
+        h.run_steps(2);
+        assert!(h.query_by_label("Remove from favorites").is_some());
+        let search = h.get_by_label("Search the library");
+        assert_eq!(search.accesskit_node().value().as_deref(), Some("blu"));
+    }
+
     #[test]
     fn the_list_view_selects_stars_and_adds() {
         let mut h = harness();

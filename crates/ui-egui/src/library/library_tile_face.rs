@@ -6,6 +6,7 @@ use craft_ui::primitives::{CachedTexture, Checker, ContentPainterCx, IconSpec, P
 use craft_ui::style::{DataColor, TypeRole, rgba_color};
 use egui::emath::GuiRounding as _;
 use egui::{CornerRadius, Rect, pos2, vec2};
+use std::sync::Arc;
 
 /// The width of the stripe along a cell's start edge.
 const STRIPE: f32 = 2.0;
@@ -22,7 +23,7 @@ const GLYPH_MARGIN_FRACTION: f32 = 0.15;
 /// What a Small or Tiny cell paints beside its picture.
 pub(super) struct LibraryTileFace {
     /// The entry's name.
-    pub(super) name: String,
+    pub(super) name: Arc<str>,
     /// The lines the name may take before it is cut: two in Small, one in Tiny.
     pub(super) lines: u8,
     /// Category stripe in themes that use one.
@@ -67,7 +68,7 @@ pub(super) fn paint(cx: &ContentPainterCx, rect: Rect, face: &LibraryTileFace, p
     }
 
     let wrap = if face.lines > 1 { Wrap::Clamp(face.lines) } else { Wrap::Elide };
-    let run = TextRun::new(face.name.as_str()).role(TypeRole::Label).wrap(wrap);
+    let run = TextRun::new(face.name.as_ref()).role(TypeRole::Label).wrap(wrap);
     let run = if face.hue.is_none() {
         let style = cx.style_cx();
         let text = &style.tokens.color.text;

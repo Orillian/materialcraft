@@ -121,7 +121,7 @@ pub(crate) fn sizes() -> &'static Arc<craft_theme::AppSizes> {
 fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     let defaults = super::app_defaults();
     let (mut theme, _) =
-        craft_theme::theme_for(&defaults.theme, level.mode(), &defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
+        craft_theme::theme_for(&defaults.theme, level.mode(), defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
     theme.id = super::theme(level.id());
     let pins = theme.pins.get_mut(level.mode());
     let palette::Palette { window, canvas, panel, raised, pressed, muted, text, accent, .. } = level.palette_for(accent);

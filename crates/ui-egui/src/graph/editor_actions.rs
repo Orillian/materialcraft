@@ -17,11 +17,12 @@ pub(crate) fn shortcut_enabled(app: &MaterialCraftApp, command: &str) -> bool {
     }
 }
 
-pub(crate) fn enabled(app: &MaterialCraftApp, command: &str) -> Option<bool> {
+pub(crate) fn enabled(app: &MaterialCraftApp, editor: EditorTarget, command: &str) -> Option<bool> {
     if command == "ui.graph.parent" {
         return Some(super::subgraph_navigation::can_return(app));
     }
-    match EditorTarget::resolve(app) {
+
+    match editor {
         EditorTarget::Function => crate::function::enabled(app, command),
         EditorTarget::Pattern => crate::pattern::enabled(app, command),
         EditorTarget::Material => None,

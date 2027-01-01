@@ -21,8 +21,8 @@ use craft_ui::docking::{SplitArea, SplitFramesCx as _};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{HoverTint, List, ListRow, RowInk, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::primitives::{ContentPainterCx, IconSpec, Priority, StrokeWidth, TextureState, ThumbPaint, ThumbRequest, Thumbnails};
-use craft_ui::runtime::env::{Env, ListItemMotion, with_values};
+use craft_ui::primitives::{CachedTexture, ContentPainterCx, IconSpec, StrokeWidth, TextureState, ThumbPaint, ThumbRequest, Thumbnails};
+use craft_ui::runtime::env::{Env, Label, ListItemMotion, with_values};
 use craft_ui::style::{DataColor, StyleCx, SurfaceKind, TokenGroup, rgba_color};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, CaptionType, GridZoom, PictureEdge, Tile, TileBadge, TileGrid, TileStatus};
@@ -36,8 +36,14 @@ use crate::function::library::FunctionLibraryDrag;
 use crate::graph::{LibraryDrag, NodePalette, NodeType};
 use crate::i18n::{tr, trf};
 use crate::state::LibraryIcons;
-use crate::thumbs::{LibraryThumb, Thumbs};
+use crate::thumbs::LibraryThumb;
 
+mod search_tools;
+use search_tools::SearchTools;
+mod tile_cache;
+pub(crate) use tile_cache::TileCache;
+mod tile_view;
+use tile_view::TileView;
 mod editor_strip;
 mod filter_rule;
 mod library_target;
@@ -233,7 +239,7 @@ const NAME_LINES: u8 = 2;
 const CAPTION: CaptionType = CaptionType::Body;
 
 /// The grid of library tiles, before its entries and events, with the picture size and captions for the chosen view.
-fn tile_grid<'a>(env: &Env, icons: LibraryIcons, labels: bool, size: egui::Vec2) -> TileGrid<'a, String> {
+fn tile_grid<'a>(env: &Env, icons: LibraryIcons, labels: bool, size: egui::Vec2) -> TileGrid<'a, Arc<str>> {
     // Zoom preserves fractional theme sizes and wide cells beyond the maximum thumbnail size
     let base = ThumbPoints::new(size.x.round() as u16);
     let graphite = crate::appearance::is_graphite(env);
@@ -241,7 +247,7 @@ fn tile_grid<'a>(env: &Env, icons: LibraryIcons, labels: bool, size: egui::Vec2)
     // The grid adds its own inset around bare pictures. Keep the full Tiny row as tall as List
     let height = if graphite && icons == LibraryIcons::Tiny { LIST_ROW - 2.0 * env.tokens.space.gap.tight } else { size.y };
 
-    let grid = TileGrid::<String>::new(tr("Library entries"))
+    let grid = TileGrid::<Arc<str>>::new(tr("Library entries"))
         .thumb_size(ThumbSize::Custom(base))
         .zoom(GridZoom::Fixed(f64::from(size.x / f32::from(base.get()))))
         .aspect(size.x / height.max(1.0));
@@ -254,7 +260,7 @@ fn asset_hover(env: &Env) -> egui::Color32 {
 }
 
 /// A gallery can show a tile on its own, without the grid applying its caption and edge.
-pub(crate) fn asset_tile<'a>(name: String) -> Tile<'a> {
+pub(crate) fn asset_tile<'a>(name: impl Into<Label>) -> Tile<'a> {
     Tile::new(name).flat_thumbnail().picture_edge(PictureEdge::Fill).name_lines(NAME_LINES).caption_type(CAPTION)
 }
 
@@ -370,8 +376,7 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                 let surface = if graphite { SurfaceKind::Panel } else { SurfaceKind::Canvas };
                 Stack::new().surface(surface).gap(Gap::None).show_at(ui, rect, |ui, _| match pane {
                     LibraryPane::Tree => {
-                        heading =
-                            crate::toolbar::section(ui, "Library folder tools").show(ui, |ui, _| tree_actions::toolbar_buttons(app, ui)).output.response.rect;
+                        heading = crate::toolbar::panel_header(ui, |ui| tree_actions::toolbar(app, ui));
 
                         // Widget IDs retain a debug description of every distinct filter revision
                         let version = egui::util::hash((
@@ -394,7 +399,7 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                         });
                     }
                     LibraryPane::Tiles => {
-                        search_bar(app, ui, target);
+                        crate::toolbar::panel_header(ui, |ui| search_bar(app, ui, target));
                         Stack::new()
                             .fill()
                             .show(ui, |ui, _| asset_pane(ui, ui.max_rect(), |ui| crate::docking::list_body(ui, |ui| items(app, ui, all, target))));
@@ -426,6 +431,25 @@ fn tools_width(tokens: &Tokens, buttons: u8) -> f32 {
 }
 
 fn search_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
+    let selected = app.ui.library_selected.as_ref();
+    let favorite = selected.is_some_and(|id| app.ui.library_favorites.contains(id));
+
+    // The filter automation hook must see every visible pass until its request closes
+    let request = app.hooks.library_filter.map(|open| (open, ui.ctx().cumulative_pass_nr()));
+    let version = egui::util::hash((
+        std::mem::discriminant(&target.canvas),
+        crate::i18n::lang(),
+        &app.ui.library_search,
+        (selected, favorite),
+        (app.ui.library_types, app.ui.library_show_missing, app.ui.library_show_other),
+        (app.ui.prefs.library_list, std::mem::discriminant(&app.ui.prefs.library_icons), app.ui.prefs.library_labels),
+        request,
+    ));
+    let tools = SearchTools { version, canvas: target.canvas, app };
+    craft_ui::contract::MemoView::new("library-search", tools, |tools, ui| search_controls(tools.app, ui, tools.canvas)).shown_out_of_view().show(ui);
+}
+
+fn search_controls(app: &mut MaterialCraftApp, ui: &mut Ui, canvas: LibraryCanvas) {
     let env = Env::of(ui);
     let tokens = &env.tokens;
     let width = ui.available_width() + tokens.stroke.thin;
@@ -436,7 +460,7 @@ fn search_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
     crate::toolbar::section(ui, "Library tools").rows(rows).pad(Pad::None).gap(Gap::None).show(ui, |ui, _| {
         let row = Row::new().fill_width().pad(Pad::Control).gap(Gap::Tight);
         let contents = |ui: &mut Ui, _: &mut craft_ui::contract::BodyCx<'_>| {
-            let hint = match target.canvas {
+            let hint = match canvas {
                 LibraryCanvas::Function => tr("Search functions"),
                 LibraryCanvas::Pattern => tr("Search FX-Map nodes"),
                 LibraryCanvas::Any | LibraryCanvas::Material | LibraryCanvas::View3d => tr("Search"),
@@ -755,7 +779,7 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
         Some((key, 0)) => list.reveal(key),
         Some((key, passes)) => {
             app.ui.library_reveal = Some((key, passes - 1));
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(craft_ui::runtime::egui::repaint::NEXT_FRAME);
             list
         }
         None => list,
@@ -835,7 +859,7 @@ pub(crate) struct LibraryRows {
     types: LibraryTypes,
     rules: Option<Vec<FilterRule>>,
     order: Vec<usize>,
-    at: HashMap<String, usize>,
+    at: HashMap<Arc<str>, usize>,
 }
 
 fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target: &LibraryTarget) -> Arc<LibraryRows> {
@@ -903,7 +927,7 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
 
     order.sort_by_cached_key(|&index| (translations.t(language, &entries[index].label).to_lowercase(), entries[index].id.as_str()));
 
-    let at = order.iter().enumerate().map(|(row, &index)| (entries[index].id.clone(), row)).collect();
+    let at = order.iter().enumerate().map(|(row, &index)| (Arc::from(entries[index].id.as_str()), row)).collect();
     let rows = Arc::new(LibraryRows {
         catalog: Arc::downgrade(entries),
         language,
@@ -933,23 +957,29 @@ impl<'a> EntryRows<'a> {
     fn get(&self, id: &str) -> Option<&'a LibraryEntry> {
         self.rows.at.get(id).map(|at| &self.entries[self.rows.order[*at]])
     }
+
+    // The collection asks for each visible key repeatedly during layout, input and paint
+    fn shared_key(&self, id: &str) -> Option<Arc<str>> {
+        self.rows.at.get_key_value(id).map(|(key, _)| Arc::clone(key))
+    }
 }
 
-impl DisplayOrder<String> for EntryRows<'_> {
+impl DisplayOrder<Arc<str>> for EntryRows<'_> {
     fn len(&self) -> usize {
         self.rows.order.len()
     }
 
-    fn key(&self, at: usize) -> String {
-        self.entries[self.rows.order[at]].id.clone()
+    fn key(&self, at: usize) -> Arc<str> {
+        let id = self.entries[self.rows.order[at]].id.as_str();
+        self.shared_key(id).unwrap_or_else(|| Arc::from(id))
     }
 
-    fn index_of(&self, key: &String) -> Option<usize> {
+    fn index_of(&self, key: &Arc<str>) -> Option<usize> {
         self.rows.at.get(key).copied()
     }
 }
 
-impl ItemSource<String> for EntryRows<'_> {}
+impl ItemSource<Arc<str>> for EntryRows<'_> {}
 
 /// What dragging `entry` from the library carries for the library canvases, when the open graph takes it.
 fn library_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<LibraryDrag> {
@@ -974,10 +1004,12 @@ pub(crate) fn function_payload(target: &LibraryTarget, entry: &LibraryEntry) -> 
 
 /// The picture of an entry: its cooked thumbnail through the library's store.
 struct Pictures<'a> {
-    thumbs: &'a Thumbs,
+    thumbs: &'a crate::thumbs::Thumbs,
+    store: Thumbnails<LibraryThumb>,
     ctx: egui::Context,
     source: crate::thumbs::LibrarySource,
     request: ThumbRequest,
+    visible: &'a std::cell::RefCell<Vec<(LibraryThumb, Option<CachedTexture>)>>,
 }
 
 /// Paints one entry's thumbnail in the rect it is given.
@@ -985,21 +1017,24 @@ type ThumbPainter = Box<dyn FnOnce(&ContentPainterCx, Rect)>;
 
 impl Pictures<'_> {
     /// Request only visible entries. The caller can use a cooked picture or its stand-in.
-    fn state(&self, entry: &LibraryEntry) -> Option<(Thumbnails<LibraryThumb>, TextureState)> {
+    fn state(&self, entry: &LibraryEntry) -> Option<TextureState> {
         let key = match &entry.item {
             LibraryItem::Node { def } if entry.missing.is_none() && def != "dot" => LibraryThumb::Node(def.clone()),
-            LibraryItem::Instance { package, graph } if entry.missing.is_none() => LibraryThumb::Graph { package: package.clone(), graph: graph.clone() },
+            LibraryItem::Instance { package, graph } | LibraryItem::FunctionInstance { package, graph } if entry.missing.is_none() => {
+                LibraryThumb::Graph { package: package.clone(), graph: graph.clone() }
+            }
             LibraryItem::Environment { file } => LibraryThumb::Environment(file.clone()),
             _ => return None,
         };
-        let store = self.thumbs.library_thumbs(&self.ctx);
-        let state = store.state(&self.ctx, &self.source, &key, &self.request, Priority::VISIBLE);
-        Some((store, state))
+        let state = self.thumbs.library_picture(&self.ctx, &self.store, &self.source, &key, &self.request);
+        self.visible.borrow_mut().push((key, state.shown()));
+        Some(state)
     }
 
     fn of(&self, entry: &LibraryEntry) -> Option<ThumbPainter> {
-        let (store, state) = self.state(entry)?;
+        let state = self.state(entry)?;
         state.shown()?;
+        let store = self.store.clone();
         Some(Box::new(move |cx, rect| {
             store.paint(cx, rect, &state, &ThumbPaint::default());
         }))
@@ -1008,12 +1043,18 @@ impl Pictures<'_> {
 
 /// The tooltip of an entry: its name, category and description, then why the open graph can't take it.
 fn entry_tooltip(target: &LibraryTarget, entry: &LibraryEntry) -> String {
-    let mut tip = format!("{}\n{}", entry.label, tr(&entry.category));
-    if !entry.description.is_empty() {
-        tip.push_str(&format!("\n\n{}", entry.description));
-    }
-    if let Some(reason) = target.refusal(entry).or_else(|| entry.warning.clone()) {
-        tip.push_str(&format!("\n\n{reason}"));
+    let category = tr(&entry.category);
+    let description = (!entry.description.is_empty()).then_some(entry.description.as_str());
+    let reason = target.refusal(entry).or(entry.warning.as_deref());
+    let paragraphs = [description, reason].into_iter().flatten();
+    let extra = paragraphs.clone().map(|text| "\n\n".len() + text.len()).sum::<usize>();
+    let mut tip = String::with_capacity(entry.label.len() + 1 + category.len() + extra);
+    tip.push_str(&entry.label);
+    tip.push('\n');
+    tip.push_str(category);
+    for text in paragraphs {
+        tip.push_str("\n\n");
+        tip.push_str(text);
     }
     tip
 }
@@ -1022,7 +1063,7 @@ fn entry_tooltip(target: &LibraryTarget, entry: &LibraryEntry) -> String {
 fn entry_events<E>(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
-    out: craft_ui::contract::CollectionResponse<String, E>,
+    out: craft_ui::contract::CollectionResponse<Arc<str>, E>,
     rows: &EntryRows<'_>,
     target: &LibraryTarget,
 ) -> (Option<LibraryEntry>, Option<String>) {
@@ -1032,16 +1073,16 @@ fn entry_events<E>(
         match event {
             CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(id) = keys.last() {
-                    app.ui.library_selected = Some(id.clone());
+                    app.ui.library_selected = Some(id.to_string());
                 }
             }
-            CollectionEvent::ContextMenu(request) => app.ui.library_selected = Some(request.key),
+            CollectionEvent::ContextMenu(request) => app.ui.library_selected = Some(request.key.to_string()),
             CollectionEvent::Activate(id) => add = rows.get(&id).filter(|entry| target.takes(entry)).map(|entry| (*entry).clone()),
             _ => {}
         }
     }
 
-    let menu_key = out.menu.as_ref().map(|request| request.key.as_str());
+    let menu_key = out.menu.as_ref().map(|request| request.key.as_ref());
     let (picked, favorite) = entry_menu(app, ui, &out.response, menu_key, rows, target);
     (add.or(picked), favorite)
 }
@@ -1080,10 +1121,72 @@ fn entry_menu(
     (add, favorite)
 }
 
-/// Draw matching entries and dispatch compatible additions or favorite changes.
 fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry>>, target: &Arc<LibraryTarget>) {
     let order = visible(app, entries, target);
-    let rows = EntryRows { entries, rows: &order };
+    let ctx = ui.ctx();
+    let (icons, labels, list) = (app.ui.prefs.library_icons, app.ui.prefs.library_labels, app.ui.prefs.library_list);
+    let env = Env::of(ui);
+    let side = if list { LIST_ROW } else { picture_size(icons, labels, env.tokens.size.thumb.lg).y };
+
+    // Shortcuts and the Library share one request size, including on a replay
+    let request = app.thumbs.library_request(ctx, side);
+    let frame = ctx.cumulative_frame_nr();
+    let cache = &mut app.library_tiles;
+    let space = ui.available_size();
+    let layout = egui::util::hash((
+        std::mem::discriminant(&icons),
+        labels,
+        list,
+        request.side,
+        request.pixels_per_point.to_bits(),
+        space.x.to_bits(),
+        space.y.to_bits(),
+    ));
+    if cache.order.as_ptr() != Arc::as_ptr(&order) || cache.layout != layout || frame.saturating_sub(cache.last_frame) > 1 {
+        // Discard old requests before a smaller grid changes tile sizes
+        cache.pictures.clear();
+        cache.order = Arc::downgrade(&order);
+        cache.layout = layout;
+        cache.revision = cache.revision.wrapping_add(1);
+    } else if !cache.pictures.is_empty() {
+        let store = app.thumbs.library_thumbs(ctx);
+        let source = app.thumbs.library_source(&app.session.library);
+
+        // Invalidate the view on upload or eviction
+        if cache.pictures.iter().any(|(key, shown)| app.thumbs.library_picture(ctx, &store, &source, key, &request).shown() != *shown) {
+            cache.revision = cache.revision.wrapping_add(1);
+        }
+    }
+    cache.last_frame = frame;
+    let version = egui::util::hash((
+        cache.revision,
+        target.tile_version(),
+        &app.ui.library_selected,
+        &app.ui.library_favorites,
+        app.ui.library_user.get(&order.category).is_some_and(|item| !item.is_filter()),
+        !list
+            && cache.grid.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+            && crate::appearance::is_graphite(&env)
+            && crate::docking::title_controls::keyboard_navigation(ctx),
+    ));
+    let view = TileView { version, order: &order, entries, target, app, request };
+    craft_ui::contract::MemoView::new("library-entries", view, |view, ui| {
+        draw_items(view.app, ui, view.entries, view.target, view.order, view.request);
+    })
+    .shown_out_of_view()
+    .show(ui);
+}
+
+/// Draw matching entries and dispatch compatible additions or favorite changes.
+fn draw_items(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    entries: &Arc<Vec<LibraryEntry>>,
+    target: &Arc<LibraryTarget>,
+    order: &LibraryRows,
+    request: ThumbRequest,
+) {
+    let rows = EntryRows { entries, rows: order };
     let empty = match app.ui.library_category.as_str() {
         FAVORITES if app.ui.library_search.trim().is_empty() => tr("Select an entry and click the star to add it to Favorites"),
         category if app.ui.library_search.trim().is_empty() && app.ui.library_user.get(category).is_some_and(|item| !item.is_filter()) => {
@@ -1098,15 +1201,23 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
-    let (nodes, categories) = (NodePalette::from_style(&cx), cx.token_group::<CategoryColors>());
     let graphite = crate::appearance::is_graphite(&env);
 
-    // Request the displayed height even when a label widens the cell
-    let picture_side = if app.ui.prefs.library_list { LIST_ROW } else { size.y };
-    let request = ThumbRequest::for_cell(picture_side, ctx.pixels_per_point());
-    let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
-    let current = app.ui.library_selected.as_ref().filter(|id| rows.index_of(id).is_some());
-    let selection = current.map_or_else(Selection::default, |id| Selection::single(id.clone()));
+    let visible = std::cell::RefCell::new(Vec::new());
+    let pictures = Pictures {
+        thumbs: &app.thumbs,
+        store: app.thumbs.library_thumbs(&ctx),
+        ctx: ctx.clone(),
+        source: app.thumbs.library_source(&app.session.library),
+        request,
+        visible: &visible,
+    };
+    let current = app.ui.library_selected.as_deref().and_then(|id| rows.shared_key(id));
+    let selection = current.map_or_else(Selection::default, Selection::single);
+
+    // Graphite omits the stripes, and a filtered view may only need one palette
+    let nodes = std::cell::LazyCell::new(|| NodePalette::from_style(&cx));
+    let categories = std::cell::LazyCell::new(|| cx.token_group::<CategoryColors>());
     let hue = |entry: &LibraryEntry| match &entry.item {
         LibraryItem::Node { def } if entry.missing.is_none() => nodes.tone(NodeType::Material(def)),
         _ => categories.of(&entry.category),
@@ -1114,11 +1225,13 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
 
     let (for_canvas, for_function) = (entries.clone(), entries.clone());
     let (canvas_target, function_target) = (target.clone(), target.clone());
-    let library_drag =
-        move |drag: &ListDrag<String>| for_canvas.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| library_payload(&canvas_target, entry));
-    let function_drag =
-        move |drag: &ListDrag<String>| for_function.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| function_payload(&function_target, entry));
-    let environment_drag = |drag: &ListDrag<String>| {
+    let library_drag = move |drag: &ListDrag<Arc<str>>| {
+        for_canvas.iter().find(|entry| entry.id == drag.grabbed.as_ref()).and_then(|entry| library_payload(&canvas_target, entry))
+    };
+    let function_drag = move |drag: &ListDrag<Arc<str>>| {
+        for_function.iter().find(|entry| entry.id == drag.grabbed.as_ref()).and_then(|entry| function_payload(&function_target, entry))
+    };
+    let environment_drag = |drag: &ListDrag<Arc<str>>| {
         let (_, file) = materialcraft_engine::geom::view::environment_asset(drag.grabbed.strip_prefix("environment:")?)?;
         Some(crate::view3d::EnvironmentDrag(file))
     };
@@ -1127,7 +1240,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let mut focus = Rect::NOTHING;
 
     let (add, favorite) = if app.ui.prefs.library_list {
-        let out = List::<String>::new(tr("Library entries"))
+        let out = List::<Arc<str>>::new(tr("Library entries"))
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .activate(ActivateOn::DoubleClick)
@@ -1137,7 +1250,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             .drag_payload(environment_drag)
             .show_items(ui, &rows, &mut |id, _| {
                 let Some(entry) = rows.get(id) else { return ListRow::new("") };
-                let mut row = ListRow::new(entry.label.clone()).tooltip(entry_tooltip(target, entry));
+                let mut row = ListRow::new(Arc::<str>::from(entry.label.as_str())).tooltip(entry_tooltip(target, entry));
                 let picture = pictures.of(entry);
                 if graphite {
                     let icon = entry_icon(entry);
@@ -1169,7 +1282,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 }
 
                 if let Some(warning) = &entry.warning {
-                    row = row.trailing_icon(IconId::new("mc-warning"), warning.clone()).trailing_tone(Tone::Warn);
+                    row = row.trailing_icon(IconId::new("mc-warning"), Arc::<str>::from(warning.as_str())).trailing_tone(Tone::Warn);
                 }
                 row
             });
@@ -1192,9 +1305,10 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     focus = item.rect;
                 }
                 let tint = (!graphite).then(|| DataColor::new(rgba_color(hue(entry))));
+                let label = Arc::<str>::from(entry.label.as_str());
                 let tile = match tint {
-                    Some(color) => Tile::new(entry.label.clone()).hue(color),
-                    None => asset_tile(entry.label.clone()),
+                    Some(color) => Tile::new(Arc::clone(&label)).hue(color),
+                    None => asset_tile(Arc::clone(&label)),
                 }
                 .tooltip(entry_tooltip(target, entry));
                 let dimmed = !target.takes(entry);
@@ -1205,11 +1319,11 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     } else {
                         f32::from(u8::from(item.row.selected))
                     };
-                    let face = library_tile_face::LibraryTileFace { name: entry.label.clone(), lines, hue: tint, icon: entry_icon(entry), dimmed, selection };
+                    let face = library_tile_face::LibraryTileFace { name: label, lines, hue: tint, icon: entry_icon(entry), dimmed, selection };
                     let picture = pictures.of(entry);
                     tile.plateless().thumb(ThumbAspect::of_size(size.x, size.y), move |cx, rect| library_tile_face::paint(cx, rect, &face, picture))
                 } else if graphite {
-                    let texture = pictures.state(entry).and_then(|(_, state)| state.shown());
+                    let texture = pictures.state(entry).and_then(|state| state.shown());
                     let icon = entry_icon(entry);
                     tile.thumb(ThumbAspect::SQUARE, move |cx, rect| library_tile_face::square(cx, rect, texture, icon, compact, dimmed))
                 } else {
@@ -1237,12 +1351,15 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 }
 
                 match &entry.warning {
-                    Some(warning) => tile.status(TileStatus::Offline(Some(warning.clone().into()))),
+                    Some(warning) => tile.status(TileStatus::Offline(Some(Arc::<str>::from(warning.as_str()).into()))),
                     None => tile,
                 }
             });
 
         let opener = &out.response.response;
+        if !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx()) {
+            app.library_tiles.grid = Some(opener.id);
+        }
 
         // The grid itself receives the kit's focus ring. Indicate the item Enter will activate
         if focus.is_positive() && opener.has_focus() {
@@ -1258,6 +1375,9 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         entry_events(app, ui, out.response, &rows, target)
     };
 
+    if !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx()) {
+        app.library_tiles.pictures = visible.into_inner();
+    }
     if let Some(id) = favorite {
         toggle_favorite(app, &id);
     }

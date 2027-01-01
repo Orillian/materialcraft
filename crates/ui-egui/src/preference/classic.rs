@@ -178,11 +178,19 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
         let stack = if graphite { dialog::inset_sides() } else { Stack::new() };
         let mut divider = None;
         let body = stack.fill().show(ui, |ui, _| {
+            // The page fills the room left by search and the footer, with its own scrolling settings
+            let room = ui.available_rect_before_wrap();
+            let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
+            if measuring && room.is_finite() {
+                ui.expand_to_include_rect(room);
+                return;
+            }
+
             // Classic puts its search field inside the page when it has no header slot
             let search_height = if search.is_some() { 0.0 } else { StyleCx::of_env(ui.ctx(), &env).control().height + env.tokens.space.gap.row };
             model.page_height = (ui.available_height() - search_height).max(0.0);
 
-            let first = (graphite && !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx())).then(|| ui.painter().add(Shape::Noop));
+            let first = (graphite && !measuring).then(|| ui.painter().add(Shape::Noop));
             let page = PreferencesPage::new(Bind::bound(state)).layout(PreferencesLayout::Classic);
             let align = |values: &mut craft_ui::runtime::env::AppValues| {
                 values.set(CaptionAlign::Start);
@@ -306,9 +314,79 @@ mod tests {
                 MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
                 craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
             })
-            .build_ui_state(|ui, app| super::super::show(app, ui), app);
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    if app.ui.windows.preferences {
+                        super::super::show(app, ui);
+                    }
+                },
+                app,
+            );
         harness.run_steps(4);
         harness
+    }
+
+    #[test]
+    fn cancelling_preferences_discards_the_staged_brightness() {
+        let mut harness = preferences("general");
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::ComboBox, "Brightness").value().unwrap();
+        let original = shown(&harness);
+        let other = crate::appearance::brightness_labels().into_iter().find(|name| *name != original).unwrap();
+        harness.get_by_role_and_label(Role::ComboBox, "Brightness").click();
+        harness.run_steps(4);
+        harness.get_by_role_and_label(Role::ListBoxOption, other).click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), other);
+
+        harness.get_by_role_and_label(Role::Button, "Cancel").click();
+        harness.run_steps(4);
+        assert!(!harness.state().ui.windows.preferences);
+        harness.state_mut().ui.windows.preferences = true;
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+    }
+
+    #[test]
+    fn idle_general_sliders_accept_a_drag_and_follow_reset() {
+        use egui_kittest::kittest::NodeT as _;
+
+        let mut harness = preferences("general");
+        let name = "Undo history (steps)";
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, name).accesskit_node().numeric_value().unwrap();
+        let original = shown(&harness);
+        let track = harness.get_by_role_and_label(Role::Slider, name).rect();
+        let start = track.center();
+        let end = start + egui::vec2(track.width() * 0.25, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        harness.hover_at(start);
+        harness.step();
+        harness.event(button(start, true));
+        harness.step();
+        harness.hover_at(end);
+        harness.step();
+        harness.event(button(end, false));
+        harness.run_steps(4);
+
+        let staged = harness.state().ui.preferences.draft.as_ref().unwrap().prefs.history.undo_limit;
+        assert!(shown(&harness) > original);
+        assert_eq!(shown(&harness), f64::from(staged));
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
+
+        harness.get_by_role_and_label(Role::Button, "Reset Section").click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+
+        harness.get_by_role_and_label(Role::TextInput, "Search settings").click();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("Undo history".into()));
+        harness.run_steps(4);
+        assert!(harness.query_by_role_and_label(Role::ComboBox, "Language").is_none());
+        harness.get_by_role_and_label(Role::Slider, name).focus();
+        harness.run_steps(3);
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_steps(3);
+        assert!(shown(&harness) > original);
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
     }
 
     #[test]

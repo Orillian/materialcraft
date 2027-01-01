@@ -1,6 +1,8 @@
 //! Ordered text and resource references on packages, graphs and graph ports.
 #[path = "metadata_field_edit.rs"]
 mod metadata_field_edit;
+mod metadata_tables;
+pub(crate) use metadata_tables::MetadataTables;
 mod owner;
 #[cfg(test)]
 mod tests;
@@ -22,7 +24,7 @@ use materialcraft_engine::core::{MetadataEntry, MetadataKind};
 use metadata_field_edit::MetadataFieldEdit;
 pub(in crate::properties) use owner::Owner;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct TableState {
     keys: Vec<usize>,
     next: usize,
@@ -36,7 +38,9 @@ pub(in crate::properties) fn section(app: &mut MaterialCraftApp, ui: &mut Ui, ow
         Owner::Package(_) => ("package-metadata", "Metadata"),
     };
     let scope = ui.make_persistent_id(("metadata", owner));
-    let mut state = ui.data_mut(|data| data.remove_temp::<TableState>(scope)).unwrap_or_default();
+    let document = owner.document();
+    let generation = app.session.document_generation(document);
+    let mut state = app.metadata_tables.0.remove(&scope).map(|(_, _, state)| state).unwrap_or_default();
     if let Owner::Port(target, node) = owner {
         state.keys = std::mem::take(&mut app.node_controls.entry((target, node)).or_default().metadata_keys);
     }
@@ -50,7 +54,13 @@ pub(in crate::properties) fn section(app: &mut MaterialCraftApp, ui: &mut Ui, ow
     if let Owner::Port(target, node) = owner {
         app.node_controls.entry((target, node)).or_default().metadata_keys = std::mem::take(&mut state.keys);
     }
-    ui.data_mut(|data| data.insert_temp(scope, state));
+
+    // Keep the sequence even after deleting the last row so its editor is never reused
+    if (state.next != 0 || state.focus.is_some())
+        && let Some(generation) = generation
+    {
+        app.metadata_tables.0.insert(scope, (document, generation, state));
+    }
 }
 
 fn focus_key(response: &egui::Response) -> bool {

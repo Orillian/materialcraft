@@ -114,6 +114,7 @@ fn paint_badges(
     let side = tokens.size.control.sm * zoom;
     let size = tokens.size.icon.sm * zoom;
     let radius = side * 0.5;
+
     // Withhold the text during a press, including the tooltip's exit fade
     let pressed = ui.input(|i| i.pointer.any_down());
     let pointer = ui.ctx().pointer_hover_pos().filter(|at| !pressed && painter.clip_rect().contains(*at));

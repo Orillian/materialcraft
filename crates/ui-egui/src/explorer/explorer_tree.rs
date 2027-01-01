@@ -1,20 +1,21 @@
+mod tree_view;
+
 use super::{
-    ExplorerState, ExplorerTarget, context_menu,
-    graph_warnings::GraphWarnings,
+    ExplorerState, ExplorerTarget, WarningCache,
     read_only_package::{READ_ONLY_HINT, ReadOnlyPackage},
+    row_inputs::RowInputs,
 };
 use crate::{
     MaterialCraftApp,
     graph_drag_payload::GraphDragPayload,
     i18n::{tr, trf},
 };
-use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
+use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, SelectionChange};
 use craft_theme::variant::Tone;
 use craft_ui::{
-    contract::{Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode},
-    list::{List, ListRow},
+    contract::{CollectionEvent, DropAt, LeadSource, Props as _},
+    list::ListRow,
     primitives::IconSpec,
-    runtime::env::Env,
 };
 use egui::Ui;
 use materialcraft_engine::{
@@ -23,7 +24,10 @@ use materialcraft_engine::{
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// What one pass of the tree asks the Explorer to do once the list has been shown.
@@ -64,8 +68,11 @@ struct Row {
     modified: bool,
 }
 
-/// The rows of every open package, in display order; rebuilt each pass from the session.
+/// The rows of every open package, in display order. Only a visible tree keeps the previous pass.
 struct ExplorerRows {
+    revision: u64,
+    inputs: RowInputs,
+    branches: std::sync::OnceLock<Vec<crate::sidebar::Branch>>,
     rows: Vec<Row>,
     /// Each row's place in `rows`, so drawing a row finds it without a scan.
     index: HashMap<ExplorerTarget, usize>,
@@ -89,12 +96,32 @@ pub(crate) fn package_row_name(package: &materialcraft_engine::core::Package, pa
 }
 
 impl ExplorerRows {
-    fn new(session: &Session, closed: &HashSet<ExplorerTarget>, ctx: &egui::Context, preview_ready: bool) -> Self {
+    fn shared(session: &Session, closed: &HashSet<ExplorerTarget>, ctx: &egui::Context, preview_ready: bool, warnings: &mut WarningCache) -> Arc<Self> {
+        type LastTree = egui::cache::FramePublisher<(), Arc<ExplorerRows>>;
+
+        let packages = session.open_packages();
+        let metadata = RowInputs::metadata(session, &packages, preview_ready);
+        let previous = ctx.memory_mut(|memory| memory.caches.cache::<LastTree>().get(&()).cloned());
+        let rows = previous.filter(|rows| rows.inputs.matches(session, &packages, metadata, closed)).unwrap_or_else(|| {
+            let inputs = RowInputs::capture(session, &packages, metadata, closed);
+            Arc::new(Self::build(session, packages, closed, warnings, preview_ready, inputs))
+        });
+        ctx.memory_mut(|memory| memory.caches.cache::<LastTree>().set((), Arc::clone(&rows)));
+        rows
+    }
+
+    fn build(
+        session: &Session,
+        packages: Vec<super::row_inputs::OpenPackage<'_>>,
+        closed: &HashSet<ExplorerTarget>,
+        warnings: &mut WarningCache,
+        preview_ready: bool,
+        inputs: RowInputs,
+    ) -> Self {
         let mut rows = Vec::new();
         let mut graph_paths = HashMap::new();
-        let cache_id = list_id().with("graph-warnings");
-        let mut cache = ctx.data_mut(|data| data.remove_temp::<HashMap<ExplorerTarget, GraphWarnings>>(cache_id)).unwrap_or_default();
-        for (document, package, path, modified) in session.open_packages() {
+        let cache = warnings.for_session(session);
+        for (document, package, path, modified) in packages {
             let mut warnings = Vec::with_capacity(package.graphs.len());
             let mut package_warnings = Vec::new();
             for (index, graph) in package.graphs.iter().enumerate() {
@@ -126,10 +153,13 @@ impl ExplorerRows {
         }
 
         cache.retain(|target, _| graph_paths.contains_key(target));
-        ctx.data_mut(|data| data.insert_temp(cache_id, cache));
 
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
-        ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
+
+        // A retained view can outlive a hidden tree, so an allocation address cannot identify this row set
+        static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+        let revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
+        ExplorerRows { revision, inputs, branches: Default::default(), rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
     fn row(&self, session: &Session, at: usize, ctx: &egui::Context, graphite: bool) -> ListRow<'static> {
@@ -333,11 +363,6 @@ pub(super) fn list_id() -> egui::Id {
     egui::Id::NULL.with("materialcraft.explorer.tree")
 }
 
-/// Whether a drop can land on the row: packages and folders take drops.
-fn takes_drops(target: &ExplorerTarget) -> bool {
-    matches!(target, ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. })
-}
-
 /// Shows the open packages as one tree list and reports what the user did.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
@@ -359,53 +384,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         settle(ui.ctx(), Some(list_id()), &intents);
     }
 
-    let list = {
-        let session = &app.session;
-        let state = &app.ui.explorer;
-        let rows = ExplorerRows::new(session, &state.closed, ui.ctx(), crate::cook::preview_ready(app));
-
-        // Highlight the open graph until the user picks a row
-        let selected = state.selected.clone().or_else(|| {
-            let open = ExplorerTarget::Graph { document: session.document_id, index: session.graph };
-            rows.index.contains_key(&open).then_some(open)
-        });
-        let mut selection = selected.map_or_else(Selection::default, Selection::single);
-        let paths = Arc::clone(&rows.graph_paths);
-        let ctx = ui.ctx().clone();
-        let list = List::<ExplorerTarget>::new(tr("Explorer"))
-            .id(list_id())
-            .select(SelectMode::Single)
-            .tree(true)
-            .rename(true)
-            .deletable(true)
-            .hover_keys(HoverKeys::ALL)
-            .can_rename(|key| match key {
-                ExplorerTarget::Graph { .. } => true,
-                ExplorerTarget::Folder { .. } => !key.is_resources_root(),
-                _ => false,
-            })
-            .drag_payload(move |drag: &ListDrag<ExplorerTarget>| match &drag.grabbed {
-                ExplorerTarget::Graph { document, .. } => paths.get(&drag.grabbed).map(|name| GraphDragPayload { document: *document, name: name.clone() }),
-                _ => None,
-            })
-            .drag_payload(|drag: &ListDrag<ExplorerTarget>| match &drag.grabbed {
-                ExplorerTarget::Folder { .. } if !drag.grabbed.is_resources_root() => Some(drag.grabbed.clone()),
-                ExplorerTarget::Resource { .. } => Some(drag.grabbed.clone()),
-                _ => None,
-            })
-            .takes_drop(DropKind::new(DropPlace::Onto, |payload: &GraphDragPayload, at: &DropAt<ExplorerTarget>| {
-                matches!(at, DropAt::Onto(target) if takes_drops(target) && !target.is_resources() && target.document() == payload.document)
-            }))
-            .takes_drop(DropKind::new(DropPlace::Onto, |payload: &ExplorerTarget, at: &DropAt<ExplorerTarget>| {
-                matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
-            }))
-            .selection(Bind::bound(&mut selection));
-        let graphite = crate::appearance::is_graphite(&Env::of(ui));
-        crate::sidebar::tree(ui, list, &rows, |at| rows.row(session, at, &ctx, graphite))
-    };
+    let rows = ExplorerRows::shared(&app.session, &app.ui.explorer.closed, ui.ctx(), crate::cook::preview_ready(app), &mut app.explorer_warnings);
+    let events = tree_view::show(app, ui, &rows);
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
-    for event in list.events {
+    for event in events {
         match event {
             CollectionEvent::Picked { key, .. } => pick(state, &mut out, key),
             CollectionEvent::Selection { change, by, .. } => {
@@ -428,7 +411,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
 
-                // Enter also inspects images. Activating a mesh still opens it in the 3D view
+                // Enter inspects images and opens meshes in the 3D view
                 ExplorerTarget::Resource { document, ref name } => {
                     if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
                         out.action = Some((target, "view.3d.useResource"));
@@ -474,18 +457,94 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         }
     }
 
-    // Menu::context needs the request on every pass while the menu is open
-    if let Some(request) = &list.menu {
-        let target = &request.key;
-        context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, ui.ctx(), target.document()));
-    }
-
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repaint_reuses_the_explorer_tree_while_rename_history_and_save_refresh_it() {
+        use serde_json::json;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let mut warnings = WarningCache::default();
+        let mut tree = |app: &MaterialCraftApp| ExplorerRows::shared(&app.session, &app.ui.explorer.closed, &ctx, false, &mut warnings);
+        let target = ExplorerTarget::Graph { document: app.session.document_id, index: app.session.graph };
+        let first = tree(&app);
+        app.ui.explorer.selected = Some(target.clone());
+        assert!(Arc::ptr_eq(&first, &tree(&app)), "selection is separate from the row descriptions");
+
+        let original = first.rows[first.index[&target]].name.clone();
+        app.run("graph.rename", json!({"graph":0,"name":"Renamed"})).unwrap();
+        for (action, label) in [(None, "Renamed"), (Some("edit.undo"), original.as_str()), (Some("edit.redo"), "Renamed")] {
+            if let Some(action) = action {
+                app.run(action, json!({})).unwrap();
+            }
+            let rows = tree(&app);
+            assert_eq!(rows.rows[rows.index[&target]].name, label);
+            assert_eq!(rows.graph_paths[&target], app.session.graph().unwrap().sbs_path());
+            assert_eq!(rows.rows[0].modified, app.session.modified);
+        }
+
+        app.session.path = Some("Project.mcraft".into());
+        app.session.mark_saved();
+        let rows = tree(&app);
+        assert_eq!(rows.rows[0].name, "Project.mcraft");
+        assert!(!rows.rows[0].modified);
+    }
+
+    #[test]
+    fn the_tree_releases_hidden_rows_and_does_not_keep_a_session_alive() {
+        let ctx = egui::Context::default();
+        let session = materialcraft_engine::new_session();
+        let other = Session::new(session.pkg.clone());
+        let owner = Arc::downgrade(&session.cache);
+        let mut warnings = WarningCache::default();
+        let first = ExplorerRows::shared(&session, &HashSet::new(), &ctx, false, &mut warnings);
+        drop(session);
+        assert!(owner.upgrade().is_none());
+
+        let second = ExplorerRows::shared(&other, &HashSet::new(), &ctx, false, &mut warnings);
+        assert!(!Arc::ptr_eq(&first, &second), "a shared graph may have different preview diagnostics in a new session");
+        let rows = Arc::downgrade(&second);
+        let graph = other.graph().unwrap().weak_snapshot();
+        drop((first, second, other));
+        assert!(graph.upgrade().is_none());
+
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        assert!(rows.upgrade().is_none(), "hidden panels must not retain a complete tree");
+    }
+
+    #[test]
+    fn hiding_explorer_then_closing_one_package_releases_only_its_warnings() {
+        use serde_json::json;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let keep = ExplorerTarget::Graph { document: app.session.document_id, index: app.session.graph };
+        app.run("file.new", json!({"name":"Temporary", "template":"empty", "newPackage":true})).unwrap();
+        let closed = ExplorerTarget::Graph { document: app.session.document_id, index: app.session.graph };
+        let graph = app.session.graph_mut().unwrap();
+        let output = graph.add_node("output", [0.0; 2]);
+        let label = "unconnected".repeat(4096);
+        graph.node_mut(output).unwrap().label = label.clone();
+        let rows = ExplorerRows::shared(&app.session, &HashSet::new(), &ctx, false, &mut app.explorer_warnings);
+        assert!(rows.rows[rows.index[&closed]].warning.contains(&label));
+        assert!(app.explorer_warnings.for_session(&app.session).contains_key(&closed));
+        drop(rows);
+
+        // No more calls into the tree, even after the background document closes
+        app.run("package.activate", json!({"document":keep.document()})).unwrap();
+        app.run("package.close", json!({"document":closed.document(), "discard":true})).unwrap();
+        let warnings = app.explorer_warnings.for_session(&app.session);
+        assert!(!warnings.contains_key(&closed));
+        assert!(warnings.contains_key(&keep));
+    }
 
     #[test]
     fn material_warnings_follow_edits_even_when_the_package_is_closed() {
@@ -496,28 +555,29 @@ mod tests {
         let package = ExplorerTarget::Package { document };
         let material = ExplorerTarget::Graph { document, index: 0 };
         let ctx = egui::Context::default();
-        let expanded = |session: &Session| ExplorerRows::new(session, &HashSet::new(), &ctx, false);
+        let mut warnings = WarningCache::default();
+        let expanded = |session: &Session, warnings: &mut WarningCache| ExplorerRows::shared(session, &HashSet::new(), &ctx, false, warnings);
 
-        let empty = expanded(&session);
+        let empty = expanded(&session, &mut warnings);
         assert!(!empty.rows[empty.index[&material]].warning.is_empty());
 
         let graph = session.graph_mut().unwrap();
         let source = graph.add_node("uniform", [0.0; 2]);
         let output = graph.add_node("output", [0.0; 2]);
         graph.node_mut(output).unwrap().label = "Mortar".into();
-        let closed = ExplorerRows::new(&session, &HashSet::from([package.clone()]), &ctx, false);
+        let closed = ExplorerRows::shared(&session, &HashSet::from([package.clone()]), &ctx, false, &mut warnings);
         let warning = &closed.rows[closed.index[&package]].warning;
         assert!(warning.contains("Brick") && warning.contains("Mortar"));
 
         session.graph_mut().unwrap().connect(source, "output", output, "input").unwrap();
-        let repaired = expanded(&session);
+        let repaired = expanded(&session, &mut warnings);
         assert!(repaired.rows[repaired.index[&material]].warning.is_empty());
         assert!(repaired.rows[repaired.index[&package]].warning.is_empty());
 
         let graph = session.graph_mut().unwrap();
         let missing = graph.add_node(materialcraft_engine::core::MISSING_NODE, [0.0; 2]);
         graph.node_mut(missing).unwrap().label = "Unknown filter".into();
-        let incomplete = expanded(&session);
+        let incomplete = expanded(&session, &mut warnings);
         assert!(incomplete.rows[incomplete.index[&material]].warning.contains("Unknown filter"));
     }
 
@@ -539,9 +599,10 @@ mod tests {
         let ctx = egui::Context::default();
         let warning = |rows: &ExplorerRows, index| rows.rows[rows.index[&ExplorerTarget::Graph { document, index }]].warning.clone();
 
-        let before = ExplorerRows::new(&session, &HashSet::new(), &ctx, false);
+        let mut warnings = WarningCache::default();
+        let before = ExplorerRows::shared(&session, &HashSet::new(), &ctx, false, &mut warnings);
         let error = session.cook().nodes[&source].error.clone().unwrap();
-        let after = ExplorerRows::new(&session, &HashSet::new(), &ctx, true);
+        let after = ExplorerRows::shared(&session, &HashSet::new(), &ctx, true, &mut warnings);
 
         assert!(!warning(&before, 0).contains(&error));
         assert!(warning(&after, 0).contains(&error));
@@ -560,8 +621,8 @@ mod tests {
         package.graphs.extend([material, function]);
         let session = Session::new(package);
         let document = session.document_id;
-        let rows = ExplorerRows::new(&session, &HashSet::new(), &egui::Context::default(), false);
-        let links = crate::sidebar::branch_links(&rows);
+        let rows = ExplorerRows::shared(&session, &HashSet::new(), &egui::Context::default(), false, &mut WarningCache::default());
+        let links = crate::sidebar::branch_links(rows.as_ref());
         let graph = rows.index[&ExplorerTarget::Graph { document, index: 0 }];
         let function = rows.index[&ExplorerTarget::Graph { document, index: 1 }];
         let output = rows.index[&ExplorerTarget::Node { document, graph: 0, node }];
@@ -585,13 +646,14 @@ mod tests {
         let port = ExplorerTarget::Node { document, graph: 0, node };
 
         let ctx = egui::Context::default();
-        let expanded = ExplorerRows::new(&session, &HashSet::new(), &ctx, false);
+        let mut warnings = WarningCache::default();
+        let expanded = ExplorerRows::shared(&session, &HashSet::new(), &ctx, false, &mut warnings);
         let graph_row = expanded.index[&target];
         assert_eq!(expanded.key(graph_row + 1), port);
         assert!(expanded.depth(graph_row + 1) > expanded.depth(graph_row));
 
         let folder = ExplorerTarget::Folder { document, path: "Group0".to_string() };
-        let collapsed = ExplorerRows::new(&session, &HashSet::from([folder.clone()]), &ctx, false);
+        let collapsed = ExplorerRows::shared(&session, &HashSet::from([folder.clone()]), &ctx, false, &mut warnings);
         assert!(collapsed.has_children(collapsed.index[&folder]));
         assert!(!collapsed.index.contains_key(&target));
     }

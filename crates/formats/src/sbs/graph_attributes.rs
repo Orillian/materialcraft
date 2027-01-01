@@ -1,5 +1,5 @@
 use super::xml::{child_value, xml_escape};
-use materialcraft_core::{Attributes, Graph};
+use materialcraft_core::{Attributes, Graph, Package};
 use roxmltree::Node;
 use std::fmt::Write;
 
@@ -19,9 +19,10 @@ pub(super) fn read(element: Node<'_, '_>) -> Attributes {
     }
 }
 
-pub(super) fn write(output: &mut String, graph: &Graph) {
+pub(super) fn write(output: &mut String, package: &Package, graph: &Graph, writer: &mut super::sbs_writer::SbsWriter) -> crate::Result<()> {
     output.push_str("<attributes>");
     write_fields(output, &graph.attributes);
+    super::graph_icon::write(output, package, graph, writer)?;
     if graph.function.is_none() && graph.physical_size != [0.0; 3] {
         let [x, y, z] = graph.physical_size;
         let _ = write!(output, "<physicalSize v=\"{x} {y} {z}\"/>");
@@ -43,6 +44,8 @@ pub(super) fn write(output: &mut String, graph: &Graph) {
     if graph.exclude_from_publication {
         output.push_str(r#"<materialcraftExcludeFromPublication v="1"/>"#);
     }
+
+    Ok(())
 }
 
 pub(super) fn write_fields(output: &mut String, attributes: &Attributes) {
