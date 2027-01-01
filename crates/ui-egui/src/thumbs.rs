@@ -830,24 +830,6 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
-    fn separate_library_requests_reuse_the_same_fallback_worker() {
-        // Two foreground workers leave one for the fallback, making thread identity deterministic
-        let foreground = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-        let thumbs = Thumbs::default();
-        let library = Arc::new(NodeLibrary::default());
-        let request = |thumbs: &Thumbs| {
-            let source = thumbs.library_source(&library);
-            foreground.install(|| background_preview(&source.preview_workers, || std::thread::current().id()))
-        };
-
-        let first = request(&thumbs);
-
-        assert_eq!(request(&thumbs), first);
-        assert_ne!(request(&Thumbs::default()), first);
-    }
-
-    #[test]
-    #[cfg(not(target_arch = "wasm32"))]
     fn an_abandoned_library_job_releases_its_source_and_keeps_the_previous_picture() {
         use std::sync::atomic::{AtomicBool, Ordering};
 

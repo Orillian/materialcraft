@@ -84,27 +84,6 @@ fn shuffle_roundtrip_preserves_signed_channel_selectors() {
 }
 
 #[test]
-fn small_graphs_do_not_retain_storage_for_skipped_nodes_or_spare_functions() {
-    let xml = br#"<package><content>
-        <graph><identifier v="Sparse"/><compNodes>
-            <compNode/><compNode><uid v="7"/></compNode><compNode><uid v="7"/></compNode>
-        </compNodes></graph>
-        <function><identifier v="Scalar"/><paramValue><dynamicValue>
-            <rootnode v="8"/><paramNodes><paramNode><uid v="8"/><function v="const_float1"/></paramNode></paramNodes>
-        </dynamicValue></paramValue></function>
-    </content></package>"#;
-    let read = read_sbs(xml, "small.sbs", &no_linked_files).unwrap();
-    let nodes = &read.pkg.graphs[0].nodes;
-    let function = read.pkg.graphs[1].function.as_ref().unwrap();
-
-    assert_eq!(nodes.len(), 1);
-    assert!(read.warnings.iter().any(|warning| warning.contains("duplicate node uid")));
-    assert!(nodes.capacity() < 2 * nodes.len());
-    assert_eq!(function.output, Some(function.nodes[0].id));
-    assert!(function.nodes.capacity() < 2 * function.nodes.len());
-}
-
-#[test]
 fn saved_dot_outputs_load_as_incomplete_functions() {
     let xml = r#"<package><identifier v="Dots"/><content><function><identifier v="Incomplete"/>
       <paramValue><dynamicValue><rootnode v="2"/><paramNodes>

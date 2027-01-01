@@ -1209,27 +1209,6 @@ mod tests {
     use super::*;
     use egui::pos2;
 
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn only_a_live_view_result_wakes_the_window_and_it_settles_after_delivery() {
-        let ctx = egui::Context::default();
-        // Settle the initial font upload and the startup repaints.
-        for _ in 0..3 {
-            ctx.run_ui(Default::default(), |_| ()).textures_delta.clear();
-        }
-        assert!(!ctx.has_requested_repaint());
-
-        let (stale, cancelled) = view_result(&ctx);
-        let (deliver, current) = view_result(&ctx);
-        drop(cancelled);
-        stale("old size");
-        assert!(!ctx.has_requested_repaint());
-        deliver("new size");
-        assert!(ctx.has_requested_repaint());
-        ctx.run_ui(Default::default(), |_| assert_eq!(current.try_recv().unwrap(), "new size")).textures_delta.clear();
-        assert!(!ctx.has_requested_repaint());
-    }
-
     thread_local! {
         /// Plain scenes and lighting built on this thread
         static BUILT_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

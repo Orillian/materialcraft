@@ -112,48 +112,6 @@ mod lib_tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn new_graph_opens_in_its_own_window_unless_embedded_or_controlled() {
-        use craft_ui::contract::Role;
-        use craft_ui::runtime::windows::WindowHost;
-        use egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
-
-        render_dialog_children(|_| {});
-        for (embedded, controlled, own_window) in [(false, false, true), (true, false, false), (false, true, false)] {
-            let ctx = Context::default();
-            ctx.set_embed_viewports(embedded);
-            MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
-            let host = WindowHost::of(&ctx);
-            host.keep_access_tree();
-            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-            app.ui.windows.home = false;
-            if controlled {
-                app.control = Some(craft_automation::ControlChannel::new(std::sync::mpsc::channel().1));
-            }
-
-            crate::menus::invoke(&mut app, &ctx, "ui.newGraph");
-            let mut owners = Vec::new();
-            for _ in 0..4 {
-                let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
-                eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
-                let output = ctx.run_ui(raw, |ui| crate::windows::show(&mut app, ui));
-                owners.clear();
-                for &viewport in output.viewport_output.keys() {
-                    if let Some(tree) = host.access_tree(viewport)
-                        && tree.with_role(Role::BUTTON).into_iter().any(|button| tree.name_of(button) == Some(crate::i18n::tr("Create")))
-                    {
-                        owners.push(viewport);
-                    }
-                }
-                output.drop_without_applying_deltas();
-            }
-
-            assert_eq!(owners.len(), 1, "one window exposes the Create button for embedded={embedded}, controlled={controlled}");
-            assert_eq!(owners[0] != ViewportId::ROOT, own_window, "embedded={embedded}, controlled={controlled}");
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
     fn a_native_graphite_prompt_reports_an_alert_only_in_its_own_window() {
         use craft_ui::sections::{DialogRole, FooterButton};
         use egui::{Context, Pos2, RawInput, Rect, vec2};

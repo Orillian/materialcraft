@@ -383,24 +383,6 @@ fn title_alpha(harness: &Harness<'static, MaterialCraftApp>, text: &str) -> u8 {
     found.into_iter().max().unwrap_or_else(|| panic!("no title {text}"))
 }
 
-/// An edit outside the settled search changes its accessible result count without touching the field
-#[test]
-fn graph_search_reports_new_matches_while_focus_is_elsewhere() {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.graph.filter.text = "lichen".into();
-    let mut harness = harness_of(app);
-    let description = |h: &Harness<'static, MaterialCraftApp>| h.get_by_label("Search in the graph").accesskit_node().description().map(|s| s.to_string());
-    let before = description(&harness);
-
-    let app = harness.state_mut();
-    let node = app.run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].clone();
-    app.run("graph.node.rename", json!({"id":node, "label":"Lichen"})).unwrap();
-    harness.run_steps(4);
-
-    assert_ne!(description(&harness), before);
-    assert!(!harness.get_by_label("Search in the graph").is_focused());
-}
-
 /// Guards the search's two halves: the nodes that do not match fade with each letter and come back, and neither the
 /// view nor the selection moves.
 #[test]

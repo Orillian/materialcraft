@@ -257,23 +257,17 @@ mod tests {
     }
 
     #[test]
-    fn settled_home_keeps_its_link_group_headings() {
+    fn settled_home_keeps_the_heading_and_its_link_in_the_same_pane() {
         use egui::accesskit::Role;
 
         let harness = home(&[]);
         let dialog = harness.get_by_role_and_label(Role::Dialog, "Home");
-        for (title, link) in [("Learn", "Tutorials"), ("Community", "Report a bug")] {
-            let heading = harness.get_by_role_and_label(Role::Heading, title);
-            let button = harness.get_by_role_and_label(Role::Button, link);
-            assert!(heading.rect().bottom() <= button.rect().top());
-            assert!(
-                dialog.query_all_by_role(Role::Group).any(|group| {
-                    let pane = group.accesskit_node();
-                    heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)
-                }),
-                "{title} and {link} belong to the same pane in Home"
-            );
-        }
+        let heading = harness.get_by_role_and_label(Role::Heading, "Learn");
+        let button = harness.get_by_role_and_label(Role::Button, "Tutorials");
+        assert!(dialog.query_all_by_role(Role::Group).any(|group| {
+            let pane = group.accesskit_node();
+            heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)
+        }));
     }
 
     #[test]

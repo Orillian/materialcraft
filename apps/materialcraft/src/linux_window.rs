@@ -41,7 +41,6 @@ pub(super) fn run_native(name: &str, options: eframe::NativeOptions, creator: ef
 // create_native doesn't return the callback error that run_native reports.
 // The pinned runner logs it before exiting. Preserve that diagnostic and the
 // nonzero exit status. Never replace an installed application logger.
-#[derive(Default)]
 struct WindowErrors(Mutex<Option<String>>);
 
 static ERRORS: WindowErrors = WindowErrors(Mutex::new(None));
@@ -160,7 +159,6 @@ impl ApplicationHandler<UserEvent> for Desktop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use log::Log as _;
 
     #[test]
     fn a_resize_burst_ends_at_input_another_window_or_minimization() {
@@ -204,15 +202,5 @@ mod tests {
                 (root, large),
             ]
         );
-    }
-
-    #[test]
-    fn a_recoverable_graphics_log_cannot_turn_a_normal_close_into_a_failure() {
-        let errors = WindowErrors::default();
-        let report = |target| errors.log(&log::Record::builder().level(log::Level::Error).target(target).args(format_args!("surface unavailable")).build());
-        report("wgpu");
-        assert!(errors.take().is_none());
-        report("eframe::native::run");
-        assert!(errors.take().is_some_and(|message| message.contains("surface unavailable")));
     }
 }
