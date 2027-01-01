@@ -65,6 +65,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let right = pane.with_min_x(split + inset);
             let mut action = None;
             scroll_pane(ui, left, "home-rail", |ui| {
+                // The two headings override the text role after painting. Replaying the buttons
+                // alone drops those headings from the native accessibility tree.
+                if ui.ctx().with_accesskit_parents(|_| ()).is_some() {
+                    rail_actions(ui, &mut action);
+                    return;
+                }
+
                 // The rail depends on the language, independently of recent files and thumbnail updates.
                 // Deliver actions only on activation, never on replay.
                 let mut actions = Vec::new();
@@ -247,6 +254,16 @@ mod tests {
             let found = harness.query_all_by_label_contains(name).next().unwrap_or_else(|| panic!("{name} is listed"));
             let rect = found.rect();
             assert!(rect.height() > 1.0 && window.contains_rect(rect), "{name} shows inside the window: {rect:?}");
+        }
+    }
+
+    #[test]
+    fn settled_home_keeps_its_link_group_headings() {
+        let harness = home(&[]);
+        for (title, link) in [("Learn", "Tutorials"), ("Community", "Report a bug")] {
+            let heading = harness.get_by_role_and_label(egui::accesskit::Role::Heading, title);
+            let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, link);
+            assert!(heading.rect().bottom() <= button.rect().top());
         }
     }
 
