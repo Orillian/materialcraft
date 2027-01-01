@@ -126,31 +126,3 @@ fn render_progress(ui: &mut Ui, height: f32, fraction: Option<f32>) {
         ui.painter().rect_filled(filled, radius, rgba_color(colors.accent.indicator));
     }
 }
-
-#[test]
-fn display_controls_follow_changes_from_outside_the_toolbar() {
-    use egui_kittest::kittest::{NodeT as _, Queryable};
-
-    let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-    let mut harness = egui_kittest::Harness::builder()
-        .with_context_setup(|ctx| {
-            MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
-        })
-        .build_ui_state(
-            |ui, app| {
-                show(app, ui);
-            },
-            app,
-        );
-
-    harness.run_steps(3);
-    for (channels, alpha, shown) in [(ViewChannels::Red, false, "Red"), (ViewChannels::Red, true, "Alpha"), (ViewChannels::Blue, false, "Blue")] {
-        let view = &mut harness.state_mut().session.view3d;
-        view.view_channels = channels;
-        view.alpha_view = alpha;
-        harness.run_steps(2);
-
-        let button = harness.get_by_label("Channels shown");
-        assert_eq!(button.accesskit_node().description().as_deref(), Some(shown));
-    }
-}

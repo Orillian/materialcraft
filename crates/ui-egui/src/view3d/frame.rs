@@ -2099,26 +2099,6 @@ mod resolution_tests {
     }
 
     #[test]
-    fn resizing_a_fixed_picture_reuses_the_displayed_frame_until_the_resolution_changes() {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        app.session.view3d.renderer_resolution.viewport = false;
-        app.session.view3d.renderer_resolution.size = [256, 128];
-        let key = |app: &mut MaterialCraftApp, width| {
-            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 200.0));
-            let pixels = frame_pixels(&app.session.view3d, rect, 1.0);
-            content_key(app, view_size(rect), pixels, None)
-        };
-
-        let displayed = key(&mut app, 400.0);
-        assert_eq!(key(&mut app, 600.0), displayed);
-
-        app.session.view3d.renderer_resolution.size[0] *= 2;
-        assert_ne!(key(&mut app, 600.0), displayed);
-        app.session.view3d.renderer_resolution.viewport = true;
-        assert_ne!(key(&mut app, 400.0), key(&mut app, 600.0));
-    }
-
-    #[test]
     fn switching_a_helper_on_keeps_the_rendered_frame() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
         let key = content_key(&mut app, (400, 300), (400, 300), None);

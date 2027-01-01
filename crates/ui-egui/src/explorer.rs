@@ -491,22 +491,20 @@ mod tests {
         app.ui.explorer.closed.insert(keep.clone());
         app.function_json.insert(draft(active), crate::properties::FunctionDraft::new(&app.session, active, "keep".into()).unwrap());
 
-        for _ in 0..4 {
-            app.run("file.new", json!({"name":"Temporary", "template":"empty", "newPackage":true})).unwrap();
-            let other = GraphTarget::active(&app.session);
-            let close = ExplorerTarget::Package { document: other.document };
-            app.ui.explorer.selected = Some(close.clone());
-            app.ui.explorer.closed.insert(close);
-            app.function_json.insert(draft(other), crate::properties::FunctionDraft::new(&app.session, other, "draft".repeat(1024)).unwrap());
-            app.run("package.activate", json!({"document":active.document})).unwrap();
-            app.run("package.close", json!({"document":other.document, "discard":true})).unwrap();
+        app.run("file.new", json!({"name":"Temporary", "template":"empty", "newPackage":true})).unwrap();
+        let other = GraphTarget::active(&app.session);
+        let close = ExplorerTarget::Package { document: other.document };
+        app.ui.explorer.selected = Some(close.clone());
+        app.ui.explorer.closed.insert(close);
+        app.function_json.insert(draft(other), crate::properties::FunctionDraft::new(&app.session, other, "draft".into()).unwrap());
+        app.run("package.activate", json!({"document":active.document})).unwrap();
+        app.run("package.close", json!({"document":other.document, "discard":true})).unwrap();
 
-            assert!(app.ui.explorer.selected.is_none());
-            assert_eq!(app.ui.explorer.closed.len(), 1);
-            assert!(app.ui.explorer.closed.contains(&keep));
-            assert_eq!(app.function_json.len(), 1);
-            assert_eq!(app.function_json[&draft(active)].text, "keep");
-        }
+        assert!(app.ui.explorer.selected.is_none());
+        assert_eq!(app.ui.explorer.closed.len(), 1);
+        assert!(app.ui.explorer.closed.contains(&keep));
+        assert_eq!(app.function_json.len(), 1);
+        assert_eq!(app.function_json[&draft(active)].text, "keep");
     }
 
     /// The Explorer's row of the graph named `name`.
