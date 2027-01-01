@@ -1,6 +1,6 @@
 use super::base_parameters::read_base_params;
 use super::connection::connect_all;
-use super::constant::{NODE_HALF_SIZE, SELF_DEPENDENCY};
+use super::constant::{MAX_INITIAL_NODES, NODE_HALF_SIZE, SELF_DEPENDENCY};
 use super::embedded::{decode_embedded, decode_embedded_bounded};
 use super::embedded_error::EmbeddedError;
 use super::filter_map::{BASE_PARAMS, FilterMap, HANDLED_PARAMS, filter_by_sbs_name};
@@ -300,6 +300,8 @@ impl<'text> SbsReader<'text, '_> {
 
         let mut read_nodes: HashMap<String, ReadNode> = HashMap::new();
         let comp_nodes: Vec<XmlNode> = child_element(element, "compNodes").into_iter().flat_map(|c| children_named(c, "compNode")).collect();
+        let initial = comp_nodes.len().min(MAX_INITIAL_NODES);
+        graph.nodes.reserve_exact(initial);
         for comp_node in &comp_nodes {
             let Some(uid) = child_value(*comp_node, "uid").map(str::to_string) else { continue };
 
@@ -352,6 +354,11 @@ impl<'text> SbsReader<'text, '_> {
                 }
             }
             read_nodes.insert(uid, node);
+        }
+
+        // Missing and duplicate uids can leave most of the reservation unused
+        if graph.nodes.len() < initial {
+            graph.nodes.shrink_to_fit();
         }
 
         let wires = self.read_wires(&mut graph, &comp_nodes, &read_nodes);
