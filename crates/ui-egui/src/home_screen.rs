@@ -148,8 +148,9 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
         let source = craft_behavior::keyed(&app.ui.recent, |path| path.clone());
         let list = List::new(tr("Recent packages")).natural_height(true).select(SelectMode::Single).activate(ActivateOn::Click);
         let out = list.show_items(ui, &source, &mut |path, _| {
-            let folder = std::path::Path::new(path).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
-            ListRow::new(file_name(path)).detail(folder).detail_after().tooltip(path.clone())
+            let label = crate::windows::package_path_label(path);
+            let folder = std::path::Path::new(&label).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+            ListRow::new(file_name(&label)).detail(folder).detail_after().tooltip(label)
         });
         for event in out.events {
             if let CollectionEvent::Activate(path) = event {

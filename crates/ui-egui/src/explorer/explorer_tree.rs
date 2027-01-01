@@ -189,7 +189,8 @@ impl ExplorerRows {
         let line = match &row.path {
             Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
                 let hint = tr(READ_ONLY_HINT);
-                let line = line.icon(IconSpec::glyph(&ReadOnlyPackage)).tooltip(format!("{path}\n{hint}"));
+                let label = crate::windows::package_path_label(path);
+                let line = line.icon(IconSpec::glyph(&ReadOnlyPackage)).tooltip(format!("{label}\n{hint}"));
                 if warning.is_empty() {
                     line.description(hint)
                 } else {
@@ -198,7 +199,7 @@ impl ExplorerRows {
                     line
                 }
             }
-            Some(path) => line.tooltip(path.clone()),
+            Some(path) => line.tooltip(crate::windows::package_path_label(path)),
             None => line,
         };
 

@@ -251,6 +251,21 @@ pub(crate) fn writable_package_path(app: &MaterialCraftApp) -> Option<&str> {
     app.session.path.as_deref().filter(|path| materialcraft_engine::file_cmds::check_save_path(path).is_ok())
 }
 
+/// Show ordinary drive and network paths while keeping the original key for reopening.
+pub(crate) fn package_path_label(path: &str) -> String {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = std::path::Path::new(path).components().next() {
+        use std::path::Prefix;
+
+        match prefix.kind() {
+            Prefix::VerbatimDisk(_) => return path.trim_start_matches(r"\\?\").to_owned(),
+            Prefix::VerbatimUNC(server, share) if !server.is_empty() && !share.is_empty() => return path.replacen(r"\\?\UNC\", r"\\", 1),
+            _ => {}
+        }
+    }
+    path.to_owned()
+}
+
 /// Open a package from a path (recent list, command line)
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_path(app: &mut MaterialCraftApp, path: &str) {
