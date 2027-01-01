@@ -106,7 +106,12 @@ fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnM
 
 fn heading(ui: &mut Ui, label: &'static str, role: TypeRole) {
     let text = Text::new(tr(label)).role(role).show(ui);
-    ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+
+    // A sizing pass has no text node yet. Creating one here would attach it to the window
+    // before the scroll pane can register it as a child
+    if ui.ctx().has_accesskit_node(text.id) {
+        ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+    }
 }
 
 fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
@@ -223,7 +228,7 @@ fn file_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use crate::{MaterialCraftApp, UiState};
 
@@ -253,11 +258,21 @@ mod tests {
 
     #[test]
     fn settled_home_keeps_its_link_group_headings() {
+        use egui::accesskit::Role;
+
         let harness = home(&[]);
+        let dialog = harness.get_by_role_and_label(Role::Dialog, "Home");
         for (title, link) in [("Learn", "Tutorials"), ("Community", "Report a bug")] {
-            let heading = harness.get_by_role_and_label(egui::accesskit::Role::Heading, title);
-            let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, link);
+            let heading = harness.get_by_role_and_label(Role::Heading, title);
+            let button = harness.get_by_role_and_label(Role::Button, link);
             assert!(heading.rect().bottom() <= button.rect().top());
+            assert!(
+                dialog.query_all_by_role(Role::Group).any(|group| {
+                    let pane = group.accesskit_node();
+                    heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)
+                }),
+                "{title} and {link} belong to the same pane in Home"
+            );
         }
     }
 
