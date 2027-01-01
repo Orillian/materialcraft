@@ -4,6 +4,7 @@
 //! Apply, never as a preview.
 
 mod classic;
+mod general_choice;
 mod general_page;
 mod general_slider;
 mod gesture_rows;

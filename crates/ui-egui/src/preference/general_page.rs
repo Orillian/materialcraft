@@ -8,7 +8,7 @@ use craft_ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, RowKind, R
 use egui::Ui;
 
 use super::preferences_page::{GENERAL, GENERAL_TITLE};
-use super::{PageInputs, PrefsDraft, choice, general_slider, whole};
+use super::{PageInputs, PrefsDraft, choice, general_choice, general_slider, whole};
 use crate::i18n::tr;
 use crate::state::{AppearanceChoice, Prefs};
 use crate::theme::{Accent, Brightness};
@@ -86,11 +86,11 @@ pub(super) fn page<'a>(prefs: &'a Prefs, _inputs: &'a PageInputs) -> PageSpec<'a
         GroupSpec::new(
             Some(tr("Appearance")),
             vec![
-                RowSpec::new(LANGUAGE, tr("Language"), RowKind::Custom),
-                RowSpec::new(BRIGHTNESS, tr("Brightness"), RowKind::Custom),
-                RowSpec::new(ACCENT, tr("Accent color"), RowKind::Custom),
+                RowSpec::new(LANGUAGE, tr("Language"), RowKind::CustomRows),
+                RowSpec::new(BRIGHTNESS, tr("Brightness"), RowKind::CustomRows),
+                RowSpec::new(ACCENT, tr("Accent color"), RowKind::CustomRows),
                 RowSpec::new(SCALE, tr("Interface scale"), RowKind::CustomRows),
-                RowSpec::new(INVERT_ZOOM, tr("Views"), RowKind::Custom).keywords(tr("Invert zoom in views")),
+                RowSpec::new(INVERT_ZOOM, tr("Views"), RowKind::CustomRows).keywords(tr("Invert zoom in views")),
             ],
         ),
     ];
@@ -162,41 +162,49 @@ pub(super) fn custom_row(model: &mut PrefsDraft<'_>, ui: &mut Ui, key: &str) -> 
     let available = model.inputs.available_threads;
     let prefs = &mut model.draft_mut().prefs;
     match key {
-        INVERT_ZOOM => super::check(ui, tr("Invert zoom in views"), &mut prefs.invert_zoom),
+        INVERT_ZOOM => {
+            general_choice::show(ui, key, tr("Views"), &mut prefs.invert_zoom, tr("Invert zoom in views"), |ui, _, value, text| super::check(ui, *text, value))
+        }
         #[cfg(not(target_arch = "wasm32"))]
         GPU_FILTERS => super::check(ui, tr("Allow GPU filters"), &mut prefs.cook_resources.gpu_filters),
-        LANGUAGE => {
+        LANGUAGE => general_choice::show(ui, key, tr("Language"), &mut prefs.language, (), |ui, label, value, _| {
             let languages = crate::i18n::offered().iter().map(|language| (language.code.to_owned(), language.name));
-            choice(ui, tr("Language"), &mut prefs.language, languages)
-        }
+            choice(ui, label, value, languages)
+        }),
         BRIGHTNESS => {
             let mut index = brightness(&prefs.appearance);
-            let changed = choice(ui, tr("Brightness"), &mut index, crate::appearance::brightness_labels().into_iter().enumerate());
+            let changed = general_choice::show(ui, key, tr("Brightness"), &mut index, crate::appearance::brightness_labels(), |ui, label, value, labels| {
+                choice(ui, label, value, labels.iter().copied().enumerate())
+            });
             if changed {
                 set_brightness(&mut prefs.appearance, index);
             }
             changed
         }
         ACCENT => {
-            use crate::toolbar::dropdown::Picker as _;
-            use craft_ui::contract::{Bind, Entry};
-            use craft_ui::pickers::Select;
             let colors = crate::appearance::accent_swatches(ui, prefs);
-            let entries = Accent::ALL.map(|accent| Entry::new(accent, tr(accent.label())));
-            Select::new(tr("Accent color"), Bind::bound(&mut prefs.accent), &entries)
-                .picture(move |accent, cx, rect| {
-                    if let Some(i) = Accent::ALL.iter().position(|value| value == accent) {
-                        let style = cx.style_cx();
-                        let side = rect.width().min(rect.height()).min(style.tokens.size.icon.sm);
-                        let square = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
-                        let edge = egui::Stroke::new(style.tokens.stroke.thin, craft_ui::style::rgba_color(style.tokens.color.text.muted));
-                        cx.painter.rect(square, 0.0, colors[i], edge, egui::StrokeKind::Inside);
-                    }
-                })
-                .show_picker(ui)
-                .events
-                .landed()
-                .is_some()
+            let options = Accent::ALL.map(|accent| (accent, tr(accent.label())));
+            general_choice::show(ui, key, tr("Accent color"), &mut prefs.accent, (options, colors), |ui, label, value, &(options, colors)| {
+                use crate::toolbar::dropdown::Picker as _;
+                use craft_ui::contract::{Bind, Entry};
+                use craft_ui::pickers::Select;
+
+                let entries = options.map(|(accent, name)| Entry::new(accent, name));
+                Select::new(label, Bind::bound(value), &entries)
+                    .picture(move |accent, cx, rect| {
+                        if let Some(i) = Accent::ALL.iter().position(|value| value == accent) {
+                            let style = cx.style_cx();
+                            let side = rect.width().min(rect.height()).min(style.tokens.size.icon.sm);
+                            let square = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+                            let edge = egui::Stroke::new(style.tokens.stroke.thin, craft_ui::style::rgba_color(style.tokens.color.text.muted));
+                            cx.painter.rect(square, 0.0, colors[i], edge, egui::StrokeKind::Inside);
+                        }
+                    })
+                    .show_picker(ui)
+                    .events
+                    .landed()
+                    .is_some()
+            })
         }
         UNDO => {
             let mut steps = f64::from(prefs.history.undo_limit);

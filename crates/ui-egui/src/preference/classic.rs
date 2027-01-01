@@ -349,6 +349,33 @@ mod tests {
     }
 
     #[test]
+    fn replayed_brightness_picker_discards_staged_selection_on_cancel() {
+        use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+        let mut harness = preferences("general");
+        let runs = last_pass_memo_runs(&harness.ctx);
+        // The compiler may include the field's borrow lifetime before the selected index type.
+        let brightness = runs.iter().find(|(kind, _, _)| kind.contains("general_choice::GeneralChoice<") && kind.contains("usize,"));
+        assert_eq!(brightness.map(|(_, _, run)| *run), Some(MemoRun::Replayed));
+
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::ComboBox, "Brightness").value().unwrap();
+        let original = shown(&harness);
+        let other = crate::appearance::brightness_labels().into_iter().find(|name| *name != original).unwrap();
+        harness.get_by_role_and_label(Role::ComboBox, "Brightness").click();
+        harness.run_steps(4);
+        harness.get_by_role_and_label(Role::ListBoxOption, other).click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), other);
+
+        harness.get_by_role_and_label(Role::Button, "Cancel").click();
+        harness.run_steps(4);
+        assert!(!harness.state().ui.windows.preferences);
+        harness.state_mut().ui.windows.preferences = true;
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+    }
+
+    #[test]
     fn idle_general_sliders_accept_a_drag_and_follow_reset() {
         use super::super::general_slider::GeneralSlider;
         use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
