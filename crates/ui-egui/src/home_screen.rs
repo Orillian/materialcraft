@@ -3,7 +3,7 @@
 
 use craft_theme::Variant;
 use craft_ui::buttons::{Button, Link};
-use craft_ui::contract::{Bind, Gap, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, MemoView, Outbox, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
@@ -64,7 +64,24 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let left = pane.with_max_x(split - inset);
             let right = pane.with_min_x(split + inset);
             let mut action = None;
-            scroll_pane(ui, left, "home-rail", |ui| rail_actions(ui, &mut action));
+            scroll_pane(ui, left, "home-rail", |ui| {
+                // The rail depends on the language, independently of recent files and thumbnail updates.
+                // Deliver actions only on activation, never on replay.
+                let mut actions = Vec::new();
+                let inputs = (crate::i18n::current().code, Outbox::new(&mut actions));
+                MemoView::new("home-actions", inputs, |(_, events), ui| {
+                    let mut selected = None;
+                    rail_actions(ui, &mut selected);
+                    if let Some(selected) = selected {
+                        events.send(selected);
+                    }
+                })
+                .shown_out_of_view()
+                .show(ui);
+                if let Some(selected) = actions.pop() {
+                    action = Some(selected);
+                }
+            });
             scroll_pane(ui, right, "home-page", |ui| page(ui, app, &mut action));
             dialog::footer_rule(ui, body);
             action
