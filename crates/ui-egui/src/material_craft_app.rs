@@ -1096,6 +1096,11 @@ impl eframe::App for MaterialCraftApp {
             self.fired.extend(output.fired);
             commands::states(self, ctx);
             let mut root = appearance::root_env(&self.ui.prefs);
+            // Let desktop dialogs move beyond their parent, like detached docks. Control sessions
+            // capture one window. Craft falls back to that same layer when a child cannot open.
+            if !cfg!(target_arch = "wasm32") && self.control.is_none() {
+                root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             crate::updates_ui::layout::prepare(&mut root, self);
             root.values.set(navigation);
