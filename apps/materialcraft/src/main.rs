@@ -14,11 +14,17 @@ mod build_channel;
 mod build_flavor;
 mod control_server;
 mod launch_profile;
+#[cfg(target_os = "linux")]
+mod linux_window;
 mod nightly_session;
 mod process_identity;
 mod profile_root;
 mod start_failure;
 
+#[cfg(not(target_os = "linux"))]
+use eframe::run_native;
+#[cfg(target_os = "linux")]
+use linux_window::run_native;
 use materialcraft_engine::Session;
 use materialcraft_ui_egui::MaterialCraftApp;
 use materialcraft_ui_egui::os_window;
@@ -406,7 +412,7 @@ fn main() {
     let exit_session = shared_session.clone();
     let exit_notice = unclean_notice_shown.clone();
 
-    let run_result = eframe::run_native(
+    let run_result = run_native(
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
@@ -466,6 +472,8 @@ fn main() {
 
     // A handled startup failure can return without creating a window or calling the exit hook
     nightly_session::finish_once(&shared_session, unclean_notice_shown.load(std::sync::atomic::Ordering::Relaxed));
+    #[cfg(not(target_os = "linux"))]
+    let run_result = run_result.map_err(|error| start_failure::message(&error));
     if let Err(error) = run_result {
         eprintln!("materialcraft: {error}");
         start_failure::report(&error);
