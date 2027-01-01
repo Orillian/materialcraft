@@ -563,9 +563,23 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let room = ui.available_rect_before_wrap();
     let env = craft_ui::runtime::env::Env::of(ui);
     let margin = env.tokens.space.gap.tight.min(room.width() / 2.0);
-    ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+    // Graphite pins the shell and dock to the same opaque window colour
+    // Leave the shell visible through the gutters instead of filling the entire room twice
+    let background = craft_ui::style::SurfaceKind::Background;
+    let shared = crate::appearance::is_graphite(&env)
+        && env.view().surface() == background
+        && env.tokens.color.surface.background == crate::appearance::graphite::palette(&env).window
+        && ui.opacity() == 1.0
+        && !craft_ui::runtime::windows::WindowHost::of(ui.ctx()).over_desktop();
+    let stack = if shared {
+        Stack::new()
+    } else {
+        ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+        Stack::new().surface(background)
+    };
+
     let room = room.shrink2(vec2(margin, 0.0));
-    Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
+    stack.theme(frame).show_at_taking_room(ui, room, |ui, _| {
         filled_room(ui, |ui| workspace(app, ui, body.clone(), env.tokens.color.surface.panel));
     });
     crate::graph::tabs::floating(app, ui, &body);
