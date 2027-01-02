@@ -39,6 +39,10 @@ craft-automation = { workspace = true }
 # lack (Arabic), so the language list can offer them.
 craft-ui = { workspace = true, features = ["system_fonts"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+craft-host = { workspace = true }
+craft-platform = { workspace = true, features = ["apple-events"] }
+
 # The Windows update helper is a copy of this program started with `--finish-update`.
 [target.'cfg(windows)'.dependencies]
 craft-update = { workspace = true }

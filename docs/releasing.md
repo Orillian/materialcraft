@@ -104,7 +104,13 @@ gh run view $RID -R storytold/materialcraft --log | grep -E "status: Accepted|st
     org's publisher; install, open a `.mcraft` by double-click, `materialcraft-cli --version` from the
     install dir, uninstall.
   - macOS: `spctl -a -vvv -t install materialcraft-<v>-macos-universal.dmg` says *Notarized
-    Developer ID*; the app opens with no Gatekeeper prompt.
+    Developer ID*. Copy the app to `/Applications` and check that it opens without a Gatekeeper
+    prompt. Save a graph with a connection as a local `.mcraft` and quit. Double-click that one
+    file in Finder and check the connection. Close the package, leave the app running and
+    double-click the file again. Both opens should show the saved graph. Drop a second package
+    on the Dock icon and open both packages together from Finder. Each should appear once.
+    Make an edit, choose Quit from the Dock and choose Quit again while the save prompt is up.
+    Cancel once and check that the edit remains and the prompt stays closed.
   - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`, then run the AppImage and install the
     `.deb` or `.rpm`; `materialcraft --version`, `materialcraft-cli --version`.
   - Web: unzip `materialcraft-web-<v>.zip`, serve it (`python3 -m http.server`), open it in a

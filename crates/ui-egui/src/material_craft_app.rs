@@ -92,6 +92,11 @@ pub struct MaterialCraftApp {
     /// The native menu bar (macOS).
     #[cfg(any(target_os = "macos", test))]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
+    /// Document and quit requests received since launch or the preceding frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub os_requests: Option<craft_platform::open::FileIntake>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_os_requests: Vec<craft_platform::open::Intake>,
     /// The drop under way arrived while input was blocked: its files are refused when they are delivered, which on the
     /// web is after the browser has read them, by when the prompt may have closed.
     drop_refused: bool,
@@ -389,6 +394,10 @@ impl MaterialCraftApp {
             menu_inputs: None,
             #[cfg(any(target_os = "macos", test))]
             native_menu: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            os_requests: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_os_requests: Vec::new(),
             drop_refused: false,
             host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
             file_wake_context: None,
@@ -1156,6 +1165,34 @@ impl eframe::App for MaterialCraftApp {
 }
 
 impl MaterialCraftApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn collect_os_requests(&mut self, ctx: &egui::Context) {
+        use craft_platform::open::Intake;
+
+        let Some(intake) = &self.os_requests else { return };
+
+        // Ignore repeated Quit while the current close is waiting for the user or an export
+        // Keep document requests in arrival order in case the user cancels
+        for request in intake.take() {
+            if matches!(request, Intake::Quit)
+                && (matches!(crate::unsaved::held(self), Some(crate::unsaved::Guarded::Quit))
+                    || self.material_export.quit_after_export
+                    || ctx.input(|input| input.viewport().close_requested())
+                    || self.pending_os_requests.contains(&Intake::Quit))
+            {
+                continue;
+            }
+
+            self.pending_os_requests.push(request);
+        }
+    }
+
+    /// Discard buffered OS Quit requests once an active close sequence handles or cancels them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn discard_pending_os_quit(&mut self) {
+        self.pending_os_requests.retain(|request| !matches!(request, craft_platform::open::Intake::Quit));
+    }
+
     /// Per-frame logic before drawing, once per frame (eframe's `logic`, never a second pass): the control channel,
     /// picks and jobs, cooking, autosave, the fired commands, the clipboard and the notices.
     pub fn step(&mut self, ctx: &egui::Context) {
@@ -1179,6 +1216,10 @@ impl MaterialCraftApp {
         view3d::collect_builds(self);
         control::poll(self, ctx);
         control_hooks::step(self, ctx);
+
+        // A cancelled Save can release the quit guard during this frame's dialog poll
+        #[cfg(not(target_arch = "wasm32"))]
+        self.collect_os_requests(ctx);
         crate::native_dialogs::poll(self);
         crate::properties::GraphIconJob::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1237,6 +1278,15 @@ impl MaterialCraftApp {
         #[cfg(any(target_os = "macos", test))]
         crate::native_menu::clicks(self, ctx);
         let modality = crate::shell::modality::Modality::capture(self, ctx);
+
+        // Wait until the user can switch documents
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.pending_os_requests.is_empty() && !modality.is_blocked() && !self.agent_driven() && !self.quit_confirmed {
+            for request in std::mem::take(&mut self.pending_os_requests) {
+                windows::os_request(self, ctx, request);
+            }
+        }
+
         commands::menu_bar(self, modality);
 
         self.end_inspection_on_selection();

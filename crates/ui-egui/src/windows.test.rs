@@ -51,6 +51,191 @@ mod home_modality_tests {
 #[cfg(test)]
 mod open_guard_tests {
     use crate::{MaterialCraftApp, state::UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable as _;
+
+    fn saved_package(folder: &std::path::Path) -> std::path::PathBuf {
+        let path = folder.canonicalize().unwrap().join("Second.mcraft");
+        let mut source = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        source.run("file.saveAs", serde_json::json!({"path":path})).unwrap();
+        path
+    }
+
+    #[test]
+    fn finder_refuses_a_directory_without_leaving_home_and_opens_the_next_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().join("First.mcraft");
+        std::fs::create_dir(&directory).unwrap();
+        let package = saved_package(folder.path());
+        let ctx = egui::Context::default();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+
+        crate::windows::os_request(&mut app, &ctx, craft_platform::open::Intake::Open(vec![directory.clone()]));
+
+        assert!(app.ui.windows.home);
+        assert!(app.toasts.iter().any(|toast| toast.error && toast.text.contains("First.mcraft")));
+        assert!(app.ui.recent.is_empty());
+
+        crate::windows::os_request(&mut app, &ctx, craft_platform::open::Intake::Open(vec![directory, package.clone()]));
+
+        assert_eq!(app.session.path.as_deref(), package.to_str());
+        assert!(!app.ui.windows.home);
+        assert_eq!(app.ui.recent, [package.to_str().unwrap()]);
+    }
+
+    #[test]
+    fn finder_opens_a_package_at_startup_and_again_after_closing_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().canonicalize().unwrap().join("Brick wall.mcraft");
+        let mut source = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        source.run("graph.node.add", serde_json::json!({"def":"uniform"})).unwrap();
+        source.run("file.saveAs", serde_json::json!({"path":path})).unwrap();
+
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        sender.open(vec![path.clone()]);
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+        app.os_requests = Some(intake);
+        app.step(&ctx);
+
+        assert!(!app.ui.windows.home);
+        assert_eq!(app.session.path.as_deref(), path.to_str());
+        assert_eq!(app.ui.recent.first().map(String::as_str), path.to_str());
+        assert_eq!(app.session.graph().unwrap().nodes.len(), source.session.graph().unwrap().nodes.len());
+
+        app.run("package.close", serde_json::json!({})).unwrap();
+        let original = app.session.document_id;
+        app.session.modified = true;
+        app.ui.windows.preferences = true;
+        sender.open(vec![path.clone()]);
+        app.step(&ctx);
+        assert_eq!(app.session.document_id, original, "a modal keeps its document");
+
+        app.ui.windows.preferences = false;
+        app.step(&ctx);
+        assert_eq!(app.session.path.as_deref(), path.to_str());
+        assert!(app.session.open_packages().iter().any(|&(id, _, _, modified)| id == original && modified));
+    }
+
+    #[test]
+    fn os_quit_requests_a_window_close_and_preserves_unsaved_work() {
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.os_requests = Some(intake);
+        app.session.modified = true;
+        let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+
+        sender.quit();
+        harness.step();
+        let root = egui::ViewportId::ROOT;
+        assert!(harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close));
+
+        harness.input_mut().viewports.get_mut(&root).unwrap().events.push(egui::ViewportEvent::Close);
+        harness.step();
+        assert_eq!(crate::unsaved::held(harness.state()), Some(&crate::unsaved::Guarded::Quit));
+        assert!(!harness.state().quit_confirmed);
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = saved_package(folder.path());
+        let original = harness.state().session.document_id;
+        sender.quit();
+        sender.open(vec![path.clone()]);
+        harness.step();
+        assert_eq!(harness.state().session.document_id, original);
+        harness.get_by_role_and_label(Role::AlertDialog, "Unsaved Changes").get_by_role_and_label(Role::Button, "Cancel");
+
+        harness.key_press(egui::Key::Escape);
+        for _ in 0..4 {
+            harness.step();
+            assert!(!harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close), "Cancel must dismiss both Quit requests");
+        }
+
+        assert!(crate::unsaved::held(harness.state()).is_none());
+        assert_eq!(harness.state().session.path.as_deref(), path.to_str());
+        assert!(harness.state().session.open_packages().iter().any(|&(id, _, _, dirty)| id == original && dirty));
+
+        sender.quit();
+        harness.step();
+        assert!(harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close));
+    }
+
+    #[test]
+    fn os_quit_during_save_is_not_replayed_when_the_picker_returns_cancel() {
+        let files = std::sync::Arc::new(craft_host::ScriptedFiles::held());
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.host = std::sync::Arc::new(app.host.with_files(files.clone()));
+        app.os_requests = Some(intake);
+        app.session.modified = true;
+        let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        crate::unsaved::guard(harness.state_mut(), crate::unsaved::Guarded::Quit);
+        harness.run_steps(3);
+        harness.get_by_role_and_label(Role::AlertDialog, "Unsaved Changes").get_by_role_and_label(Role::Button, "Save").click();
+        harness.run_steps(3);
+        assert!(crate::unsaved::saving(harness.state()));
+
+        sender.quit();
+        assert!(files.answer(craft_host::Picked::Cancelled).is_some());
+        harness.step();
+
+        assert!(crate::unsaved::held(harness.state()).is_none());
+        assert!(harness.state().session.modified);
+        assert!(!harness.output().viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::Close));
+    }
+
+    #[test]
+    fn os_quit_buffered_behind_preferences_does_not_reopen_prompt_after_cancel() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = saved_package(folder.path());
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.os_requests = Some(intake);
+        app.session.modified = true;
+        app.ui.windows.preferences = true;
+        let original = app.session.document_id;
+        let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+
+        let root = egui::ViewportId::ROOT;
+        sender.quit();
+        sender.open(vec![path.clone()]);
+        harness.step();
+        assert!(!harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close));
+        assert_eq!(harness.state().session.document_id, original);
+
+        harness.input_mut().viewports.get_mut(&root).unwrap().events.push(egui::ViewportEvent::Close);
+        harness.step();
+        assert_eq!(crate::unsaved::held(harness.state()), Some(&crate::unsaved::Guarded::Quit));
+        harness.get_by_role_and_label(Role::AlertDialog, "Unsaved Changes").get_by_role_and_label(Role::Button, "Cancel");
+
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(crate::unsaved::held(harness.state()).is_none());
+
+        harness.state_mut().ui.windows.preferences = false;
+        for _ in 0..4 {
+            harness.step();
+            assert!(
+                !harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close),
+                "Cancel must discard a Quit buffered while Preferences was open"
+            );
+        }
+
+        assert!(crate::unsaved::held(harness.state()).is_none());
+        assert_eq!(harness.state().session.path.as_deref(), path.to_str());
+        assert!(harness.state().session.open_packages().iter().any(|&(id, _, _, dirty)| id == original && dirty));
+    }
 
     #[test]
     fn startup_shows_import_warnings_even_when_the_project_has_no_writable_path() {

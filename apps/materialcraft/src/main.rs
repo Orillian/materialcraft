@@ -397,6 +397,21 @@ fn main() {
     let exit_session = shared_session.clone();
     let exit_notice = unclean_notice_shown.clone();
 
+    // Finder's launch event can arrive before eframe creates the window
+    // Keep the registration on the main thread until the event loop returns
+    #[cfg(target_os = "macos")]
+    let (_listener, intake, repaint) = {
+        let repaint = std::sync::Arc::new(std::sync::OnceLock::<egui::Context>::new());
+        let window = repaint.clone();
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::new(move || {
+            if let Some(ctx) = window.get() {
+                ctx.request_repaint();
+            }
+        }));
+
+        (craft_platform::open::listen(sender), intake, repaint)
+    };
+
     let run_result = run_native(
         os_window::name_for(os_window::identity()),
         options,
@@ -417,6 +432,13 @@ fn main() {
                 }
             }
             let mut app = MaterialCraftApp::with_settings(cc, session, start.frame, settings);
+            #[cfg(target_os = "macos")]
+            {
+                // The first frame also takes events that arrived before a repaint was possible
+                repaint.get_or_init(|| cc.egui_ctx.clone());
+                app.os_requests = Some(intake);
+            }
+
             if let Some(error) = worker_error {
                 log::warn!("Could not set the CPU worker limit: {error}");
                 app.toast(materialcraft_ui_egui::i18n::tr("Could not apply the CPU worker limit. Using the available worker pool."), true);

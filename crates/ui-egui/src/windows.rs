@@ -251,6 +251,44 @@ pub(crate) fn writable_package_path(app: &MaterialCraftApp) -> Option<&str> {
     app.session.path.as_deref().filter(|path| materialcraft_engine::file_cmds::check_save_path(path).is_ok())
 }
 
+/// Finder sends document requests at launch and to a running window. Its event handler also receives Quit.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn os_request(app: &mut MaterialCraftApp, ctx: &egui::Context, request: craft_platform::open::Intake) {
+    use craft_platform::open::{Intake, path_text};
+
+    match request {
+        Intake::Open(paths) => {
+            let mut focused = false;
+            for path in paths {
+                // Plain file URLs can name a directory or a pipe that would block the UI on read
+                if !path.is_file() {
+                    app.toast(format!("{} {}", tr("Expected an existing regular file."), path.display()), true);
+                    continue;
+                }
+
+                let path = match path_text(&path, false) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        app.toast(error, true);
+                        continue;
+                    }
+                };
+
+                if !focused {
+                    app.ui.windows.home = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    focused = true;
+                }
+
+                open_path(app, &path);
+            }
+        }
+        Intake::Quit => crate::menus::invoke(app, ctx, "ui.quit"),
+        _ => {}
+    }
+}
+
 /// Show ordinary drive and network paths while keeping the original key for reopening.
 pub(crate) fn package_path_label(path: &str) -> String {
     #[cfg(windows)]
