@@ -382,7 +382,17 @@ fn main() {
     // Finder's launch event can arrive before eframe creates the window
     // Keep the registration on the main thread until the event loop returns
     #[cfg(target_os = "macos")]
-    let (_registration, inbox) = fmv_macos_events::Registration::install();
+    let (_listener, intake, repaint) = {
+        let repaint = std::sync::Arc::new(std::sync::OnceLock::<egui::Context>::new());
+        let window = repaint.clone();
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::new(move || {
+            if let Some(ctx) = window.get() {
+                ctx.request_repaint();
+            }
+        }));
+
+        (craft_platform::open::listen(sender), intake, repaint)
+    };
 
     let run_result = eframe::run_native(
         os_window::name_for(os_window::identity()),
@@ -402,23 +412,9 @@ fn main() {
             let mut app = MaterialCraftApp::with_settings(cc, session, start.frame, settings);
             #[cfg(target_os = "macos")]
             {
-                use craft_platform::open::Intake;
-                use fmv_macos_events::Event;
-
-                let ctx = cc.egui_ctx.clone();
-                inbox.set_wake(move || ctx.request_repaint());
-                app.os_requests = Some(Box::new(move || {
-                    inbox
-                        .drain()
-                        .into_iter()
-                        .filter_map(|event| match event {
-                            Event::Open(paths) => Some(Intake::Open(paths)),
-                            Event::Quit => Some(Intake::Quit),
-                            // The bundle declares no URL schemes
-                            _ => None,
-                        })
-                        .collect()
-                }));
+                // The first frame also takes events that arrived before a repaint was possible
+                repaint.get_or_init(|| cc.egui_ctx.clone());
+                app.os_requests = Some(intake);
             }
 
             if let Some(error) = worker_error {

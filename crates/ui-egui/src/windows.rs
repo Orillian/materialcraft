@@ -285,14 +285,30 @@ pub(crate) fn os_request(app: &mut MaterialCraftApp, ctx: &egui::Context, reques
 
     match request {
         Intake::Open(paths) => {
-            app.ui.windows.home = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            let mut focused = false;
             for path in paths {
-                match path_text(&path, false) {
-                    Ok(path) => open_path(app, &path),
-                    Err(error) => app.toast(error, true),
+                // Plain file URLs can name a directory or a pipe that would block the UI on read
+                if !path.is_file() {
+                    app.toast(format!("{} {}", tr("Expected an existing regular file."), path.display()), true);
+                    continue;
                 }
+
+                let path = match path_text(&path, false) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        app.toast(error, true);
+                        continue;
+                    }
+                };
+
+                if !focused {
+                    app.ui.windows.home = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    focused = true;
+                }
+
+                open_path(app, &path);
             }
         }
         Intake::Quit => crate::menus::invoke(app, ctx, "ui.quit"),
