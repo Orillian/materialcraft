@@ -69,7 +69,7 @@ fn choose(frames: &mut Frames, text: &str) {
     frames.run(vec![Event::Text(text.into())], Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     frames.run(vec![press(Key::Enter)], Modifiers::NONE);
-    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(vec![release(Key::Enter)], Modifiers::NONE);
 }
 
 fn nodes(frames: &Frames) -> Vec<(u32, String, Vec<Option<u32>>)> {
@@ -139,7 +139,7 @@ fn wires_dropped_on_empty_canvas_search_and_connect_the_new_node() {
     let row = frames.rect_of(egui::accesskit::Role::ListItem, "Add");
     frames.assert_node_badge(row, super::NodeType::Function("add"), "mc-op-add");
     frames.run(vec![press(Key::Enter)], Modifiers::NONE);
-    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(vec![release(Key::Enter)], Modifiers::NONE);
     let (add, _, inputs) = nodes(&frames).into_iter().find(|(_, op, _)| op == "add").unwrap();
     assert_eq!(inputs, [Some(constant), None]);
 
