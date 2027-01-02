@@ -17,8 +17,25 @@ pub fn output_format_version(imported: Option<&str>) -> &str {
 }
 
 pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
+    write_document(pkg, false, craft_sbs::MAX_SBS_BYTES)
+}
+
+/// Project files link resource entries but still need the image bytes for inline graph icons.
+pub(crate) fn write_linked_sbs(pkg: &Package) -> Result<Vec<u8>> {
+    write_document(pkg, true, craft_sbs::MAX_SBS_BYTES)
+}
+
+pub(crate) fn check_size(bytes: usize, limit: u64) -> Result<()> {
+    if bytes as u64 > limit {
+        return Err(crate::FormatError::BadPackage(format!("SBS exceeds the {limit}-byte reader limit")));
+    }
+
+    Ok(())
+}
+
+fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<Vec<u8>> {
     let format_version = output_format_version(pkg.format_version.as_deref());
-    let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new() };
+    let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new(), inline_icons: BTreeMap::new() };
 
     let mut content = String::new();
     if !pkg.description.is_empty() {
@@ -27,9 +44,43 @@ pub fn write_sbs(pkg: &Package) -> Result<Vec<u8>> {
     }
     super::port_metadata::write_entries(&mut content, &pkg.metadata, &mut writer);
     content.push_str("<content>");
-    super::group_layout::write(&mut content, pkg, &mut writer, SELF_DEPENDENCY_UID)?;
+    super::group_layout::write(&mut content, pkg, &mut writer, SELF_DEPENDENCY_UID, linked_resources)?;
     content.push_str("</content>");
 
+    // Avoid a second document-sized allocation when the body alone is too large
+    check_size(content.len(), limit)?;
     let dependencies = std::iter::once((SELF_DEPENDENCY, SELF_DEPENDENCY_UID)).chain(writer.external_packages.iter().map(|(file, uid)| (file.as_str(), *uid)));
-    Ok(craft_sbs::write_package(&pkg.name, format_version, UPDATER_VERSION, dependencies, &content))
+    let document = craft_sbs::write_package(&pkg.name, format_version, UPDATER_VERSION, dependencies, &content);
+    check_size(document.len(), limit)?;
+
+    Ok(document)
+}
+
+#[test]
+fn shared_icons_must_fit_with_the_remaining_content_and_envelope() {
+    use materialcraft_core::{Graph, Resource, ResourceBytes};
+
+    let mut pkg = Package::new("Shared");
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(16, 16, image::Rgb([30, 60, 90])).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let mut resource = Resource::new("shared", "shared.png", ResourceBytes::new(bytes.into_inner()));
+    resource.source = "shared.png".into();
+    pkg.resources.push(resource);
+    pkg.graphs = vec![Graph::new("First"), Graph::new("Second")];
+    for graph in &mut pkg.graphs {
+        graph.icon = "shared".into();
+    }
+
+    for linked in [true, false] {
+        let full = write_document(&pkg, linked, craft_sbs::MAX_SBS_BYTES).unwrap();
+        let limit = full.len() as u64;
+        let saved = write_document(&pkg, linked, limit).unwrap();
+        let read = super::read_sbs(&saved, "shared.sbs", &|_| Some(pkg.resources[0].bytes.as_slice().to_vec())).unwrap();
+
+        assert!(read.pkg.graphs.iter().all(|g| g.icon == "shared"));
+        assert!(write_document(&pkg, linked, limit - 1).is_err());
+        let mut smaller = pkg.clone();
+        smaller.graphs[1].icon.clear();
+        assert!(write_document(&smaller, linked, limit - 1).is_ok());
+    }
 }

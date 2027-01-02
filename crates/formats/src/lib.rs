@@ -28,7 +28,7 @@ pub use file::{StagedFile, write_atomic};
 pub use file::{output_name, safe_file_name};
 pub use format_error::FormatError;
 pub(crate) use guard::guard;
-pub use image::{decode, decode_with_color_space, encode};
+pub use image::{decode, decode_graph_icon, decode_with_color_space, encode, graph_icon_raster_side};
 pub use layered_psd::encode_layered_psd;
 pub use psd_item::PsdItem;
 

@@ -21,8 +21,7 @@ fn batch_sizes(workers: usize, package: &Package, paths: &BTreeSet<String>) -> (
         return (1, 1);
     }
 
-    // Only the digest embeds assets. Fit parallel inputs within one resource budget.
-    // A larger dependency still writes alone, as in a serial save.
+    // Only the digest embeds all assets
     let width = workers.min(MAX_WRITERS).min(std::thread::available_parallelism().map_or(1, usize::from));
     let largest = paths.iter().filter_map(|path| package.dependencies.get(path)).map(|source| resource_bytes(source)).max().unwrap_or(0);
     let digest_width = width.min((crate::MAX_RESOURCE as usize / largest.max(1)).max(1));
@@ -31,8 +30,11 @@ fn batch_sizes(workers: usize, package: &Package, paths: &BTreeSet<String>) -> (
 
 /// Keep resource checks and publication in path order. Only independent XML writes
 /// overlap, with one on the saving thread and a serial fallback if spawning fails.
-fn write_batch<'a, P: Borrow<Package> + Sync>(mut entries: impl ExactSizeIterator<Item = Result<(&'a str, P)>>) -> Result<Vec<(&'a str, Vec<u8>)>> {
-    let write = |(path, package): &(&'a str, P)| sbs::write_sbs(package.borrow()).map(|bytes| (*path, bytes));
+fn write_batch<'a, P: Borrow<Package> + Sync>(
+    mut entries: impl ExactSizeIterator<Item = Result<(&'a str, P)>>,
+    encode: fn(&Package) -> Result<Vec<u8>>,
+) -> Result<Vec<(&'a str, Vec<u8>)>> {
+    let write = |(path, package): &(&'a str, P)| encode(package.borrow()).map(|bytes| (*path, bytes));
     if entries.len() < 2 {
         return entries.map(|entry| write(&entry?)).collect();
     }
@@ -43,7 +45,7 @@ fn write_batch<'a, P: Borrow<Package> + Sync>(mut entries: impl ExactSizeIterato
         Ok(())
     });
 
-    // Small stubs rarely justify a thread. Compressing embedded assets can, even in a small graph.
+    // A small graph can still compress large embedded assets
     const MIN_BATCH_NODES: usize = 32;
     const MIN_EMBEDDED_BYTES: usize = 256 << 10;
     let nodes = pending.iter().flat_map(|(_, package)| &package.borrow().graphs).map(|graph| graph.nodes.len()).fold(0, usize::saturating_add);
@@ -67,7 +69,7 @@ fn write_batch<'a, P: Borrow<Package> + Sync>(mut entries: impl ExactSizeIterato
         pending.iter().map(write).collect::<Result<Vec<_>>>()?
     };
 
-    // A writer error in the prefix takes precedence over a later missing resource.
+    // A writer error in the prefix takes precedence over a later missing resource
     prepared?;
     Ok(files)
 }
@@ -136,7 +138,7 @@ impl ProjectFiles {
         let mut sources = paths.iter();
         while sources.len() > 0 {
             let batch = sources.by_ref().take(digest_width).map(|source| Ok((source.as_str(), dependency(source)?)));
-            for (source, bytes) in write_batch(batch)? {
+            for (source, bytes) in write_batch(batch, sbs::write_sbs)? {
                 source.hash(&mut digest);
                 bytes.hash(&mut digest);
             }
@@ -147,11 +149,21 @@ impl ProjectFiles {
 
         let mut result = Self { entry: entry.clone(), files: BTreeMap::new(), sidecars: BTreeMap::new() };
         let prepared = Self::prepare_package(&mut result.files, package, &entry, &names, preserve_links && !archive)?;
-        let mut root = sbs::write_sbs(&prepared)?;
+        let mut root = sbs::write_linked_sbs(&prepared)?;
         if archive && references(&prepared).iter().any(|path| !path.starts_with("sbs://")) {
+            sbs::check_size(root.len() + super::EXTERNAL_PACKAGES.len(), craft_sbs::MAX_SBS_BYTES)?;
             root.extend_from_slice(super::EXTERNAL_PACKAGES);
         }
+
         result.files.insert(entry, ResourceBytes::new(root));
+
+        // Charge each archive member once, including the XML and its inline copies
+        if archive {
+            let expanded_bytes = result.files.values().map(|bytes| bytes.len() as u64).fold(0, u64::saturating_add);
+            if expanded_bytes > super::MAX_TOTAL_EXPANDED_BYTES {
+                return Err(bad("The expanded archive exceeds the project reader's size limit"));
+            }
+        }
 
         // Keep the root's own resources in the archive and migrate only private dependencies
         let sidecars = if archive { &mut result.sidecars } else { &mut result.files };
@@ -161,7 +173,7 @@ impl ProjectFiles {
                 .by_ref()
                 .take(width)
                 .map(|(source, file)| Ok((file.as_str(), Self::prepare_package(sidecars, dependency(source)?, file, &names, false)?)));
-            for (file, bytes) in write_batch(batch)? {
+            for (file, bytes) in write_batch(batch, sbs::write_linked_sbs)? {
                 sidecars.insert(file.into(), ResourceBytes::new(bytes));
             }
         }
@@ -190,7 +202,6 @@ impl ProjectFiles {
             }
 
             if preserve_links && !resource.source.is_empty() {
-                resource.bytes = ResourceBytes::default();
                 continue;
             }
 
@@ -212,7 +223,6 @@ impl ProjectFiles {
             }
 
             resource.source = relative;
-            resource.bytes = ResourceBytes::default();
         }
 
         Ok(package)

@@ -19,6 +19,10 @@ pub(super) struct MemoryWait {
 }
 
 impl MemoryWait {
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// A device frame for `key` failed. Only a missing reading starts a wait, once per view.
     pub(super) fn failed(&mut self, key: u64, error: RenderError, now: Instant) {
         self.waiting = (error == RenderError::MemoryPending && self.retried != Some(key)).then_some((key, now + PATIENCE));

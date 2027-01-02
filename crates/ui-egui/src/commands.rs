@@ -8,8 +8,7 @@ use craft_keymap::{Binding, CommandDef, CommandKind, CommandRef, CommandScope, P
 use craft_menu::Node;
 #[cfg(not(target_arch = "wasm32"))]
 use craft_menu::{Item, MenuBar};
-use craft_tracked::Tracked;
-use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired, QuitCommand};
+use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, FirePhase, FireSource, Fired, QuitCommand};
 use materialcraft_engine::LibraryEntry;
 use serde_json::{Value, json};
 
@@ -19,6 +18,9 @@ use crate::i18n::tr;
 use crate::menus::{self, CATALOG, TOP};
 use crate::node_shortcuts::creation;
 use crate::shell::modality::Modality;
+
+mod state_inputs;
+pub(crate) use state_inputs::StateInputs;
 
 /// Commands shared by all three graph editors.
 pub(crate) const GRAPH_SCOPE: CommandScope = CommandScope::new("materialcraft.graph");
@@ -101,7 +103,7 @@ const EXPLORER_ONLY: &[(&str, &str)] = &[
     (menus::EXPLORER_OPEN_DEPENDENCIES, "Open dependencies"),
     (menus::EXPLORER_VIEW_OUTPUTS, "View Outputs In 3D View"),
     (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
-    (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
+    (menus::EXPLORER_EXPORT_MATERIAL, "Export MCMAT..."),
     (menus::EXPLORER_EXPORT_MATERIALX, "Export as MaterialX..."),
 ];
 
@@ -429,7 +431,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
     let param = |name: &str| command.params.get(name).and_then(Value::as_str);
     match id {
         "ui.graph.nodeSearch" if param("via").is_some() => {
-            now.over_canvas && app.ui.prefs.tab_opens_node_search && menus::enabled_with(app, id, &command.params)
+            now.over_canvas && app.ui.prefs.tab_opens_node_search && menus::enabled_with(app, now.editor, id, &command.params)
         }
         "graph.align" if param("via") == Some("grid") => now.selected > 0,
         "graph.align" => now.selected > 1,
@@ -441,7 +443,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
                 EditorTarget::Pattern => materialcraft_engine::core::PatternNodeKind::ALL.iter().any(|kind| kind.native_id() == node),
             }
         }
-        _ => menus::enabled_with(app, id, &command.params),
+        _ => menus::enabled_with(app, now.editor, id, &command.params),
     }
 }
 
@@ -478,49 +480,19 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
         "ui.view.graph" => Some(app.ui.dock.is_open(crate::docking::Panel::Graph)),
         "ui.graph.snapToGrid" => Some(app.ui.prefs.snap_to_grid),
         "ui.cook.suspend" => Some(app.cooker.suspended),
-        id => crate::docking::view_panel(id).map(|panel| app.ui.dock.is_open(panel)),
+        id if id.starts_with("ui.view.") => crate::docking::view_panel(id).map(|panel| app.ui.dock.is_open(panel)),
+        _ => None,
     }
 }
 
 /// Which commands are enabled, checked and shown, for this frame: the catalog's, and the rows of the Explorer menu of
-/// the selected row (a right-click selects the row its menu opens on). `into` is rebuilt only when a state differs, so
-/// its revision moves only on a change and the rows of a row no longer selected go then.
-pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
-    let modality = Modality::capture(app, ctx);
-    let now = Now::of(app, ctx);
-    let mut explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
-
-    // The catalog covers active Save and the package menu supplies its own targeted Save
-    if !matches!(app.ui.explorer.selected, Some(crate::explorer::ExplorerTarget::Package { .. }))
-        && let Some((_, save)) = crate::explorer::inactive_package_save(app)
-    {
-        explorer.push(save);
+/// the selected row (a right-click selects the row its menu opens on).
+pub(crate) fn states(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let mut inputs = std::mem::take(&mut app.command_inputs);
+    if let Some(next) = inputs.update(app, ctx) {
+        app.command_states.edit(|states| *states = next);
     }
-
-    let wanted: Vec<(&CommandRef, CommandState)> = app
-        .catalog
-        .defs()
-        .iter()
-        .map(|def| &def.command)
-        .chain(&explorer)
-        .map(|command| {
-            let state = CommandState::new().enabled(modality.allows(&command.id) && enabled(app, &now, command));
-            let state = match checked(app, &command.id) {
-                Some(checked) => state.checked(checked),
-                None => state,
-            };
-            (command, state)
-        })
-        .collect();
-
-    if wanted.iter().any(|(command, state)| into.get(command) != Some(state)) {
-        into.edit(|states| {
-            *states = CommandStates::new();
-            for (command, state) in wanted {
-                states.set(command.clone(), state);
-            }
-        });
-    }
+    app.command_inputs = inputs;
 }
 
 /// Whether `id` acts once per key press: a held key adds no second node and opens no second search.
@@ -682,8 +654,15 @@ fn recent(app: &MaterialCraftApp, open_recent: bool, bar: &mut MenuBar) {
     let Some(file) = bar.menus.iter_mut().find(|menu| menu.title == tr("File")) else { return };
     let Some(open) = file.children.iter().position(|node| matches!(node, Node::Item(item) if item.command.id == "file.open")) else { return };
 
-    let mut rows: Vec<Node> =
-        app.ui.recent.iter().map(|path| Node::Item(Item::new(CommandRef::with_params("ui.openRecent", json!({ "path": path })), path.clone()))).collect();
+    let mut rows: Vec<Node> = app
+        .ui
+        .recent
+        .iter()
+        .map(|path| {
+            let command = CommandRef::with_params("ui.openRecent", json!({ "path": path }));
+            Node::Item(Item::new(command, crate::windows::package_path_label(path)))
+        })
+        .collect();
     rows.push(Node::Separator);
     rows.push(Node::Item(Item::new("ui.clearRecent", tr("Clear recent packages")).english("Clear recent packages")));
     let submenu = Node::submenu(tr("Recent packages"), rows).english("Recent packages").enabled(open_recent);
@@ -693,7 +672,76 @@ fn recent(app: &MaterialCraftApp, open_recent: bool, bar: &mut MenuBar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_ui::runtime::commands::CommandState;
     use materialcraft_engine::NodeLibrary;
+
+    #[test]
+    fn changing_a_menu_check_keeps_only_the_active_editors_creation_shortcuts_enabled() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let shortcuts =
+            EditorTarget::ALL.map(|editor| app.catalog.defs().iter().find(|def| def.command.id.starts_with(editor.node_prefix())).unwrap().command.clone());
+        let enabled = |app: &MaterialCraftApp| shortcuts.each_ref().map(|command| app.command_states.get(command).is_none_or(CommandState::is_enabled));
+
+        states(&mut app, &ctx);
+        assert_eq!(enabled(&app), [true, false, false]);
+        app.ui.windows.preferences = true;
+        states(&mut app, &ctx);
+        assert_eq!(enabled(&app), [false; 3]);
+        app.ui.windows.preferences = false;
+        app.run("file.new", json!({"kind": "function"})).unwrap();
+        states(&mut app, &ctx);
+        assert_eq!(enabled(&app), [false, true, false]);
+
+        app.ui.prefs.snap_to_grid = !app.ui.prefs.snap_to_grid;
+        states(&mut app, &ctx);
+        let snap = app.command_states.get(&CommandRef::new("ui.graph.snapToGrid")).unwrap();
+        assert_eq!(snap.is_checked(), Some(app.ui.prefs.snap_to_grid));
+        assert_eq!(enabled(&app), [false, true, false]);
+    }
+
+    #[test]
+    fn selected_graph_menu_updates_on_modal_changes_and_moves_within_the_package() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let graph = crate::explorer::ExplorerTarget::Graph { document: app.session.document_id, index: app.session.graph };
+        let compute =
+            |app: &MaterialCraftApp| crate::explorer::row_commands(app, &graph).into_iter().find(|command| command.id == menus::EXPLORER_COMPUTE).unwrap();
+        app.ui.explorer.selected = Some(graph.clone());
+        let before = compute(&app);
+        states(&mut app, &ctx);
+        assert!(app.command_states.get(&before).unwrap().is_enabled());
+        app.ui.windows.preferences = true;
+        states(&mut app, &ctx);
+        assert!(!app.command_states.get(&before).unwrap().is_enabled());
+
+        app.ui.windows.preferences = false;
+        app.session.graph_mut().unwrap().folder = "Moved".into();
+        states(&mut app, &ctx);
+        assert!(app.command_states.get(&before).is_none());
+        assert!(app.command_states.get(&compute(&app)).unwrap().is_enabled());
+    }
+
+    #[test]
+    fn clearing_explorer_selection_retires_targeted_commands_without_disabling_active_save() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let package = crate::explorer::ExplorerTarget::Package { document: app.session.document_id };
+        let targeted = crate::explorer::row_commands(&app, &package).into_iter().find(|command| command.id == "file.save").unwrap();
+        let active = CommandRef::new("file.save");
+
+        app.ui.explorer.selected = Some(package);
+        states(&mut app, &ctx);
+        assert!(app.command_states.get(&targeted).is_some_and(CommandState::is_enabled));
+        let revision = app.command_states.revision();
+        states(&mut app, &ctx);
+        assert_eq!(revision, app.command_states.revision());
+
+        app.ui.explorer.selected = None;
+        states(&mut app, &ctx);
+        assert!(app.command_states.get(&targeted).is_none());
+        assert!(app.command_states.get(&active).is_some_and(CommandState::is_enabled));
+    }
 
     #[test]
     fn sampler_shortcut_toggles_once_per_press() {
@@ -744,6 +792,26 @@ mod tests {
         app.ui.recent.clear();
         menu_bar(&mut app, Modality::Free);
         assert_eq!(recent_rows(&app), (Vec::new(), false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_labels_hide_windows_prefixes_without_changing_what_opens() {
+        let cases = [
+            (r"\\?\C:\Materials\brick.mcraft", r"C:\Materials\brick.mcraft"),
+            (r"\\?\UNC\studio\shared\wood.sbs", r"\\studio\shared\wood.sbs"),
+            (r"\\?\Volume{example}\stone.sbs", r"\\?\Volume{example}\stone.sbs"),
+        ];
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.ui.recent = cases.iter().map(|(path, _)| path.to_string()).collect();
+        menu_bar(&mut app, Modality::Free);
+
+        let mut rows = app.menu.items().into_iter().filter(|item| item.command.id == "ui.openRecent");
+        for (path, label) in cases {
+            let item = rows.next().expect("recent package");
+            assert_eq!(item.label, label);
+            assert_eq!(item.command.params["path"], path);
+        }
     }
 
     fn node_adds(catalog: &AppCatalog) -> BTreeSet<String> {

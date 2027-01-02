@@ -2,6 +2,7 @@
 use craft_behavior::CanvasView;
 use craft_behavior::kurbo::Point;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui_kittest::kittest::NodeT as _;
 use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_ui_egui::state::ImageCamera;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, view2d};
@@ -193,6 +194,17 @@ fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sam
     drag(&mut harness, PointerButton::Middle, center, center + vec2(-30.0, 10.0));
     assert_ne!(harness.state().ui.image_camera.center, fitted, "a middle drag pans");
 
+    // Pausing the sampler restores primary panning without a hand over the pixel being inspected
+    harness.get_by_label("Color sampler").click();
+    harness.run();
+    let before = harness.state().ui.image_camera.center;
+    let center = image_area(&harness).center();
+    drag(&mut harness, PointerButton::Primary, center, center + vec2(20.0, 0.0));
+
+    assert_ne!(harness.state().ui.image_camera.center, before);
+    assert_eq!(harness.state().session.view2d.sampler, Some(sampler));
+    assert_eq!(craft_ui::runtime::cursor::current(&harness.ctx), Some(craft_behavior::CursorIcon::Default.into()));
+
     click(&mut harness, "Remove the color sampler");
     assert_eq!(harness.state().session.view2d.sampler, None);
 }
@@ -356,6 +368,28 @@ fn select_output_switches_between_the_graph_outputs() {
     click(&mut harness, "Select output");
     assert!(harness.query_by_label("Basecolor (basecolor)").is_none());
     assert!(harness.query_by_label("Roughness (roughness)").is_some());
+}
+
+#[test]
+fn toolbar_state_follows_external_view_changes_and_keyboard_actions_run_once() {
+    let mut harness = harness(app(true));
+    harness.run_steps(4);
+    harness.state_mut().run("view.2d", json!({"channel": "r", "maintainZoom": false, "uv": true})).unwrap();
+    harness.run_steps(3);
+
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("Red"));
+    assert!(harness.get_by_label("Show Checkerboard").accesskit_node().is_disabled());
+    assert!(!harness.get_by_label("UV").accesskit_node().is_disabled());
+    harness.get_by_label("Maintain zoom").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(4);
+    assert!(harness.state().session.view2d.maintain_zoom);
+
+    harness.state_mut().run("view.2d", json!({"channel": "rgba", "uv": false})).unwrap();
+    harness.run_steps(3);
+    assert!(!harness.get_by_label("Show Checkerboard").accesskit_node().is_disabled());
+    assert!(harness.get_by_label("UV").accesskit_node().is_disabled());
 }
 
 #[test]

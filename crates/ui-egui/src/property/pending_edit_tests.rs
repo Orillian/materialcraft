@@ -6,8 +6,8 @@ use craft_ui::shell::embed::CloseDecision;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT as _, Queryable};
-use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::{FunctionGraph, NodeId};
+use materialcraft_engine::{FunctionGraphTarget, GraphTarget};
 use serde_json::json;
 
 /// The Properties panel, run as a frame runs it: the per-frame step, the panel, then the check after drawing.
@@ -72,11 +72,46 @@ fn closing_the_window_commits_a_typed_label_and_asks_to_save() {
 }
 
 #[test]
+fn resizing_keeps_the_graph_label_edit_until_tab_moves_to_description() {
+    let studio = craft_theme::ThemePair::same(craft_theme::ThemeId::parse("craft.studio").unwrap());
+    for theme in [None, Some(studio)] {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.prefs.appearance.theme = theme;
+        let env = crate::appearance::root_env(&app.ui.prefs);
+        let mut harness = panel(app);
+        craft_ui::shell::embed::before_input(&harness.ctx, |_| craft_ui::runtime::frame::FrameInput::new(env));
+        harness.run();
+        type_into(&mut harness, "Label", "In progress");
+
+        harness.set_size(egui::vec2(460.0, 1050.0));
+        harness.run();
+        assert!(harness.get_by_role_and_label(Role::TextInput, "Label").is_focused());
+        assert!(harness.state().pending_text.is_some());
+        assert!(harness.state().session.graph().unwrap().attributes.label.is_empty());
+
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(harness.get_by_role_and_label(Role::MultilineTextInput, "Description").is_focused());
+        assert!(harness.state().pending_text.is_none());
+        assert_eq!(harness.state().session.graph().unwrap().attributes.label, "In progress");
+    }
+}
+
+fn another_draft(app: &mut MaterialCraftApp) -> (GraphTarget, FunctionGraphTarget) {
+    let active = GraphTarget::active(&app.session);
+    app.run("graph.duplicate", json!({})).unwrap();
+    let other = GraphTarget::active(&app.session);
+    app.run("graph.open", json!({"graph":active.graph})).unwrap();
+    let key = (other, FunctionGraphTarget::Parameter { node: NodeId(1), parameter: "p".into() });
+    let draft = super::FunctionDraft::new(&app.session, other, "typed in another graph".into()).unwrap();
+    app.function_json.insert(key.clone(), draft);
+    key
+}
+
+#[test]
 fn unapplied_function_json_is_not_shown_in_another_graph() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    let active = GraphTarget::active(&app.session);
-    let other = GraphTarget { graph: active.graph + 1, ..active };
-    app.function_json.insert((other, NodeId(1), "p".into()), "typed in another graph".into());
+    another_draft(&mut app);
     let harness = function_card(app);
 
     let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).expect("the field");
@@ -104,20 +139,98 @@ fn function_card(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
 fn editing_and_reverting_function_json_keeps_another_graphs_draft() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let active = GraphTarget::active(&app.session);
-    let other = (GraphTarget { graph: active.graph + 1, ..active }, NodeId(1), "p".to_string());
-    app.function_json.insert(other.clone(), "typed in another graph".into());
+    let other = another_draft(&mut app);
     let mut harness = function_card(app);
 
     type_into(&mut harness, "Function JSON", " ");
-    let mine = (active, NodeId(1), "p".to_string());
+    let mine = (active, FunctionGraphTarget::Parameter { node: NodeId(1), parameter: "p".into() });
     assert!(harness.state().function_json.contains_key(&mine), "the shown graph has its own draft");
-    assert_eq!(harness.state().function_json.get(&other).map(String::as_str), Some("typed in another graph"), "typing here keeps the other draft");
+    assert_eq!(harness.state().function_json[&other].text, "typed in another graph", "typing here keeps the other draft");
 
     harness.get_by_label("Revert").click();
     harness.run();
     let drafts = &harness.state().function_json;
     assert!(!drafts.contains_key(&mine), "Revert drops the shown draft");
-    assert_eq!(drafts.get(&other).map(String::as_str), Some("typed in another graph"), "Revert keeps the other graph's draft");
+    assert_eq!(drafts[&other].text, "typed in another graph", "Revert keeps the other graph's draft");
+}
+
+#[test]
+fn renaming_a_folder_in_properties_keeps_the_original_function_draft_after_duplication() {
+    use materialcraft_engine::core::Value;
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let original = GraphTarget::active(&app.session);
+    let graph = app.session.graph_mut().unwrap();
+    graph.folder = "Before".into();
+    let node = graph.add_node("blur", [0.0; 2]);
+    graph.node_mut(node).unwrap().params.insert("p".into(), Value::Function(Box::default()));
+    let owner = FunctionGraphTarget::Parameter { node, parameter: "p".into() };
+    let draft = super::FunctionDraft::new(&app.session, original, "pending JSON".into()).unwrap();
+    app.function_json.insert((original, owner.clone()), draft);
+
+    app.run("folder.attributes", json!({"folder":"Before", "identifier":"After"})).unwrap();
+    app.run("graph.duplicate", json!({})).unwrap();
+    app.run("graph.open", json!({"graph":original.graph})).unwrap();
+
+    assert_eq!(app.session.graph().unwrap().folder, "After");
+    assert_eq!(app.function_json[&(original, owner)].text, "pending JSON");
+    assert_eq!(app.function_json.len(), 1);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::function_card::show(app, ui, node, "p", &FunctionGraph::default()), app);
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, "Edit function as text").click();
+    harness.run();
+
+    let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).unwrap();
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("pending JSON"));
+}
+
+#[test]
+fn deleting_a_graph_or_node_releases_its_drafts_without_retargeting_a_survivor() {
+    use materialcraft_engine::core::{BaseParameter, Value};
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let first = GraphTarget::active(&app.session);
+    let graph = app.session.graph_mut().unwrap();
+    let node = graph.add_node("blur", [0.0; 2]);
+    graph.node_mut(node).unwrap().params.insert("p".into(), Value::Function(Box::default()));
+    graph.seed_function = Some(FunctionGraph::default());
+    app.run("graph.duplicate", json!({})).unwrap();
+    let second = GraphTarget::active(&app.session);
+    let node_source = FunctionGraphTarget::Parameter { node, parameter: "p".into() };
+    let seed_source = FunctionGraphTarget::GraphBase { parameter: BaseParameter::RandomSeed };
+    for (target, text) in [(first, "deleted"), (second, "kept")] {
+        for source in [&node_source, &seed_source] {
+            let draft = super::FunctionDraft::new(&app.session, target, text.into()).unwrap();
+            app.function_json.insert((target, source.clone()), draft);
+        }
+    }
+
+    app.run("graph.delete", json!({"graph":first.graph})).unwrap();
+
+    let shifted = GraphTarget::active(&app.session);
+    assert_ne!(shifted, second);
+    assert_eq!(app.function_json.len(), 2);
+    for source in [&node_source, &seed_source] {
+        assert_eq!(app.function_json[&(shifted, source.clone())].text, "kept");
+    }
+
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(app.function_json[&(second, node_source.clone())].text, "kept");
+    assert!(!app.function_json.contains_key(&(first, seed_source.clone())));
+    app.run("edit.redo", json!({})).unwrap();
+    app.run("graph.select", json!({"ids":[node.0]})).unwrap();
+    app.run("edit.delete", json!({})).unwrap();
+    assert!(!app.function_json.contains_key(&(shifted, node_source)));
+    assert!(app.function_json.contains_key(&(shifted, seed_source)));
+
+    app.run("graph.seed", json!({"seed":1})).unwrap();
+    assert!(app.function_json.is_empty());
 }
 
 #[test]

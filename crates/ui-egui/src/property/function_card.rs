@@ -1,7 +1,7 @@
 //! The body of a function parameter in the Properties panel: a button to the function graph editor and the function
 //! as JSON for copy and paste.
 
-use crate::{MaterialCraftApp, appearance::dialog, i18n::tr};
+use crate::{MaterialCraftApp, appearance::dialog, function::FunctionTarget, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, Gap, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _};
@@ -23,7 +23,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param:
 }
 
 pub(super) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialcraft_engine::GraphTarget, node: NodeId, param: &str, function: &FunctionGraph) {
-    editor(app, ui, target, node, param, function, None);
+    editor(app, ui, target, node, FunctionTarget::Parameter(param.to_owned()), function);
 }
 
 pub(super) fn editor(
@@ -31,20 +31,19 @@ pub(super) fn editor(
     ui: &mut Ui,
     target: materialcraft_engine::GraphTarget,
     node: NodeId,
-    param: &str,
+    source: FunctionTarget,
     function: &FunctionGraph,
-    driver: Option<bool>,
 ) {
-    let key = (target, node, driver.map_or_else(|| param.to_owned(), |base| format!("driver-{base}-{param}")));
     let title = tr("Edit function as text");
-    let editor = ui.scope_id().with(("function-source", &key));
-    let mut open = ui.data(|d| d.get_temp::<bool>(editor)).unwrap_or_default();
+    let editor = ui.scope_id().with(("function-source", target, node, &source));
+    let was_open = ui.data(|d| d.get_temp::<bool>(editor)).unwrap_or_default();
+    let mut open = was_open;
     let mut anchor = None;
     Row::new().show(ui, |ui, _| {
         if target == materialcraft_engine::GraphTarget::active(&app.session)
             && Button::new(tr("Edit function graph...")).icon(IconId::new("mc-edit-graph")).variant(Variant::PRIMARY).show(ui).clicked()
         {
-            crate::graph::subgraph_navigation::open_function(app, node, crate::function::FunctionTarget::Parameter(param.to_string()));
+            crate::graph::subgraph_navigation::open_function(app, node, source.clone());
         }
         let button = crate::toolbar::option_button(IconSpec::svg(IconId::new("code"))).label(title).tooltip(title).popup(PopupKind::Dialog).show(ui).response;
         if button.clicked() {
@@ -57,15 +56,14 @@ pub(super) fn editor(
     let popup = Popover::new(tr("Edit Function As Text"), Bind::bound(&mut open)).opened_by(&button);
     let _ = dialog::popover(ui, popup).show(ui, |ui, _| {
         dialog::sections().show(ui, |ui, _| {
-            let shown = app.function_json.get(&key).cloned().unwrap_or_else(|| serde_json::to_string_pretty(function).unwrap_or_default());
-            let mut text = shown.clone();
+            let Some(owner) = source.command_target(Some(node)) else { return };
+            let key = (target, owner);
 
             // Scroll longer functions inside the editor so both actions stay visible
             const EDITOR_LINES: usize = 8;
-            TextField::new(tr("Function JSON"), Bind::bound(&mut text)).lines(EDITOR_LINES).max_lines(EDITOR_LINES).mono().show(ui);
-            if text != shown {
-                app.function_json.insert(key.clone(), text.clone());
-            }
+            let text = super::function_draft::edit(app, &key, function, |text| {
+                TextField::new(tr("Function JSON"), Bind::bound(text)).lines(EDITOR_LINES).max_lines(EDITOR_LINES).mono().show(ui).events.value().is_some()
+            });
             let (mut apply, mut revert) = (false, false);
             Row::new().fill_width().gap(Gap::Section).align(RowAlign::End).show(ui, |ui, _| {
                 revert = Button::new(tr("Revert")).show(ui).clicked();
@@ -74,7 +72,9 @@ pub(super) fn editor(
             if apply {
                 match serde_json::from_str::<FunctionGraph>(&text) {
                     Ok(graph) => {
-                        let applied = if let Some(base) = driver {
+                        let param = source.parameter();
+                        let applied = if matches!(source, FunctionTarget::Base(_) | FunctionTarget::Dynamic(_)) {
+                            let base = matches!(source, FunctionTarget::Base(_));
                             app.run(
                                 "graph.node.function",
                                 json!({"document":target.document,"graph":target.graph,"id":node,"param":param,"base":base,"function":graph}),
@@ -95,5 +95,13 @@ pub(super) fn editor(
             }
         });
     });
-    ui.data_mut(|d| d.insert_temp(editor, open));
+    if open != was_open {
+        ui.data_mut(|data| {
+            if open {
+                data.insert_temp(editor, true);
+            } else {
+                data.remove::<bool>(editor);
+            }
+        });
+    }
 }

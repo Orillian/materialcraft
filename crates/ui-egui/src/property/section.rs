@@ -26,7 +26,7 @@ struct InspectorStyle {
 
 pub(super) fn themed(ui: &mut Ui, themes: InspectorThemes, mut body: impl FnMut(&mut Ui)) {
     with_choice_style(ui, &themes, |ui| {
-        Stack::new().fill().theme(themes.body.clone()).show(ui, |ui, _| body(ui));
+        Stack::new().fill().theme(themes.body.clone()).show(ui, |ui, _| crate::docking::filled_room(ui, &mut body));
     });
 }
 
@@ -121,25 +121,40 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     use egui::{FontId, Shape, layers::ShapeIdx};
     use std::sync::Arc;
 
-    // A cached editor is replayed as a paint group. Change this pass's copy, never the stored editor.
+    // Searching a replayed group must not make a private copy of its shapes
+    fn text_run(shape: &Shape) -> Option<&egui::epaint::TextShape> {
+        match shape {
+            Shape::Text(text) => Some(text),
+            Shape::Vec(items) => text_run(items.last()?),
+            Shape::PaintChunk(items) => items.iter().rev().find_map(|item| text_run(&item.shape)),
+            _ => None,
+        }
+    }
+
+    // Detach only the group whose text will actually change
     fn last_run<'a>(shape: &'a mut Shape, clip: &'a mut egui::Rect) -> Option<(&'a mut egui::epaint::TextShape, &'a mut egui::Rect)> {
         match shape {
             Shape::Text(text) => Some((text, clip)),
             Shape::Vec(items) => last_run(items.last_mut()?, clip),
-            Shape::PaintChunk(items) => Arc::make_mut(items).iter_mut().rev().find_map(|item| last_run(&mut item.shape, &mut item.clip_rect)),
+            Shape::PaintChunk(items) => {
+                let index = items.iter().rposition(|item| text_run(&item.shape).is_some())?;
+                let item = Arc::make_mut(items).get_mut(index)?;
+                last_run(&mut item.shape, &mut item.clip_rect)
+            }
             _ => None,
         }
     }
     if craft_ui::runtime::measure::active(ui.ctx()) || !ui.is_rect_visible(field.rect) {
         return;
     }
+
     let layer = field.layer_id;
     let run = ui.ctx().graphics_mut(|layers| {
         let list = layers.get_mut(layer)?;
         (0..list.next_idx().0).rev().find_map(|index| {
             let mut run = None;
             list.mutate_shape(ShapeIdx(index), |part| {
-                if let Some((text, _)) = last_run(&mut part.shape, &mut part.clip_rect) {
+                if let Some(text) = text_run(&part.shape) {
                     run = Some((ShapeIdx(index), text.clone()));
                 }
             });
@@ -152,11 +167,13 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     if !field.rect.contains(before.center()) || text.galley.elided || !job.text.chars().any(char::is_numeric) {
         return;
     }
+
     let font = FontId::monospace(env.tokens.typography.mono.size);
     let Some(mono) = ui.ctx().fonts_mut(|fonts| {
         if !fonts.has_glyphs(&font, &job.text) {
             return None;
         }
+
         let mut job = (**job).clone();
         for section in &mut job.sections {
             section.format.font_id = font.clone();
@@ -172,8 +189,8 @@ fn number_face(ui: &Ui, field: &egui::Response, env: &Env) {
     if text.galley.elided || !field.rect.contains_rect(bounds) {
         return;
     }
-    // The editor clips to its original proportional run. Allow room for the leading
-    // digit of the wider mono run, staying inside both the field and the scroll viewport.
+
+    // Allow wider digits within the field and scroll viewport
     let visible = bounds.intersect(ui.clip_rect());
     ui.ctx().graphics_mut(|layers| {
         if let Some(list) = layers.get_mut(layer) {
@@ -260,17 +277,21 @@ fn shown(ui: &mut Ui, id: &str, title: &str, open: bool, mut body: impl FnMut(&m
     });
 }
 
-// Keep the translated group name in the accessibility tree. Only the disclosure uses display capitals.
-fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut(&mut Ui)) {
+pub(super) fn before_heading(ui: &mut Ui) {
     caption::break_group(ui);
-    let env = Env::of(ui);
 
     // Top-level sections touch. A nested heading needs room above it after a field editor
     let gap = ui.cursor().top() - ui.min_rect().bottom();
     if ui.min_rect().height() > 0.0 {
-        let inset = if caption::in_section(ui) { env.tokens.space.pad.control } else { 0.0 };
+        let inset = if caption::in_section(ui) { Env::of(ui).tokens.space.pad.control } else { 0.0 };
         ui.add_space(inset - gap.max(0.0));
     }
+}
+
+// Capitalize only the disclosure text to preserve the accessible name
+fn frame(ui: &mut Ui, id: impl egui::AsIdSalt, title: &str, mut show: impl FnMut(&mut Ui)) {
+    before_heading(ui);
+    let env = Env::of(ui);
 
     // Inset the disclosure and title controls while the fill spans the full dock width
     let room = ui.available_rect_before_wrap();

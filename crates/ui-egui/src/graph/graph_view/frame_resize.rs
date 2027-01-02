@@ -9,7 +9,7 @@ use action::Action;
 use handle::Handle;
 
 use super::{GraphView, crosses};
-use craft_behavior::{CanvasView, CursorPriority, Selection, SelectionChange};
+use craft_behavior::{CanvasView, CursorPriority, EditEvent, Selection, SelectionChange};
 use craft_ui::contract::{Bind, CollectionEvent, LeadSource};
 use craft_ui::graph::{AnnotationEvent, AnnotationKey, NodeGraphResponse};
 use craft_ui::runtime::{cursor, env::Env};
@@ -43,9 +43,23 @@ impl GraphView {
         }
     }
 
+    /// A move past slop and a release can arrive together. NodeGraph starts its drag in
+    /// that pass and reports its end later, after the frame has committed the raw release.
+    fn take_deferred_release<T>(&mut self, frame: u64, edit: &EditEvent<T>, releasing: bool) -> bool {
+        match edit {
+            EditEvent::Begin { id, .. } => self.deferred_frame_release = releasing.then_some((frame, *id)),
+            EditEvent::Commit { id, .. } | EditEvent::Cancel { id, .. } if self.deferred_frame_release == Some((frame, *id)) => {
+                self.deferred_frame_release = None;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
     pub(super) fn route_frame_input(&mut self, response: &mut NodeGraphResponse<()>, view: &CanvasView, grid: Option<u32>, over_node: impl Fn(Pos2) -> bool) {
         self.hovered_frame = None;
-        if response.annotation_rects.is_empty() && self.frame_drag.is_none() {
+        if response.annotation_rects.is_empty() && self.frame_drag.is_none() && self.deferred_frame_release.is_none() {
             return;
         }
 
@@ -55,6 +69,17 @@ impl GraphView {
             let pointer = &input.pointer;
             (pointer.interact_pos(), pointer.primary_pressed(), pointer.primary_down(), pointer.primary_released(), pointer.secondary_clicked())
         });
+
+        // The pointer may already be outside the canvas when the deferred release arrives
+        let releasing = released && self.frame_owns_press();
+        if releasing || self.deferred_frame_release.is_some() {
+            response.annotations.retain(|event| match event {
+                AnnotationEvent::Move { key: AnnotationKey::Backdrop(frame), edit, .. } => !self.take_deferred_release(*frame, edit, releasing),
+                AnnotationEvent::Resize { key: AnnotationKey::Backdrop(frame), edit, .. } => !self.take_deferred_release(*frame, edit, releasing),
+                _ => true,
+            });
+        }
+
         let env = Env::of_root(ctx);
         let hit = env.tokens.size.hit;
 

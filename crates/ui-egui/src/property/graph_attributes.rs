@@ -1,19 +1,23 @@
 use super::{graph_port::metadata_table, section};
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft_ui::display::Text;
 use craft_ui::form::Field;
 use craft_ui::pickers::Select;
-use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
-use materialcraft_engine::core::GRAPH_TYPES;
+use materialcraft_engine::core::{GRAPH_TYPES, Graph};
 use serde_json::json;
 
 /// The attribute fields of a graph: identifier, the descriptive texts and whether the Library lists it; a material
 /// graph also shows its type.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
     let Ok(graph) = target.get(&app.session).cloned() else { return };
+    fields(app, ui, target, &graph);
+    presentation(app, ui, target, &graph);
+}
+
+pub(super) fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, graph: &Graph) {
     let function = graph.function.is_some();
     let name = ("name", "Identifier", &graph.name);
     let label = ("label", "Label", &graph.attributes.label);
@@ -35,15 +39,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
 
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
         for (key, label, current) in rows {
-            let _ = crate::properties::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
-                let mut field = TextField::new(tr(label), Bind::given(current.clone())).sizing(Sizing::FillWidth);
-                if key == "description" {
-                    field = field.lines(6);
-                }
-                let events = field.show(ui).events;
-                let command = if key == "name" { "graph.rename" } else { "graph.attributes" };
-                let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
-            });
+            let mut field = super::caption::text_field(ui, tr(label), current).id_salt(key);
+            if key == "description" {
+                field = field.lines(6);
+            }
+            let events = field.show(ui).events;
+            let command = if key == "name" { "graph.rename" } else { "graph.attributes" };
+            let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
         }
         if let Some(current) = graph_type {
             super::graph::physical_size(app, ui, target);
@@ -70,9 +72,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             |listed| json!({"document": target.document, "graph": target.graph, "hideInLibrary": !listed}),
         );
     });
+}
+
+pub(super) fn presentation(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, graph: &Graph) {
     metadata_table::section(app, ui, metadata_table::Owner::Graph(target));
     section(ui, "graph-presentation", tr("Graph appearance"), |ui| {
-        if !function {
+        if graph.function.is_none() {
             material_model(app, ui, target, &graph.material_model);
         }
         icon(app, ui, target, &graph.icon);
@@ -88,15 +93,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         );
         if template.enabled {
             for (key, label, text) in [("category", "Template category", &template.category), ("description", "Template description", &template.description)] {
-                let _ = super::caption::field(ui, tr(label)).id_salt(("template", key)).show(ui, |ui, _| {
-                    let mut field = TextField::new(tr(label), Bind::given(text.clone())).sizing(Sizing::FillWidth);
-                    if key == "description" {
-                        field = field.lines(3);
-                    }
-                    let events = field.show(ui).events;
-                    let _ =
-                        commit_only(app, &events, "graph.attributes", |text| json!({"document":target.document, "graph":target.graph, "template":{key:text}}));
-                });
+                let mut field = super::caption::text_field(ui, tr(label), text).id_salt(("template", key));
+                if key == "description" {
+                    field = field.lines(3);
+                }
+                let events = field.show(ui).events;
+                let _ = commit_only(app, &events, "graph.attributes", |text| json!({"document":target.document, "graph":target.graph, "template":{key:text}}));
             }
             Text::new(tr("New copies include their own dependencies and stay separate from this graph.")).show(ui);
         }

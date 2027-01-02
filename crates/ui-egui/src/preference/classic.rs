@@ -55,11 +55,14 @@ fn flatten_frames(ui: &Ui, env: &Env, first: egui::layers::ShapeIdx, page: Rect,
     let rtl = env.direction.is_rtl();
     let pad = &env.tokens.space.pad;
     let bleed = pad.dialog + pad.regular - edge;
-    let scrollbar = ui.spacing().scroll.allocated_width() + edge;
+
+    // The settings column reserves Craft's scrollbar lane when its content overflows
+    let scrollbar = style.scroll_bar().thickness + edge;
     let mut rail: Option<PageRail> = None;
     let mut top = page.top();
     ui.ctx().graphics_mut(|layers| {
         let Some(list) = layers.get_mut(layer) else { return };
+
         for index in first.0 + 1..list.next_idx().0 {
             list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
                 if let Some(rail) = rail
@@ -108,7 +111,7 @@ fn flatten_frames(ui: &Ui, env: &Env, first: egui::layers::ShapeIdx, page: Rect,
                     Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width(), edge))
                 };
 
-                // Each old outline was clipped to its box. The gap is outside it
+                // The divider lies outside the old outline's clip
                 entry.clip_rect = page.with_min_y(divider.unwrap_or(top)).with_max_y(footer);
                 entry.shape = Shape::rect_filled(rule, 0, color);
             });
@@ -167,7 +170,7 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
     let shown = window.show(ui, |ui, cx| {
         let (model, state) = &mut *session.borrow_mut();
 
-        // Validation needs its own line. In the footer's leading slot it can crowd out the action buttons
+        // A separate validation line keeps the footer actions reachable
         let graphite = crate::appearance::is_graphite(&env);
         let search = graphite.then(|| search_header(ui, &env)).flatten();
 
@@ -175,7 +178,19 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
         let stack = if graphite { dialog::inset_sides() } else { Stack::new() };
         let mut divider = None;
         let body = stack.fill().show(ui, |ui, _| {
-            let first = (graphite && !ui.is_sizing_pass() && !craft_ui::runtime::measure::active(ui.ctx())).then(|| ui.painter().add(Shape::Noop));
+            // The page fills the room left by search and the footer, with its own scrolling settings
+            let room = ui.available_rect_before_wrap();
+            let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
+            if measuring && room.is_finite() {
+                ui.expand_to_include_rect(room);
+                return;
+            }
+
+            // Classic puts its search field inside the page when it has no header slot
+            let search_height = if search.is_some() { 0.0 } else { StyleCx::of_env(ui.ctx(), &env).control().height + env.tokens.space.gap.row };
+            model.page_height = (ui.available_height() - search_height).max(0.0);
+
+            let first = (graphite && !measuring).then(|| ui.painter().add(Shape::Noop));
             let page = PreferencesPage::new(Bind::bound(state)).layout(PreferencesLayout::Classic);
             let align = |values: &mut craft_ui::runtime::env::AppValues| {
                 values.set(CaptionAlign::Start);
@@ -210,14 +225,16 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
             } else {
                 with_values(ui, align, |ui| page.show(ui, model))
             };
+
             if let Some(first) = first
                 && let Some(rail) = flatten_frames(ui, &env, first, result.response.rect, divider)
             {
                 rail.margins(ui, &env, first, &result, state);
                 let margin = env.tokens.space.pad.regular + env.tokens.space.pad.dialog - env.tokens.stroke.thin;
                 let page = result.response.rect.expand2(vec2(margin, 0.0)).with_min_y(divider.unwrap_or(rail.pane.top()));
-                rail.tab_rules(ui, &env, page, model.tab_edges);
+                rail.shortcut_rules(ui, &env, page, model.shortcut_rules);
             }
+
             if result.escaped {
                 cx.request_close();
             }
@@ -230,6 +247,7 @@ pub(super) fn show(ui: &mut Ui, state: &mut PreferencesState, model: PrefsDraft<
         }
         dialog::footer_rule(ui, body.output.rect);
     });
+
     if let Some(reason) = shown.output.closed {
         if reason != CloseReason::Activated {
             session.borrow_mut().0.cancel();
@@ -296,27 +314,79 @@ mod tests {
                 MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
                 craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
             })
-            .build_ui_state(|ui, app| super::super::show(app, ui), app);
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    if app.ui.windows.preferences {
+                        super::super::show(app, ui);
+                    }
+                },
+                app,
+            );
         harness.run_steps(4);
         harness
     }
 
     #[test]
-    fn clicking_the_navigation_margin_switches_the_preferences_page() {
-        use egui::{Event, Modifiers, PointerButton};
+    fn cancelling_preferences_discards_the_staged_brightness() {
+        let mut harness = preferences("general");
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::ComboBox, "Brightness").value().unwrap();
+        let original = shown(&harness);
+        let other = crate::appearance::brightness_labels().into_iter().find(|name| *name != original).unwrap();
+        harness.get_by_role_and_label(Role::ComboBox, "Brightness").click();
+        harness.run_steps(4);
+        harness.get_by_role_and_label(Role::ListBoxOption, other).click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), other);
+
+        harness.get_by_role_and_label(Role::Button, "Cancel").click();
+        harness.run_steps(4);
+        assert!(!harness.state().ui.windows.preferences);
+        harness.state_mut().ui.windows.preferences = true;
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+    }
+
+    #[test]
+    fn idle_general_sliders_accept_a_drag_and_follow_reset() {
+        use egui_kittest::kittest::NodeT as _;
 
         let mut harness = preferences("general");
-        let projects = harness.get_by_role_and_label(Role::ListItem, "Projects").rect();
-        let dialog = harness.get_by_role_and_label(Role::Dialog, "Preferences").rect();
-        let pos = egui::pos2(dialog.left().midpoint(projects.left()), projects.center().y);
-        harness.hover_at(pos);
+        let name = "Undo history (steps)";
+        let shown = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, name).accesskit_node().numeric_value().unwrap();
+        let original = shown(&harness);
+        let track = harness.get_by_role_and_label(Role::Slider, name).rect();
+        let start = track.center();
+        let end = start + egui::vec2(track.width() * 0.25, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        harness.hover_at(start);
         harness.step();
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-            harness.step();
-        }
+        harness.event(button(start, true));
+        harness.step();
+        harness.hover_at(end);
+        harness.step();
+        harness.event(button(end, false));
+        harness.run_steps(4);
 
-        assert_eq!(harness.state().ui.preferences_page, "projects");
+        let staged = harness.state().ui.preferences.draft.as_ref().unwrap().prefs.history.undo_limit;
+        assert!(shown(&harness) > original);
+        assert_eq!(shown(&harness), f64::from(staged));
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
+
+        harness.get_by_role_and_label(Role::Button, "Reset Section").click();
+        harness.run_steps(4);
+        assert_eq!(shown(&harness), original);
+
+        harness.get_by_role_and_label(Role::TextInput, "Search settings").click();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("Undo history".into()));
+        harness.run_steps(4);
+        assert!(harness.query_by_role_and_label(Role::ComboBox, "Language").is_none());
+        harness.get_by_role_and_label(Role::Slider, name).focus();
+        harness.run_steps(3);
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_steps(3);
+        assert!(shown(&harness) > original);
+        assert_eq!(f64::from(harness.state().ui.prefs.history.undo_limit), original);
     }
 
     #[test]

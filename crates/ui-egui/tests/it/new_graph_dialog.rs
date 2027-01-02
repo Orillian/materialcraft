@@ -148,20 +148,8 @@ fn closing_the_destination_does_not_retarget_the_creation_form() {
     assert!(!harness.get_by_role_and_label(Role::Button, "Create").accesskit_node().is_disabled());
 }
 
-fn painted_rect(h: &Harness<'_, MaterialCraftApp>, matches: impl Fn(&egui::epaint::RectShape) -> bool) -> Option<egui::epaint::RectShape> {
-    fn find(shape: &egui::Shape, matches: &impl Fn(&egui::epaint::RectShape) -> bool) -> Option<egui::epaint::RectShape> {
-        match shape {
-            egui::Shape::Vec(items) => items.iter().rev().find_map(|part| find(part, matches)),
-            egui::Shape::PaintChunk(items) => items.iter().rev().find_map(|part| find(&part.shape, matches)),
-            egui::Shape::Rect(r) if matches(r) => Some(r.clone()),
-            _ => None,
-        }
-    }
-    h.output().shapes.iter().rev().find_map(|part| find(&part.shape, &matches))
-}
-
 fn painted_fill(h: &Harness<'_, MaterialCraftApp>, matches: impl Fn(egui::Rect) -> bool) -> Option<egui::Color32> {
-    painted_rect(h, |r| matches(r.rect) && r.fill.a() > 0).map(|r| r.fill)
+    super::painted_rect(h, |r| matches(r.rect) && r.fill.a() > 0).map(|r| r.fill)
 }
 
 #[test]

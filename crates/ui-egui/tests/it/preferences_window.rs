@@ -86,15 +86,8 @@ fn accent_swatches_preview_the_applied_color() {
     open(&mut harness);
     let swatch = |h: &Harness<'_, MaterialCraftApp>, role: Role, name: &str| {
         let row = h.get_by_role_and_label(role, name).rect();
-        h.output()
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(r) if row.contains_rect(r.rect) && r.rect.width() == r.rect.height() && r.fill.is_opaque() && !r.stroke.is_empty() => {
-                    Some(r.fill)
-                }
-                _ => None,
-            })
+        super::painted_rect(h, |r| row.contains_rect(r.rect) && r.rect.width() == r.rect.height() && r.fill.is_opaque() && !r.stroke.is_empty())
+            .map(|r| r.fill)
             .unwrap_or_else(|| panic!("no swatch in {name}"))
     };
     let displayed = |h: &Harness<'_, MaterialCraftApp>| swatch(h, Role::ComboBox, "Accent color");

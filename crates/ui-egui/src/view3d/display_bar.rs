@@ -3,7 +3,7 @@
 
 use crate::toolbar::dropdown::Picker as _;
 use craft_behavior::IconId;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowContainer as _};
 use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
@@ -16,6 +16,9 @@ use serde_json::json;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::viewport_toolbar::Toolbar;
+
+mod display_controls;
+use display_controls::DisplayControls;
 
 /// The size of the render progress, in points
 const PROGRESS: egui::Vec2 = vec2(88.0, 14.0);
@@ -33,9 +36,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let bar = crate::toolbar::tools("3D view display");
     let _ = bar.trailing(|ui, _| render_progress(ui, side, progress)).show(ui, |ui, _| {
         moving = Toolbar::Display.grip(ui, &mut app.ui.view_toolbars);
-        shading_menu(app, ui);
-        channel_menu(app, ui);
-        color_space_menu(app, ui);
+
+        // A progress update or toolbar drag leaves the three display choices unchanged
+        MemoView::new("display-controls", DisplayControls::new(app), |controls, ui| {
+            shading_menu(controls.app, ui);
+            channel_menu(controls.app, ui);
+            color_space_menu(controls.app, ui);
+        })
+        .shown_out_of_view()
+        .show(ui);
     });
     moving
 }

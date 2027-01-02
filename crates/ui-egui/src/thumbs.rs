@@ -22,11 +22,17 @@ use materialcraft_engine::nodes::{CookContext, catalog, resolve_params};
 pub struct Thumbs {
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheMaintenance>,
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_workers: Arc<PreviewWorkers>,
     clear_epoch: u64,
     node_keys: RefCell<HashMap<GraphRef, CardKeys>>,
     next_node_key: Cell<u64>,
     last_package_generation: Cell<u64>,
     last_pending_face: std::cell::Cell<Option<u64>>,
+    last_pending_library: Cell<Option<u64>>,
+    last_pending_environment: Cell<Option<u64>>,
+    hold_environment: bool,
+    last_library_request: Cell<Option<(u64, ThumbRequest)>>,
 }
 
 #[path = "node_face.rs"]
@@ -45,6 +51,8 @@ pub(crate) use graph_icon::GraphIcon;
 use materialcraft_engine::eval::NODE_FACE_SIDE;
 const NODE_THUMB_STORE: &str = "materialcraft-node-thumbs";
 const CARD_THUMB_STORE: &str = "materialcraft-card-thumbs";
+pub(crate) const LIBRARY_THUMB_STORE: &str = "materialcraft-library-thumbs";
+const ENVIRONMENT_PREVIEW_STORE: &str = "materialcraft-environment-previews";
 const TEMPLATE_STORE: &str = "materialcraft-template-thumbs";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,6 +93,8 @@ pub struct LibrarySource {
     library: Arc<NodeLibrary>,
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_workers: Arc<PreviewWorkers>,
 }
 
 impl ThumbSource<LibraryThumb> for LibrarySource {
@@ -97,15 +107,11 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
     }
 
     fn render(&self, key: &LibraryThumb, request: &ThumbRequest) -> ThumbRender {
-        // The browser has no library files to cook graphs from
-        #[cfg(target_arch = "wasm32")]
-        if matches!(key, LibraryThumb::Graph { .. }) {
-            return ThumbRender::Blank;
-        }
-
         let (library, key, side) = (Arc::clone(&self.library), key.clone(), request.side);
         #[cfg(not(target_arch = "wasm32"))]
-        let persistence = self.persistence.clone();
+        let preview_workers = Arc::clone(&self.preview_workers);
+        #[cfg(not(target_arch = "wasm32"))]
+        let persistence = if matches!(key, LibraryThumb::Environment(_)) { None } else { self.persistence.clone() };
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let count = self.render_count.clone();
         ThumbRender::Later(Box::new(move |cancel: &Cancel| {
@@ -115,14 +121,63 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
                 if let Some(count) = count {
                     count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                library_render(&library, &key, side, cancel)
+                if cancel.is_cancelled() {
+                    return None;
+                }
+
+                let render = || library_render(&library, &key, side, cancel);
+                match key {
+                    LibraryThumb::Graph { .. } | LibraryThumb::Environment(_) => background_preview(&preview_workers, render),
+                    LibraryThumb::Node(_) => render(),
+                }
             });
             #[cfg(target_arch = "wasm32")]
-            let rgba = library_render(&library, &key, side, cancel);
+            let rgba = match &key {
+                // Web builds only have the packaged image for library graphs
+                LibraryThumb::Graph { .. } => graph_icon_pixels(&library, &key, side, cancel),
+                _ => library_render(&library, &key, side, cancel),
+            };
             let height = if matches!(key, LibraryThumb::Environment(_)) { (side / 2).max(1) } else { side };
             Ok(rgba.map_or(LoadedPicture::Blank, |rgba| LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize, height as usize], &rgba))))
         }))
     }
+}
+
+/// Share the fallback workers across this app's tile requests. Creating new threads on
+/// every scroll leaves large temporary allocations in separate allocator arenas.
+#[cfg(not(target_arch = "wasm32"))]
+type PreviewWorkers = std::sync::Mutex<Option<Arc<rayon::ThreadPool>>>;
+
+/// Start workers only on a cache miss. Keep nested work off the foreground pool.
+#[cfg(not(target_arch = "wasm32"))]
+fn background_preview<T: Send>(workers: &PreviewWorkers, render: impl FnOnce() -> T + Send) -> T {
+    let available = rayon::current_num_threads();
+    if available <= 1 {
+        return render();
+    }
+
+    // Release the lock before running either the Library or the panorama job
+    let pool = {
+        let mut shared = workers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shared.is_none() {
+            *shared = rayon::ThreadPoolBuilder::new().num_threads((available - 1).min(2)).build().ok().map(Arc::new);
+        }
+        shared.clone()
+    };
+
+    match pool {
+        Some(pool) => pool.install(render),
+        None => render(),
+    }
+}
+
+/// Resolve the graph's own image before fingerprinting or cooking any of its dependencies.
+/// These are display pixels. Keep them out of the material evaluator and the disposable disk cache.
+fn graph_icon_pixels(library: &NodeLibrary, key: &LibraryThumb, side: u32, cancel: &Cancel) -> Option<Vec<u8>> {
+    let LibraryThumb::Graph { package, graph } = key else { return None };
+    let source = library.packages.get(package)?;
+    let (_, graph) = source.graph_by_name(graph)?;
+    GraphIcon::from_package(source, &graph.icon)?.tile(side, cancel)
 }
 
 /// Renders `key` at `side`, through the disk cache when persistence is on.
@@ -135,6 +190,25 @@ fn library_pixels(
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
     render: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    if let Some(pixels) = graph_icon_pixels(library, key, side, cancel) {
+        return (!cancel.is_cancelled()).then_some(pixels);
+    }
+
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    // Functions have no material output to cook
+    if let LibraryThumb::Graph { package, graph } = key
+        && library.packages.get(package).and_then(|source| source.graph_by_name(graph)).is_some_and(|(_, graph)| graph.function.is_some())
+    {
+        return None;
+    }
+
     let disk = persistence.and_then(preview_disk_cache::PreviewDiskCache::configured);
     let fingerprint = disk.as_ref().filter(|disk| disk.enabled()).and_then(|_| match key {
         LibraryThumb::Node(id) => {
@@ -287,14 +361,92 @@ impl Thumbs {
     pub fn library_thumbs(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
         const MAX_LIBRARY_SIDE_PX: u32 = 80;
 
-        self.library_store(ctx, "materialcraft-library-thumbs", MAX_LIBRARY_SIDE_PX)
+        self.library_store(ctx, LIBRARY_THUMB_STORE, MAX_LIBRARY_SIDE_PX)
+    }
+
+    /// Share the Library's actual tile size and monitor scale with the node shortcuts list.
+    pub(crate) fn library_request(&self, ctx: &egui::Context, points: f32) -> ThumbRequest {
+        let request = ThumbRequest::for_cell(points, ctx.pixels_per_point());
+        self.last_library_request.set(Some((ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT), request)));
+        request
+    }
+
+    /// The store keeps one revision per node, so different sizes would replace each other's jobs.
+    pub(crate) fn shortcut_request(&self, ctx: &egui::Context, points: f32) -> ThumbRequest {
+        // A floating Library can draw after Preferences, so keep the previous frame's request too
+        if let Some((frame, request)) = self.last_library_request.get()
+            && ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(frame) <= 1
+        {
+            return request;
+        }
+
+        ThumbRequest::for_cell(points, ctx.pixels_per_point())
+    }
+
+    /// Library tiles and the shortcuts list share a queue. A held request has no job to cancel.
+    pub(crate) fn library_picture(
+        &self,
+        ctx: &egui::Context,
+        store: &Thumbnails<LibraryThumb>,
+        source: &LibrarySource,
+        key: &LibraryThumb,
+        request: &ThumbRequest,
+    ) -> TextureState {
+        let state = store.state(ctx, source, key, request, Priority::VISIBLE);
+        Self::track_pending(ctx, &self.last_pending_library, &state);
+        state
+    }
+
+    fn track_pending(ctx: &egui::Context, pending: &Cell<Option<u64>>, state: &TextureState) {
+        if matches!(state, TextureState::Loading { waited: Some(_), .. }) {
+            pending.set(Some(ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)));
+        } else if let Some(last) = pending.get()
+            && ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) > 1
+        {
+            // The loader already retired stale work on this frame's first request
+            pending.set(None);
+        }
+    }
+
+    /// An empty search or a closed panel can leave the loader with no further requests to retire its jobs.
+    pub(crate) fn finish_library_frame(&self, ctx: &egui::Context) {
+        Self::retire_hidden(ctx, &self.last_pending_library, || self.library_thumbs(ctx));
+        Self::retire_hidden(ctx, &self.last_pending_environment, || self.environment_previews(ctx));
+    }
+
+    fn retire_hidden(ctx: &egui::Context, pending: &Cell<Option<u64>>, store: impl FnOnce() -> Thumbnails<LibraryThumb>) {
+        let Some(last) = pending.get() else { return };
+        match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {
+            0 => {}
+
+            // One more pass retires jobs after the loader’s grace frame
+            1 => ctx.request_repaint_after(craft_ui::runtime::egui::repaint::NEXT_FRAME),
+            _ => {
+                let store = store();
+                store.retain(ctx, |key| store.waited(ctx, key).is_none());
+                pending.set(None);
+            }
+        }
     }
 
     /// Properties can show the same HDR as a Library tile at a different size in the same frame.
-    pub(crate) fn environment_previews(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
+    fn environment_previews(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
         const PANORAMA_WIDTH_PX: u32 = 1024;
 
-        self.library_store(ctx, "materialcraft-environment-previews", PANORAMA_WIDTH_PX)
+        let store = self.library_store(ctx, ENVIRONMENT_PREVIEW_STORE, PANORAMA_WIDTH_PX);
+        store.hold(self.hold_environment);
+        store
+    }
+
+    /// Prepare a panorama only when its Properties row is painted.
+    pub(crate) fn paint_environment(&self, cx: &craft_ui::primitives::ContentPainterCx, rect: egui::Rect, library: &Arc<NodeLibrary>, file: &str) {
+        let ctx = cx.painter.ctx();
+        let store = self.environment_previews(ctx);
+        let key = LibraryThumb::Environment(file.into());
+        let request = ThumbRequest::for_cell(rect.size().max_elem(), cx.pixels_per_point());
+        let state = store.state(ctx, &self.library_source(library), &key, &request, Priority::VISIBLE);
+        Self::track_pending(ctx, &self.last_pending_environment, &state);
+        store.paint(cx, rect, &state, &craft_ui::primitives::ThumbPaint::default());
     }
 
     fn library_store(&self, ctx: &egui::Context, name: &'static str, max_side: u32) -> Thumbnails<LibraryThumb> {
@@ -320,8 +472,7 @@ impl Thumbs {
     /// No cook jobs or disk I/O, so this store remains available while a
     /// foreground job has paused the live template queue.
     pub(crate) fn bundled_templates(&self, ctx: &egui::Context) -> Thumbnails<ThumbKey> {
-        // The shared upload limit can otherwise defer pictures even after
-        // synchronous decoding. Keep the normal byte budget for this store.
+        // Allow all bundled cards to upload together within the normal byte budget
         let cards = materialcraft_engine::samples::STARTERS.len();
         let mut options = ThumbnailOptions::new().max_side(template_preview::PREVIEW_SIDE).lanes(0).renders_per_pass(cards);
         options.store.budget.uploads_per_pass = cards;
@@ -365,6 +516,8 @@ impl Thumbs {
             render_count: None,
             library: Arc::clone(library),
             #[cfg(not(target_arch = "wasm32"))]
+            preview_workers: Arc::clone(&self.preview_workers),
+            #[cfg(not(target_arch = "wasm32"))]
             persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
         }
     }
@@ -381,7 +534,7 @@ impl Thumbs {
         let (error, clear_pending) = (None, false);
 
         self.library_thumbs(ctx).hold(busy || clear_pending);
-        self.environment_previews(ctx).hold(busy || clear_pending);
+        self.hold_environment = busy || clear_pending;
         self.templates(ctx).hold(busy || clear_pending);
 
         error
@@ -481,6 +634,46 @@ fn render_native(id: &str, side: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn library_uses_the_graphs_own_icon_and_generates_only_when_missing_or_damaged() {
+        let library = NodeLibrary::shared();
+        let package = "sbs://3d_perlin_noise.sbs";
+        let key = |graph: &str| LibraryThumb::Graph { package: package.into(), graph: graph.into() };
+        let cancel = Cancel::new();
+        let calls = Cell::new(0);
+        let load = |library: &Arc<NodeLibrary>, graph, side| {
+            library_pixels(library, &key(graph), side, &cancel, None, || {
+                calls.set(calls.get() + 1);
+                Some(Vec::new())
+            })
+        };
+
+        let first = "3D_perlin_noise";
+        let second = "3D_perlin_noise_fractal";
+        let tile = load(&library, first, 64).unwrap();
+        assert_eq!(tile.len(), 64 * 64 * 4);
+        assert_ne!(tile, load(&library, second, 64).unwrap());
+        assert_eq!(load(&library, first, 80).unwrap().len(), 80 * 80 * 4);
+        assert_eq!(calls.get(), 0);
+
+        let mut changed = (*library.packages[package]).clone();
+        let (index, graph) = changed.graph_by_name(first).unwrap();
+        let icon = graph.icon.clone();
+        let mut other = NodeLibrary::default();
+        changed.resources.iter_mut().find(|r| r.name == icon).unwrap().bytes = materialcraft_engine::core::ResourceBytes::new(vec![1, 2, 3]);
+        other.packages.insert(package.into(), Arc::new(changed.clone()));
+        assert_eq!(load(&Arc::new(other), first, 64), Some(Vec::new()));
+        changed.graphs[index].icon.clear();
+        let mut without = NodeLibrary::default();
+        without.packages.insert(package.into(), Arc::new(changed));
+        assert_eq!(load(&Arc::new(without), first, 64), Some(Vec::new()));
+        assert_eq!(calls.get(), 2);
+        cancel.cancel();
+        assert!(load(&library, first, 64).is_none());
+        assert_eq!(calls.get(), 2);
+    }
 
     #[test]
     fn retiring_a_deleted_card_skips_unchanged_graphs() {
@@ -631,12 +824,143 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
+    fn a_library_fallback_limits_nested_worker_jobs_without_changing_the_foreground_pool() {
+        for workers in [1, 4] {
+            let foreground = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+            let thumbs = Thumbs::default();
+            let pool = &thumbs.preview_workers;
+            let source = thumbs.library_source(&Arc::new(NodeLibrary::default()));
+
+            foreground.install(|| {
+                let (first, second) = background_preview(pool, || rayon::join(rayon::current_num_threads, rayon::current_num_threads));
+                assert_eq!(first, second);
+                if workers > 1 {
+                    assert!(first < workers);
+                    let shared = Arc::downgrade(pool.lock().unwrap().as_ref().unwrap());
+                    let next = background_preview(&source.preview_workers, rayon::current_num_threads);
+
+                    assert_eq!(next, first);
+                    assert!(std::sync::Weak::ptr_eq(&shared, &Arc::downgrade(pool.lock().unwrap().as_ref().unwrap())));
+                } else {
+                    assert_eq!(first, workers);
+                    assert!(pool.lock().unwrap().is_none());
+                }
+
+                assert_eq!(rayon::current_num_threads(), workers);
+            });
+
+            let shared = pool.lock().unwrap().as_ref().map(Arc::downgrade);
+            drop(source);
+            drop(thumbs);
+
+            assert!(shared.is_none_or(|pool| pool.upgrade().is_none()));
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn an_abandoned_library_job_releases_its_source_and_keeps_the_previous_picture() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let ctx = egui::Context::default();
+        let thumbs = Thumbs::default();
+        let jobs = Arc::new(craft_host::ManualJobs::new());
+        let store = Thumbnails::in_context(&ctx, LIBRARY_THUMB_STORE, ThumbnailOptions::new().lanes(1).jobs(jobs.clone()));
+        let key = LibraryThumb::Node("uniform".into());
+        let previous = Revision::new(0);
+        let image = ColorImage::filled([16, 16], egui::Color32::GRAY);
+        let texture = store.cache().put(&ctx, key.clone(), previous, image);
+        let source = thumbs.library_source(&Arc::new(NodeLibrary::default()));
+        let library = Arc::downgrade(&source.library);
+        let request = ThumbRequest::exact(64.0, 1.0);
+        let wake = Arc::new(AtomicBool::new(false));
+        let observed = Arc::clone(&wake);
+        ctx.set_repaint_observer(move |_| observed.store(true, Ordering::Relaxed));
+        let draw = |visible: Option<&LibrarySource>| {
+            let mut requested = false;
+            let mut frame = ctx.run_ui(Default::default(), |ui| {
+                if let Some(source) = visible {
+                    let state = thumbs.library_picture(ui.ctx(), &store, source, &key, &request);
+                    assert!(matches!(state, TextureState::Loading { stand_in: Some(_), waited: Some(_), .. }));
+                }
+
+                wake.store(false, Ordering::Relaxed);
+                thumbs.finish_library_frame(ui.ctx());
+                requested |= wake.load(Ordering::Relaxed);
+            });
+            frame.textures_delta.clear();
+            requested
+        };
+
+        assert!(!draw(Some(&source)), "a visible tile waits for its worker without polling");
+        assert!(!draw(Some(&source)));
+        drop(source);
+        assert!(library.upgrade().is_some(), "the queued job owns the library");
+        assert!(draw(None), "the first hidden frame schedules a cleanup");
+        assert!(store.waited(&ctx, &key).is_some());
+
+        draw(None);
+        assert!(library.upgrade().is_none(), "the abandoned job dropped before its worker ran");
+        assert!(store.waited(&ctx, &key).is_none());
+        jobs.run_all();
+        assert!(!draw(None), "an empty panel stops requesting frames");
+        assert_eq!(store.cache().state(&ctx, &key, previous).shown().map(|tile| tile.id), Some(texture.id));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn closing_environment_properties_retires_only_its_panorama_job() {
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::default();
+        let jobs = Arc::new(craft_host::ManualJobs::new());
+        let store = |name| Thumbnails::in_context(&ctx, name, ThumbnailOptions::new().lanes(1).jobs(jobs.clone()));
+        let properties = store(ENVIRONMENT_PREVIEW_STORE);
+        let tiles = store(LIBRARY_THUMB_STORE);
+        let file = materialcraft_engine::geom::view::ENVIRONMENTS[0].1;
+        let key = LibraryThumb::Environment(file.into());
+        let tile = ThumbRequest::for_cell(64.0, 1.0);
+        let source = thumbs.library_source(&Arc::new(NodeLibrary::default()));
+        let draw = |thumbs: &Thumbs, preview: Option<&Arc<NodeLibrary>>| {
+            let mut frame = ctx.run_ui(Default::default(), |ui| {
+                let _ = thumbs.library_picture(ui.ctx(), &tiles, &source, &key, &tile);
+                if let Some(library) = preview {
+                    let env = craft_ui::runtime::env::Env::of(ui);
+                    let cx = craft_ui::primitives::ContentPainterCx::new(ui.painter().clone(), &env, craft_ui::style::Ink::OnPanel);
+                    thumbs.paint_environment(&cx, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512.0, 256.0)), library, file);
+                }
+                thumbs.finish_library_frame(ui.ctx());
+            });
+            frame.textures_delta.clear();
+        };
+
+        let library = Arc::new(NodeLibrary::default());
+        let previous = Arc::downgrade(&library);
+        let _ = thumbs.frame(&ctx, true);
+        draw(&thumbs, Some(&library));
+        assert!(properties.waited(&ctx, &key).is_none(), "a foreground cook holds new panorama requests");
+
+        let _ = thumbs.frame(&ctx, false);
+        draw(&thumbs, Some(&library));
+        drop(library);
+        draw(&thumbs, None);
+        assert!(properties.waited(&ctx, &key).is_some(), "a hidden row gets one grace frame");
+        draw(&thumbs, None);
+
+        assert!(properties.waited(&ctx, &key).is_none());
+        assert!(previous.upgrade().is_none(), "the hidden job released its source before its worker ran");
+        assert!(tiles.waited(&ctx, &key).is_some(), "the visible tile uses its own queue");
+        tiles.retain(&ctx, |_| false);
+        jobs.run_all();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn environment_jobs_release_the_library_on_drop_cancellation_and_completion() {
         let request = ThumbRequest::for_cell(80.0, 1.0);
         for &(id, _) in materialcraft_engine::geom::view::ENVIRONMENTS {
             let file = materialcraft_engine::geom::view::environment_asset(id).unwrap().1;
             let key = LibraryThumb::Environment(file.into());
-            let source = LibrarySource { library: Arc::new(NodeLibrary::default()), render_count: None, persistence: None };
+            let source = Thumbs::default().library_source(&Arc::new(NodeLibrary::default()));
             let weak = Arc::downgrade(&source.library);
             let queued = || {
                 let ThumbRender::Later(job) = source.render(&key, &request) else { panic!("expected a queued environment") };

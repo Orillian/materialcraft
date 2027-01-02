@@ -16,18 +16,23 @@
 /// graphics is named as the likely cause, not the certain one.
 pub(crate) fn message(error: &eframe::Error) -> String {
     match error {
-        eframe::Error::AppCreation(_) => format!("MaterialCraft could not start: {error}"),
-        _ => format!(
-            "MaterialCraft's window could not start or stopped with an error: {error}\n\nIf this keeps happening, updating the graphics driver often fixes it."
-        ),
+        eframe::Error::AppCreation(cause) => creation_message(cause),
+        _ => window_message(error),
     }
 }
 
+pub(crate) fn creation_message(cause: impl std::fmt::Display) -> String {
+    format!("MaterialCraft could not start: app creation error: {cause}")
+}
+
+pub(crate) fn window_message(error: impl std::fmt::Display) -> String {
+    format!("MaterialCraft's window could not start or stopped with an error: {error}\n\nIf this keeps happening, updating the graphics driver often fixes it.")
+}
+
 /// Logs the failure and shows it in a dialog, which stays until the user closes it.
-pub(crate) fn report(error: &eframe::Error) {
-    let message = message(error);
+pub(crate) fn report(message: &str) {
     log::error!("{message}");
-    let _ = rfd::MessageDialog::new().set_title("MaterialCraft").set_description(&message).set_level(rfd::MessageLevel::Error).show();
+    let _ = rfd::MessageDialog::new().set_title("MaterialCraft").set_description(message).set_level(rfd::MessageLevel::Error).show();
 }
 
 #[cfg(test)]

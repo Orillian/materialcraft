@@ -9,12 +9,12 @@ use super::shortcut_slots::ShortcutSlots as Slots;
 use super::shortcut_tab::ShortcutTab;
 use craft_behavior::{ColumnWidth, IconId};
 use craft_keymap::{AssignError, Binding, Chord, CommandDef, CommandRef, Key, Overrides, Platform, Policy, Trigger};
-use craft_ui::contract::{Bind, Gap, Lazy, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, Lazy, Pad, PadEdges, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Elide, Icon, Picture, Shade, Text};
-use craft_ui::layout_components::{Grid, Row};
+use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::list::ThumbAspect;
 use craft_ui::patterns::preferences::{PageSpec, RowKind, RowSpec};
-use craft_ui::primitives::{IconSpec, Priority, ThumbPaint, ThumbRequest, Thumbnails};
+use craft_ui::primitives::{IconSpec, ThumbPaint, ThumbRequest, Thumbnails};
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{StyleCx, TypeRole};
 use craft_ui::text::TextField;
@@ -30,7 +30,7 @@ use crate::graph::editor_target::EditorTarget;
 use crate::i18n::{tr, trf};
 use crate::node_shortcuts::creation;
 use crate::state::Prefs;
-use crate::thumbs::{LibrarySource, LibraryThumb};
+use crate::thumbs::{LibrarySource, LibraryThumb, Thumbs};
 
 const NODES: &str = "shortcuts.nodes";
 /// The side of a row's node picture, in points
@@ -97,12 +97,13 @@ pub(super) fn reset(state: &mut super::preferences_state::State, platform: Platf
     }
 }
 
-fn tabs(ui: &mut Ui, state: &mut super::preferences_state::State, edges: &mut [Option<f32>; 2]) {
+fn tabs(ui: &mut Ui, state: &mut super::preferences_state::State, rules: &mut [Option<f32>; 3]) {
     let before = (state.shortcut_tab, state.shortcut_graph);
     let categories = crate::toolbar::dialog_tabs::show(ui, "Shortcut categories", &ShortcutTab::ALL, ShortcutTab::label, &mut state.shortcut_tab);
     let graphs = (state.shortcut_tab == ShortcutTab::Nodes)
         .then(|| crate::toolbar::dialog_tabs::show(ui, "Graph type", &EditorTarget::ALL, EditorTarget::graph_name, &mut state.shortcut_graph));
-    *edges = [Some(categories), graphs].map(|tab| tab.filter(|rect| ui.clip_rect().y_range().contains(rect.bottom())).map(|rect| rect.bottom()));
+
+    *rules = [Some(categories.bottom()), graphs.map(|rect| rect.bottom()), None];
     if before != (state.shortcut_tab, state.shortcut_graph) {
         state.capturing = None;
         state.shortcut_search.clear();
@@ -224,21 +225,53 @@ fn filters(ui: &mut Ui, state: &mut super::preferences_state::State) -> bool {
     clear
 }
 
-/// Return whether the user changed the draft. Only node creation needs the library and thumbnails.
-pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, tab_edges: &mut [Option<f32>; 2]) -> bool {
-    let ctx = ui.ctx().clone();
-    let platform = craft_ui::runtime::windows::os_of(&ctx);
+/// Keep the active tab's filters above the scrolling list.
+pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, page_height: f32, rules: &mut [Option<f32>; 3]) -> bool {
+    let env = Env::of(ui);
+    let graphite = crate::appearance::is_graphite(&env);
     let mut clear = false;
-    dialog::body().show(ui, |ui, _| {
-        dialog::fields().fill_width().show(ui, |ui, _| tabs(ui, &mut app.ui.preferences, tab_edges));
-        if !crate::appearance::is_graphite(&Env::of(ui)) {
+
+    let header = dialog::body().show(ui, |ui, _| {
+        dialog::fields().fill_width().show(ui, |ui, _| tabs(ui, &mut app.ui.preferences, rules));
+        if !graphite {
             dialog::separator(ui);
         }
+
         dialog::fields().fill_width().show(ui, |ui, _| {
             clear = filters(ui, &mut app.ui.preferences);
         });
-        dialog::separator(ui);
+        if !graphite {
+            dialog::separator(ui);
+        }
     });
+
+    let header = header.output.rect;
+    rules[2] = Some(header.bottom());
+
+    // If the filters leave less than one row, keep all controls reachable in the outer scroll area
+    if page_height < header.height() + StyleCx::of_env(ui.ctx(), &env).control().height {
+        return bindings(app, ui, clear);
+    }
+
+    // Reserve the pane once because the outer scroll area measures rows without a height limit
+    if page_height.is_finite() {
+        ui.expand_to_include_y(header.top() + page_height);
+    }
+
+    if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx()) {
+        return false;
+    }
+
+    let room = ui.available_rect_before_wrap().with_min_y(header.bottom()).intersect(ui.clip_rect());
+    let state = &app.ui.preferences;
+    let list = Stack::new().fill().id_salt((state.shortcut_tab, state.shortcut_graph)).scroll(Scroll::vertical()).pad(Pad::Regular).pad_edges(PadEdges::Block);
+    list.show_at(ui, room, |ui, _| bindings(app, ui, clear)).inner.unwrap_or_default()
+}
+
+/// Only node creation needs the library and thumbnails.
+fn bindings(app: &mut MaterialCraftApp, ui: &mut Ui, clear: bool) -> bool {
+    let ctx = ui.ctx().clone();
+    let platform = craft_ui::runtime::windows::os_of(&ctx);
     let tab = app.ui.preferences.shortcut_tab;
     let catalog = (tab == ShortcutTab::Nodes).then(|| crate::library::entries(app));
     let state = &mut app.ui.preferences;
@@ -304,6 +337,7 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, tab_edges: &mut [Opt
                 });
             });
         }
+
         if let Some(slot) = response.start {
             started = Some((key.to_string(), slot));
         }
@@ -326,14 +360,14 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, tab_edges: &mut [Opt
     } else if let Some(catalog) = catalog {
         let store = app.thumbs.library_thumbs(&ctx);
         let source = app.thumbs.library_source(&app.session.library);
-        let request = ThumbRequest::for_cell(ICON_SIDE, ctx.pixels_per_point());
+        let request = app.thumbs.shortcut_request(&ctx, ICON_SIDE);
         for entry in catalog.iter().filter(|entry| graph.binds(entry)) {
             let command = CommandRef::new(format!("{}{}", graph.node_prefix(), entry.id));
             let category = match &entry.item {
                 LibraryItem::Pattern { .. } => "FX-Map nodes",
                 _ => entry.category.rsplit('/').next().unwrap_or(&entry.category).trim(),
             };
-            row(ui, &command, tr(&entry.label), tr(category), &[], &mut |ui| picture(ui, &store, &source, &request, entry));
+            row(ui, &command, tr(&entry.label), tr(category), &[], &mut |ui| picture(ui, &app.thumbs, &store, &source, &request, entry));
         }
     } else {
         for (group, action, keys) in fixed() {
@@ -348,6 +382,7 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, tab_edges: &mut [Opt
             }
         }
     }
+
     if !found {
         empty_row(ui);
     }
@@ -365,13 +400,21 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui, tab_edges: &mut [Opt
         draft.prefs.pointer_shortcuts.retain(|key, _| !key.starts_with(graph.node_prefix()));
         changed |= clear_nodes(&mut draft.overrides, graph) || before != draft.prefs.pointer_shortcuts.len();
     }
+
     changed
 }
 
 /// Share the library and editor icons for entries without a rendered thumbnail.
-fn picture(ui: &mut Ui, store: &Thumbnails<LibraryThumb>, source: &LibrarySource, request: &ThumbRequest, entry: &materialcraft_engine::LibraryEntry) {
+fn picture(
+    ui: &mut Ui,
+    thumbs: &Thumbs,
+    store: &Thumbnails<LibraryThumb>,
+    source: &LibrarySource,
+    request: &ThumbRequest,
+    entry: &materialcraft_engine::LibraryEntry,
+) {
     let state = match &entry.item {
-        LibraryItem::Node { def } if def != "dot" => Some(store.state(ui.ctx(), source, &LibraryThumb::Node(def.clone()), request, Priority::VISIBLE)),
+        LibraryItem::Node { def } if def != "dot" => Some(thumbs.library_picture(ui.ctx(), store, source, &LibraryThumb::Node(def.clone()), request)),
         _ => None,
     };
     match state.filter(|state| state.shown().is_some()) {
@@ -600,11 +643,15 @@ pub(super) fn checked_prefs(draft: &super::preferences_state::Draft, committed: 
 }
 
 /// A command may acquire a key after the user recorded it. Check only collisions between
-/// independent edits so unrelated saved bindings never prevent applying Preferences
-pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committed: &Overrides, ctx: &egui::Context) -> Result<Overrides, String> {
+/// independent edits. Return no replacement when the user left the shortcuts alone.
+pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committed: &Overrides, ctx: &egui::Context) -> Result<Option<Overrides>, String> {
+    if draft.overrides == draft.base_overrides {
+        return Ok(None);
+    }
+
     let merged = draft.merged_overrides(committed);
-    if draft.overrides == draft.base_overrides || *committed == draft.base_overrides {
-        return Ok(merged);
+    if *committed == draft.base_overrides {
+        return Ok(Some(merged));
     }
 
     let live = craft_ui::runtime::commands::keymap(ctx).ok_or_else(|| tr("Shortcuts are unavailable").to_owned())?;
@@ -617,6 +664,7 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
         if conflict.in_defaults || conflict.kind != craft_keymap::ConflictKind::Clash {
             continue;
         }
+
         let (a, b) = (&conflict.a.0, &conflict.b.0);
         let holder = if independent(a, b) {
             b
@@ -628,13 +676,75 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
         return Err(conflict_message(&map, holder, shortcut_label(ctx, map.platform(), &conflict.chord)));
     }
 
-    Ok(merged)
+    Ok(Some(merged))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use craft_keymap::{Keymap, Scopes};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn node_shortcuts_reuse_library_pictures_in_either_paint_order() {
+        use crate::state::LibraryIcons;
+        use craft_ui::primitives::ThumbnailOptions;
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::cell::Cell;
+        use std::sync::Arc;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.ui.library_search = "node:uniform".into();
+        app.ui.preferences.shortcut_search = app.ui.library_search.clone();
+        app.ui.preferences.shortcut_tab = ShortcutTab::Nodes;
+        app.ui.preferences.draft = Some(super::super::preferences_state::Draft::of(&app.ui.prefs, &app.ui.shortcut_overrides));
+        let jobs = Arc::new(craft_host::ManualJobs::new());
+        let queue = Arc::clone(&jobs);
+        let shortcuts_first = Cell::new(false);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1600.0, 640.0))
+            .with_context_setup(move |ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+                craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&Default::default())));
+                Thumbnails::<LibraryThumb>::in_context(ctx, crate::thumbs::LIBRARY_THUMB_STORE, ThumbnailOptions::new().lanes(1).jobs(queue));
+            })
+            .build_ui_state(
+                |ui, app| {
+                    ui.columns(2, |columns| {
+                        if shortcuts_first.get() {
+                            bindings(app, &mut columns[1], false);
+                        }
+                        crate::library::show(app, &mut columns[0]);
+                        if !shortcuts_first.get() {
+                            bindings(app, &mut columns[1], false);
+                        }
+                    });
+                },
+                app,
+            );
+
+        let store = harness.state().thumbs.library_thumbs(&harness.ctx);
+        let key = LibraryThumb::Node("uniform".into());
+        for (icons, list) in [(LibraryIcons::Medium, false), (LibraryIcons::Small, false), (LibraryIcons::Small, true)] {
+            shortcuts_first.set(false);
+            let prefs = &mut harness.state_mut().ui.prefs;
+            prefs.library_icons = icons;
+            prefs.library_labels = true;
+            prefs.library_list = list;
+            harness.run_steps(2);
+
+            assert!(store.waited(&harness.ctx, &key).is_some());
+            assert!(jobs.run_all() > 0);
+            harness.step();
+            assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Shortcut for Uniform color").is_some());
+            assert!(store.cache().statistics(&harness.ctx).bytes > 0);
+            assert_eq!(jobs.waiting(), 0);
+
+            shortcuts_first.set(true);
+            harness.run_steps(2);
+            assert_eq!(jobs.waiting(), 0, "the two views must keep sharing the same texture");
+        }
+    }
 
     #[test]
     fn application_shortcuts_can_bind_the_color_sampler() {

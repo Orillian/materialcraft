@@ -1,5 +1,8 @@
 //! The command registry. Every user-visible action is a command with a stable id; the menus, shortcuts, CLI, control channel and MCP server all dispatch them by id
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use serde_json::{Value as J, json};
 
 use materialcraft_core::NodeId;
@@ -106,7 +109,16 @@ pub fn command_specs() -> &'static [CommandSpec] {
 }
 
 pub fn find(id: &str) -> Option<&'static CommandSpec> {
-    command_specs().iter().find(|c| c.id == id)
+    // Keep registration order while indexing per-frame lookups
+    static BY_ID: LazyLock<HashMap<&str, &CommandSpec>> = LazyLock::new(|| {
+        let mut index = HashMap::with_capacity(command_specs().len());
+        for spec in command_specs() {
+            index.entry(spec.id).or_insert(spec);
+        }
+        index
+    });
+
+    BY_ID.get(id).copied()
 }
 
 /// Run a command by id with JSON params (empty params = defaults, never a dialog)

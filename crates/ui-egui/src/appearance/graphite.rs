@@ -121,12 +121,21 @@ pub(crate) fn sizes() -> &'static Arc<craft_theme::AppSizes> {
 fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     let defaults = super::app_defaults();
     let (mut theme, _) =
-        craft_theme::theme_for(&defaults.theme, level.mode(), &defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
+        craft_theme::theme_for(&defaults.theme, level.mode(), defaults, &mut |id| craft_theme::builtins().iter().find(|t| &t.id == id).cloned());
     theme.id = super::theme(level.id());
     let pins = theme.pins.get_mut(level.mode());
     let palette::Palette { window, canvas, panel, raised, pressed, muted, text, accent, .. } = level.palette_for(accent);
     let fill = accent.fill;
     let on_accent = level.on_accent();
+
+    // Use a shared edge visible against both Light surfaces
+    let (control_edge, track) = if level.mode() == Mode::Light {
+        let edge = craft_theme::identifiable_outline(raised, window, &[panel, raised], false);
+        (edge, edge)
+    } else {
+        (raised, window)
+    };
+
     if level.mode() == Mode::Light {
         // A single ink must also read on the darkest neutral row while it is pressed
         for (role, ink) in [
@@ -138,6 +147,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
             pins.colors.insert(role, craft_theme::ensure_contrast(ink, pressed, craft_theme::text_contrast_min(Contrast::Standard)));
         }
     }
+
     pins.colors.extend([
         (SurfaceBackground, window),
         (SurfaceChrome, window),
@@ -154,9 +164,9 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
         // Full-width chrome replaces the inset header rule
         (LineDivider, Rgba::TRANSPARENT),
         (LineBorder, raised),
-        (LineControlEdge, raised),
+        (LineControlEdge, control_edge),
         // The accent slider uses the button edge for its unfilled rail
-        (LineButtonEdge, window),
+        (LineButtonEdge, track),
         (LineKnobEdge, window),
         (LineFrame, window),
         (LineGrip, muted),
@@ -209,6 +219,7 @@ fn build(level: Brightness, accent: Accent) -> Arc<ThemeDef> {
     ] {
         pins.refs.extend([(soft, SurfacePanel), (border, ink), (solid, ink), (hover, TextNormal), (pressed, TextFaint)]);
     }
+
     Arc::new(theme)
 }
 

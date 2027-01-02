@@ -5,13 +5,14 @@ use craft_behavior::IconId;
 use craft_behavior::value::EditEvents;
 use craft_theme::variant::Tone;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, FieldLayout, Gap, LabelKind, LeastHeight, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft_ui::contract::{Bind, FieldLayout, Gap, LabelKind, LeastHeight, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft_ui::display::Text;
 use craft_ui::form::Field;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::primitives::{ContentPainterCx, IconSpec, TextRun};
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui::style::{Ink, StyleCx, TypeRole};
+use craft_ui::text::TextField;
 use egui::{Ui, UiBuilder, UiStackInfo};
 use materialcraft_engine::core::{Node, NodeId};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,6 +100,19 @@ pub(crate) fn field(ui: &mut Ui, label: impl Into<Label>) -> Field<'static> {
 /// Label a control within an existing variable, for example the type of a default value.
 pub(crate) fn field_label(ui: &mut Ui, label: impl Into<Label>) -> Field<'static> {
     let label = label.into();
+    paint_label(ui, &label);
+    Field::new(label).layout(FieldLayout::Above).side(SideLabel::new().kind(LabelKind::Hidden))
+}
+
+/// A plain text editor supplies its own accessible name and width. Only its visible caption needs a separate layout.
+pub(super) fn text_field(ui: &mut Ui, label: impl Into<Label>, text: &str) -> TextField<'static> {
+    function_parameter(ui);
+    let label = label.into();
+    paint_label(ui, &label);
+    TextField::new(label, Bind::given(text.to_owned())).sizing(Sizing::FillWidth)
+}
+
+fn paint_label(ui: &mut Ui, label: &Label) {
     let env = Env::of(ui);
     ContentPainterCx::new(ui.painter().clone(), &env, Ink::OnPanel).with_draw(|draw| {
         let run = TextRun::new(label.as_str()).role(TypeRole::BodyStrong);
@@ -106,7 +120,6 @@ pub(crate) fn field_label(ui: &mut Ui, label: impl Into<Label>) -> Field<'static
         let (_, rect) = ui.allocate_space(layout.galley.size());
         draw.galley(egui::pos2(draw.text_x(rect, &run, &layout), rect.top()), &layout);
     });
-    Field::new(label).layout(FieldLayout::Above).side(SideLabel::new().kind(LabelKind::Hidden))
 }
 
 /// A slider with a number field or a colour editor has multiple named controls under one visible caption.

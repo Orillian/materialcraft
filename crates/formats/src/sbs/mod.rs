@@ -8,6 +8,7 @@ mod filter_map;
 mod function_graph;
 mod function_instance;
 mod graph_attributes;
+mod graph_icon;
 mod group_layout;
 mod image_input;
 mod input_bridge;
@@ -44,6 +45,7 @@ pub use library_layout::read_layout;
 pub use read::{is_sbs, read_sbs};
 pub use sbs_document::SbsDocument;
 pub use sbs_read::SbsRead;
+pub(crate) use write::{check_size, write_linked_sbs};
 pub use write::{output_format_version, write_sbs};
 
 #[cfg(test)]

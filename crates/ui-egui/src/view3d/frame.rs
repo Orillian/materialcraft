@@ -16,6 +16,7 @@
 //! stays up until both are there. The lighting of each environment is kept, so switching back
 //! shows at once. A headless view and the browser build them in place when a frame needs them.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
@@ -174,37 +175,55 @@ pub(super) fn frame_pixels(view: &View3d, rect: Rect, pixels_per_point: f32) -> 
     (side(width * limit_scale), side(height * limit_scale))
 }
 
-/// The view without what only the overlays read, so switching a helper on does not render the frame again
-fn rendered_part(view: View3d) -> View3d {
-    let fresh = View3d::default();
-    View3d {
-        show_axis: fresh.show_axis,
-        show_grid: fresh.show_grid,
-        bounding_box: fresh.bounding_box,
-        light_helpers: fresh.light_helpers,
-        vertex_tangent_space: fresh.vertex_tangent_space,
-        show_resolution: fresh.show_resolution,
-        scene_stats: fresh.scene_stats,
-        fps: fresh.fps,
-        render_time: fresh.render_time,
-        show_samples: fresh.show_samples,
-        ..view
+/// Compare the effective settings directly instead of formatting a whole view on each UI pass.
+/// Overlay controls do not affect the image and the camera pose has its own key below.
+fn settings_revision(cache: &mut Option<(Box<View3d>, u64)>, view: Cow<'_, View3d>) -> u64 {
+    let Some((last, revision)) = cache else {
+        *cache = Some((Box::new(view.into_owned()), 0));
+        return 0;
+    };
+
+    last.show_axis = view.show_axis;
+    last.show_grid = view.show_grid;
+    last.bounding_box = view.bounding_box;
+    last.light_helpers = view.light_helpers;
+    last.vertex_tangent_space = view.vertex_tangent_space;
+    last.show_resolution = view.show_resolution;
+    last.scene_stats = view.scene_stats;
+    last.fps = view.fps;
+    last.render_time = view.render_time;
+    last.show_samples = view.show_samples;
+    last.yaw = view.yaw;
+    last.pitch = view.pitch;
+    last.distance = view.distance;
+    last.target = view.target;
+    if last.as_ref() != view.as_ref() {
+        **last = view.into_owned();
+        *revision = revision.wrapping_add(1);
     }
+    *revision
 }
 
-fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), relief_shown: Option<u64>) -> (u64, u64) {
+fn content_key(app: &mut MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), relief_shown: Option<u64>) -> (u64, u64) {
     use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut cache = app.view3d.frame_settings.take();
+    let view = if app.session.view3d.physical_size || app.view3d.pinned.is_some() {
+        Cow::Owned(super::pinned_material::rendered_view(app))
+    } else {
+        super::material_view(app)
+    };
+
+    // Resizing a panel around a fixed-resolution picture only moves its letterbox
+    let size = (!fixed_resolution(&view)).then_some(size);
+    let pose = [view.yaw, view.pitch, view.distance, view.target[0], view.target[1], view.target[2]];
+    let revision = settings_revision(&mut cache, view);
+    app.view3d.frame_settings = cache;
 
     let mut hasher = DefaultHasher::new();
     (size, pixels, app.session.custom_mesh.as_ref().map(|(name, _)| (name, app.session.custom_mesh_generation)), relief_shown).hash(&mut hasher);
     app.view3d.studio_background.hash(&mut hasher);
-    let mut view = rendered_part(super::pinned_material::rendered_view(app));
-    let pose = [view.yaw, view.pitch, view.distance, view.target[0], view.target[1], view.target[2]];
-    view.yaw = 0.0;
-    view.pitch = 0.0;
-    view.distance = 1.0;
-    view.target = [0.0; 3];
-    serde_json::to_string(&view).unwrap_or_default().hash(&mut hasher);
+    revision.hash(&mut hasher);
     (super::pinned_material::key(app), app.viewport_gpu_available()).hash(&mut hasher);
     let content = hasher.finish();
     pose.map(f32::to_bits).hash(&mut hasher);
@@ -252,10 +271,13 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
 
     // Slow full frames wait for a content drag to rest like a camera move
     // A one-shot content change clears the preceding content-drag pause
-    let quick_full = quick_full_frame(app, ctx, key);
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
     let dragging_value = ctx.input(|input| input.pointer.any_down());
-    if content_changed && dragging_value && !moving && !resized && !quick_full {
+    let content_drag = content_changed && dragging_value && !moving && !resized;
+
+    // Defer checking shader settings when a finished frame may already match
+    let quick_full = content_drag.then(|| quick_full_frame(app, ctx, key));
+    if quick_full == Some(false) {
         app.view3d.changed_at = Some(now);
         app.view3d.change = FrameChange::Content;
     } else if content_changed && !dragging_value && app.view3d.change == FrameChange::Content {
@@ -285,6 +307,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     }
 
+    let quick_full = quick_full.unwrap_or_else(|| quick_full_frame(app, ctx, key));
     let pause = rest_pause(quick_full, app.view3d.change, ctx.input(|input| input.predicted_dt));
     let wait = app.view3d.changed_at.map_or(0.0, |changed| pause - (now - changed));
 
@@ -381,8 +404,10 @@ fn build_lighting(environment: &str) -> Lighting {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn scene_ready(app: &MaterialCraftApp, scene_key: &str) -> bool {
-    app.view3d.scene.as_ref().is_some_and(|(key, _)| key == scene_key)
+fn scene_ready(app: &MaterialCraftApp) -> bool {
+    let Some((key, _)) = &app.view3d.scene else { return false };
+    let scene = &app.session.view3d.scene;
+    if scene == "custom" { *key == scene_key(app) } else { key == scene }
 }
 
 /// The plain scene of the current view and its cache key, building it here when the scene changed.
@@ -405,7 +430,7 @@ pub(super) fn base_scene(app: &mut MaterialCraftApp) -> (String, Arc<Scene>) {
 fn current_base(app: &mut MaterialCraftApp) -> Option<Arc<Scene>> {
     #[cfg(not(target_arch = "wasm32"))]
     if app.view3d.background_builds {
-        let ready = scene_ready(app, &scene_key(app));
+        let ready = scene_ready(app);
         return app.view3d.scene.as_ref().filter(|_| ready).map(|(_, scene)| scene.clone());
     }
 
@@ -440,10 +465,9 @@ pub(crate) fn collect_builds(app: &mut MaterialCraftApp) {
 #[cfg(not(target_arch = "wasm32"))]
 fn collect_scene_builds(app: &mut MaterialCraftApp) {
     if let Some(job) = app.view3d.scene_job.take() {
-        let scene_key = scene_key(app);
         match job.rx.try_recv() {
             // A scene no longer wanted is dropped; the cached one goes only when its successor lands
-            Ok(scene) if job.key == scene_key && !scene_ready(app, &scene_key) => app.view3d.scene = Some((job.key, scene)),
+            Ok(scene) if job.key == scene_key(app) && !scene_ready(app) => app.view3d.scene = Some((job.key, scene)),
             Ok(_) => {}
             Err(TryRecvError::Empty) => app.view3d.scene_job = Some(job),
 
@@ -481,27 +505,28 @@ fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
     }
 
     collect_scene_builds(app);
-    let scene_key = scene_key(app);
-    let environment = super::pinned_material::rendered_view(app).environment;
 
     // Dropping a receiver cannot cancel a running build
-    if !scene_ready(app, &scene_key) && app.view3d.scene_job.is_none() {
+    if !scene_ready(app) && app.view3d.scene_job.is_none() {
         let (id, mesh) = scene_source(app);
-        app.view3d.scene_job = spawn_build(ctx, scene_key.clone(), move || build_scene(&id, mesh));
+        app.view3d.scene_job = spawn_build(ctx, scene_key(app), move || build_scene(&id, mesh));
         if app.view3d.scene_job.is_none() {
             base_scene(app);
         }
     }
 
-    if !app.view3d.lights.contains_key(&environment) && app.view3d.light_job.is_none() {
+    // A pinned material only overrides material and UV settings
+    let environment = &app.session.view3d.environment;
+    if !app.view3d.lights.contains_key(environment) && app.view3d.light_job.is_none() {
         let id = environment.clone();
         app.view3d.light_job = spawn_build(ctx, environment.clone(), move || build_lighting(&id));
         if app.view3d.light_job.is_none() {
-            lighting(app, &environment);
+            let id = environment.clone();
+            lighting(app, &id);
         }
     }
 
-    scene_ready(app, &scene_key) && app.view3d.lights.contains_key(&environment)
+    scene_ready(app) && app.view3d.lights.contains_key(&app.session.view3d.environment)
 }
 
 /// The browser has no threads: the scene and lighting build in place when a frame needs them.
@@ -510,15 +535,28 @@ fn prepared(_app: &mut MaterialCraftApp, _ctx: &egui::Context) -> bool {
     true
 }
 
+/// Wake the owning viewport once when the worker delivers its result. Resizing or closing
+/// the view can drop the receiver before the worker finishes, leaving nothing to display.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn view_result<T: Send + 'static>(ctx: &egui::Context) -> (impl FnOnce(T) + Send + 'static, std::sync::mpsc::Receiver<T>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+
+    let deliver = move |result| {
+        if tx.send(result).is_ok() {
+            // A zero delay makes egui schedule an extra settling pass
+            repaint.request_repaint_after_for(craft_ui::runtime::egui::repaint::NEXT_FRAME, viewport);
+        }
+    };
+
+    (deliver, rx)
+}
+
 /// Build `T` on a worker thread that repaints the view when it is done; `None` when no thread starts
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_build<T: Send + Sync + 'static>(ctx: &egui::Context, key: String, build: impl FnOnce() -> T + Send + 'static) -> Option<BuildJob<T>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || {
-        let _ = tx.send(Arc::new(build()));
-        repaint.request_repaint_of(viewport);
-    });
+    let (deliver, rx) = view_result(ctx);
+    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || deliver(Arc::new(build())));
 
     match spawned {
         Ok(_) => Some(BuildJob { key, rx }),
@@ -538,9 +576,13 @@ fn relief_key(app: &MaterialCraftApp, scene_key: &str, maps: &Maps) -> Option<u6
 fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool, has_normal: bool) -> Option<u64> {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
+    if !has_height {
+        return None;
+    }
+
     let view = &super::pinned_material::rendered_view(app);
     let relief = materialcraft_render::relief_of(view)?;
-    if !has_height || relief.depth <= 0.0 {
+    if relief.depth <= 0.0 {
         return None;
     }
 
@@ -721,12 +763,8 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
 /// Run `build` on the relief worker; the scene it gives becomes the displaced scene of `key` while that is still wanted
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, build: impl FnOnce() -> Option<Arc<Scene>> + Send + 'static) -> std::io::Result<()> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
-        let _ = tx.send(build());
-        repaint.request_repaint_of(viewport);
-    })?;
+    let (deliver, rx) = view_result(ctx);
+    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || deliver(build()))?;
 
     app.view3d.relief_job = Some(ReliefJob { key, rx });
     Ok(())
@@ -990,6 +1028,11 @@ fn start_gpu(
         return false;
     }
 
+    // Completion wakes the UI to prepare the latest view
+    if app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
+        return true;
+    }
+
     let Some((mut scene, light, mut settings)) = scene_inputs(app, samples, full) else { return false };
     if app.view3d.material_map_limit || !materialcraft_render::gpu_viewport::GpuViewport::supports(&settings) {
         return false;
@@ -1096,8 +1139,8 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
     let Some((scene, light, maps, settings)) = inputs(app, ctx, samples, true) else { return };
     let (width, height) = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (stop, repaint, viewport) = (cancel.clone(), ctx.clone(), ctx.viewport_id());
+    let (deliver, rx) = view_result(ctx);
+    let stop = cancel.clone();
     let spawned = std::thread::Builder::new().name("materialcraft-view3d".into()).spawn(move || {
         let started = crate::now_ms();
 
@@ -1107,8 +1150,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
             let pixels = materialcraft_render::render_cancellable(&scene.scene, &maps, &light, &settings, width, height, &stop)?;
             Some(Frame { width, height, pixels, milliseconds: (crate::now_ms() - started) as f32, scene })
         });
-        let _ = tx.send(rendered);
-        repaint.request_repaint_of(viewport);
+        deliver(rendered);
     });
 
     match spawned {
@@ -1178,6 +1220,38 @@ mod tests {
 
     pub(super) fn built_here() {
         BUILT_HERE.with(|built| built.set(built.get() + 1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_delivered_frame_wakes_its_viewport() {
+        let ctx = egui::Context::default();
+        let child = egui::ViewportId::from_hash_of("detached view");
+        let mut input = egui::RawInput { viewport_id: child, ..Default::default() };
+        input.viewports.insert(child, egui::ViewportInfo { parent: Some(egui::ViewportId::ROOT), ..Default::default() });
+        ctx.begin_pass(input);
+        let (discard, cancelled) = view_result::<Arc<Scene>>(&ctx);
+        let (deliver, live) = view_result(&ctx);
+        ctx.end_pass().drop_without_applying_deltas();
+        let (wake, requests) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |info| wake.send((info.viewport_id, info.delay)).unwrap());
+        let discarded = Arc::new(Scene::builtin("sphere"));
+        let weak = Arc::downgrade(&discarded);
+        drop(cancelled);
+
+        discard(discarded);
+
+        assert!(weak.upgrade().is_none());
+        assert!(requests.try_recv().is_err());
+
+        let scene = Arc::new(Scene::builtin("cube"));
+        deliver(scene.clone());
+
+        assert!(Arc::ptr_eq(&scene, &live.try_recv().unwrap()));
+        let (viewport, delay) = requests.try_recv().unwrap();
+        assert_eq!(viewport, child);
+        assert!(!delay.is_zero());
+        assert!(requests.try_recv().is_err());
     }
 
     /// Wait for a worker's build and leave it for the next frame to collect, as a finished worker
@@ -1497,7 +1571,8 @@ mod tests {
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
         let size = view_size(rect);
-        let key = content_key(&app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), None).0;
+        let pixels = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
+        let key = content_key(&mut app, size, pixels, None).0;
         let (scene, _, _) = scene_inputs(&mut app, 1, true).unwrap();
 
         // A failed GPU pass can leave its prior path frame visible after clearing the sample count
@@ -1701,10 +1776,10 @@ mod tests {
         app.session.load_mesh_bytes("same.obj", first_mesh).unwrap();
         let (first_scene_key, first_scene) = base_scene(&mut app);
         let first_scene_weak = Arc::downgrade(&first_scene);
-        let first_frame_key = content_key(&app, size, size, None);
+        let first_frame_key = content_key(&mut app, size, size, None);
         app.session.load_mesh_bytes("same.obj", second_mesh).unwrap();
         let (second_scene_key, second_scene) = base_scene(&mut app);
-        let second_frame_key = content_key(&app, size, size, None);
+        let second_frame_key = content_key(&mut app, size, size, None);
 
         assert_ne!(first_scene_key, second_scene_key);
         assert_ne!(first_frame_key, second_frame_key);
@@ -2041,30 +2116,30 @@ mod resolution_tests {
     #[test]
     fn switching_a_helper_on_keeps_the_rendered_frame() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        let key = content_key(&app, (400, 300), (400, 300), None);
+        let key = content_key(&mut app, (400, 300), (400, 300), None);
 
         app.session.view3d.show_grid = true;
         app.session.view3d.bounding_box = true;
         app.session.view3d.scene_stats = true;
-        assert_eq!(content_key(&app, (400, 300), (400, 300), None), key);
+        assert_eq!(content_key(&mut app, (400, 300), (400, 300), None), key);
 
         app.session.view3d.wireframe = true;
-        assert_ne!(content_key(&app, (400, 300), (400, 300), None), key, "the wireframe is part of the picture");
+        assert_ne!(content_key(&mut app, (400, 300), (400, 300), None), key, "the wireframe is part of the picture");
     }
 
     #[test]
     fn moving_frames_can_lag_camera_but_not_scene_changes() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
         let size = (64, 48);
-        let (frame, content) = content_key(&app, size, size, None);
+        let (frame, content) = content_key(&mut app, size, size, None);
 
         app.session.view3d.yaw += 12.0;
-        let (orbit_frame, orbit_content) = content_key(&app, size, size, None);
+        let (orbit_frame, orbit_content) = content_key(&mut app, size, size, None);
         assert_ne!(frame, orbit_frame);
         assert_eq!(content, orbit_content);
 
         app.session.view3d.scene = "torus".into();
-        let (_, new_scene) = content_key(&app, size, size, None);
+        let (_, new_scene) = content_key(&mut app, size, size, None);
         assert_ne!(content, new_scene);
     }
 }

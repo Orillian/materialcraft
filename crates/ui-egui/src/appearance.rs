@@ -31,14 +31,15 @@ fn app_sizes() -> &'static Arc<AppSizes> {
 }
 
 /// What MaterialCraft shows where the suite has chosen nothing: the ArtCraft theme in both slots, dark, compact.
-pub(crate) fn app_defaults() -> AppDefaults {
-    AppDefaults {
+pub(crate) fn app_defaults() -> &'static AppDefaults {
+    static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(|| AppDefaults {
         theme: ThemePair::same(theme(ARTCRAFT)),
         mode: ModeChoice::Dark,
         size: Size::Compact,
         sizes: AppSizes::clone(app_sizes()),
         set: ComponentSet::Creative,
-    }
+    });
+    &DEFAULTS
 }
 
 impl Brightness {
@@ -94,14 +95,14 @@ pub(crate) fn popup_frame(ui: &egui::Ui) -> egui::Frame {
 }
 
 fn selection(prefs: &Prefs) -> (ThemeId, ModeChoice, Size) {
-    static DEFAULTS: LazyLock<AppDefaults> = LazyLock::new(app_defaults);
+    let defaults = app_defaults();
     let choice = &prefs.appearance;
-    let pair = choice.theme.as_ref().unwrap_or(&DEFAULTS.theme);
-    let mode = choice.mode.unwrap_or(DEFAULTS.mode);
-    // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
-    // app's own fallback mode.
+    let pair = choice.theme.as_ref().unwrap_or(&defaults.theme);
+    let mode = choice.mode.unwrap_or(defaults.mode);
+
+    // The system mode uses the app’s dark fallback
     let id = if mode == ModeChoice::Light { &pair.light } else { &pair.dark };
-    (id.clone(), mode, choice.size.unwrap_or(DEFAULTS.size))
+    (id.clone(), mode, choice.size.unwrap_or(defaults.size))
 }
 
 /// Dock bodies use the two bar surfaces for sections and tools. The outer shell keeps its window fill.
@@ -317,11 +318,13 @@ pub(crate) fn accent_swatches(ui: &egui::Ui, prefs: &Prefs) -> [egui::Color32; A
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let (id, mode, density) = selection(prefs);
     let level = Brightness::matching(&id, mode);
-    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale));
-    // The rounded surface and its title share one backdrop on desktop, web and captured frames
-    root.values.set(craft_ui::dialog::DialogPlacement::Layer);
+
+    // Enter leaves a number field focused, but scrolling over a preview should zoom it
+    let mut root = RootEnv::new().theme(id).mode(mode).density(density).scale(Scale::new(prefs.ui_scale)).pointer_scoped_field_wheel(true);
+
     // Graphs draw the same socket and label above the wire as on direct hover
     root.values.set(craft_ui::runtime::drag::CustomDropMark::for_payload::<craft_ui::graph::WireDrag>());
+
     if let Some(level) = level {
         root.control_motion = Some(&motion::CONTROLS);
         root.motion = craft_theme::MotionChoice::System;
@@ -336,11 +339,14 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
         root = root.accents(prefs.accent.seeds());
         root.sizes = app_sizes().clone();
     }
-    // App shortcuts repeat while held, as a held zoom key keeps zooming.
+
+    // A held zoom key repeats the shortcut
     root.shortcuts_repeat = true;
-    // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.
+
+    // Enter commits the number without closing the window
     root.values.set(craft_ui::text::NumberEnter::Commits);
     root.values.set(craft_ui::style::ScrollBarRest::Solid);
+
     root
 }
 

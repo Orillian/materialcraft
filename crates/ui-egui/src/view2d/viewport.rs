@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use craft_behavior::kurbo::{Point, Size};
-use craft_behavior::{CancelReason, CanvasView, PixelSize};
+use craft_behavior::{CancelReason, CanvasView, CursorIcon, CursorPriority, PaintedCursor, PixelSize, PressPhase};
 use craft_ui::canvas::{
     AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath, ToolPointer,
     ViewTarget, WheelScheme, canvas_space, tool_pass, with_canvas_space,
@@ -15,6 +15,7 @@ use craft_ui::display::Text;
 use craft_ui::fonts::FontRef;
 use craft_ui::primitives::{Checker, ContentPainterCx, DocRun, Draw, Revision};
 use craft_ui::runtime::env::{Env, Label};
+use craft_ui::runtime::pointer::hover_point_in;
 use craft_ui::style::{DataColor, StyleCx, rgba_color};
 use egui::{Align, Align2, Color32, Layout, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use materialcraft_engine::View2d;
@@ -105,14 +106,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     // Allow panning beyond the image even when fitted
     navigation.overscroll = true;
     let sampling = settings.information && !app.view2d.sampler_paused;
-    let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
+    let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None };
     app.view2d.hand.options = navigation;
+
     #[cfg(not(target_arch = "wasm32"))]
     let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
     #[cfg(target_arch = "wasm32")]
     let mut device: Option<()> = None;
     let hand = &mut app.view2d.hand;
     let mut hosted: Option<ToolHostResponse> = None;
+    let mut raster = None;
 
     let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
         // Skip tool input on measuring passes to avoid handling gestures twice
@@ -140,15 +143,20 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             display = display.extent(Extent::Tiled).uncapped(true);
         }
 
-        if raster_size == size {
-            display.show_at(ui, body.rect);
+        let id = if raster_size == size {
+            Some(display.show_at(ui, body.rect).response.id)
         } else if let Some(mut space) = canvas_space(&body.env) {
             let [sx, sy]: [f64; 2] = std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(raster_size[axis]));
             space.view.center.x /= sx;
             space.view.center.y /= sy;
             space.view.zoom *= sy;
             space.view.aspect *= sx / sy;
-            with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
+            Some(with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect)).response.id)
+        } else {
+            None
+        };
+        if !measuring {
+            raster = id;
         }
 
         let paint =
@@ -158,14 +166,28 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
     let output = canvas.output;
     let area = output.view.map_or(output.response.rect, |view| view.rect);
+
     if !area.is_positive() || !craft_ui::runtime::measure::effect(ui.ctx(), "2D viewport placement") {
         return;
+    }
+
+    // Moving between docks can leave a second copy of the same raster under the old component id
+    if let Some(id) = raster {
+        let previous = std::mem::replace(&mut app.view2d.host_raster, host_source.is_some().then_some(id));
+        if let Some(old) = previous.filter(|old| *old != id) {
+            RasterDisplay::release_cached(ui.ctx(), old);
+        }
     }
 
     app.view2d.viewport = area;
     app.view2d.image_size = Some(size);
     app.view2d.parent_size = parent;
     let hosted = hosted.unwrap_or_default();
+
+    // Keep the arrow over the inspected pixel until a pan begins
+    if app.view2d.sampler_paused && matches!(output.press.phase, PressPhase::Hover) && hosted.cursor == Some(PaintedCursor::Hand.into()) {
+        craft_ui::runtime::cursor::request(ui.ctx(), CursorIcon::Default.into(), CursorPriority::Tool);
+    }
 
     // Both tool panning and canvas navigation end the fit
     let moved = output.navigated || hosted.pan.is_some();
@@ -181,8 +203,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         app.run("view.2d", json!({"sampler": fraction}));
     }
 
-    if let Some(fraction) = sampler.hover {
-        app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
+    // Track the image on screen even when the hand tool moves it under a stationary pointer
+    if settings.information
+        && output.response.contains_pointer()
+        && let Some(space) = output.space
+        && let Some(pointer) = hover_point_in(ui.ctx(), space.view.rect)
+        && let Some(fraction) = fraction_under(pointer, tile(&space.view, size), settings.tiled)
+    {
+        let position = super::pixel_readout::PixelReadout::position(size, fraction);
+
+        if app.view2d.hover != Some(position) {
+            app.view2d.hover = Some(position);
+
+            // The Information dock may paint first or live in another window
+            ui.ctx().request_repaint_of(app.view2d.information_viewport);
+        }
     }
 
     size_line(ui, output.response.rect, shown, settings.information, crate::cook::held_preview_status(app));
@@ -203,6 +238,28 @@ fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     if craft_ui::runtime::measure::effect(ui.ctx(), "view2d release") {
         release(app);
+        release_stale_raster(app, ui.ctx());
+    }
+}
+
+/// A closed viewport can keep its source for Copy without holding a texture. A hidden viewport
+/// whose source has gone away cannot rely on another draw to release its cached tiles.
+pub(crate) fn release_stale_raster(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let state = &mut app.view2d;
+    if state.host_raster.is_none() && state.device_shown.is_none() {
+        return;
+    }
+
+    if state.shown_revision.is_some() && app.ui.dock.is_open(crate::docking::Panel::View2d) {
+        return;
+    }
+
+    if let Some(id) = state.host_raster.take() {
+        RasterDisplay::release_cached(ctx, id);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(gpu) = state.gpu.as_mut().filter(|gpu| gpu.holds_picture()) {
+        gpu.release();
     }
 }
 
@@ -497,26 +554,20 @@ fn stretch_for(physical: [f32; 3], pixels: [u32; 2]) -> f32 {
     if stretch.is_finite() { stretch.clamp(1.0 / MAX_PHYSICAL_STRETCH, MAX_PHYSICAL_STRETCH) } else { 1.0 }
 }
 
-/// The color sampler: while the Information panel is open the primary button places it on the image, and the pointer
-/// over the image is the pixel the readout shows. It keeps nothing between passes; the app reads what it picked.
+/// A primary press or drag places the color sampler independently of the live pointer readout.
 struct SamplerTool {
     size: [u32; 2],
     tiled: bool,
     /// Where a press or drag of this pass placed the sampler, as fractions of the image
     picked: Option<[f32; 2]>,
-    /// Where the pointer rests over the image, as fractions of it
-    hover: Option<[f32; 2]>,
 }
 
 impl SamplerTool {
-    fn fraction(&self, at: Pos2, cx: &ToolContext<'_>) -> Option<[f32; 2]> {
-        fraction_under(at, tile(&cx.space()?.view, self.size), self.tiled)
-    }
-
     fn pick(&mut self, pointer: &ToolPointer, cx: &ToolContext<'_>) {
-        if let Some(fraction) = self.fraction(pointer.pos, cx) {
+        if let Some(space) = cx.space()
+            && let Some(fraction) = fraction_under(pointer.pos, tile(&space.view, self.size), self.tiled)
+        {
             self.picked = Some(fraction);
-            self.hover = Some(fraction);
         }
     }
 }
@@ -532,12 +583,6 @@ impl CanvasTool for SamplerTool {
     }
 
     fn release(&mut self, _: &ToolPointer, _: &mut ToolContext<'_>) {}
-
-    fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
-        if let Some(fraction) = self.fraction(pointer.pos, cx) {
-            self.hover = Some(fraction);
-        }
-    }
 
     fn cancel(&mut self, _: CancelReason, _: &mut ToolContext<'_>) {}
 
@@ -888,6 +933,39 @@ mod tests {
         }
 
         assert_eq!(conversions, 0, "{conversions} foreground conversions during 30 mix changes");
+    }
+
+    #[test]
+    fn closing_the_2d_dock_releases_raster_textures_and_reopening_uploads_the_same_source() {
+        use crate::docking::Panel;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let size = [128, 64];
+        let image = Image::filled(size[0], size[1], materialcraft_engine::image::Kind::Color, [0.5; 4]);
+        let shown = Shown { node: NodeId(0), image: ShownImage::Host(image), size, key: 7, levels: None, bits: "32", refining_to: None, draft: false };
+        let manager = ctx.tex_manager();
+
+        for _ in 0..3 {
+            let mut frame = ctx.run_ui(Default::default(), |ui| show(&mut app, ui, Some(&shown)));
+            let texture = frame
+                .textures_delta
+                .set
+                .keys()
+                .copied()
+                .find(|id| manager.read().meta(*id).is_some_and(|meta| meta.size == size.map(|side| side as usize)))
+                .expect("the raster uploaded the picture");
+            frame.textures_delta.clear();
+            release_stale_raster(&mut app, &ctx);
+            assert!(manager.read().meta(texture).is_some(), "a visible view should reuse its upload");
+
+            app.ui.dock.close(Panel::View2d);
+            release_stale_raster(&mut app, &ctx);
+            assert!(manager.read().meta(texture).is_none(), "a closed view should free the texture without another draw");
+            assert!(app.view2d.screenshot_pixels().is_some(), "the valid source remains available to Copy");
+            app.ui.dock.toggle(Panel::View2d);
+        }
     }
 
     #[test]

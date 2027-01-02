@@ -4,6 +4,7 @@ use craft_keymap::{Chord, CommandRef};
 use serde_json::Value;
 
 use crate::MaterialCraftApp;
+use crate::graph::editor_target::EditorTarget;
 
 pub use crate::menu_item::Row;
 
@@ -61,7 +62,6 @@ pub(crate) const EXPLORER_IMPORT: &[Row] =
     &[sub(PACKAGE, "Import", "Bitmap", "file.importBitmap", None), sub(PACKAGE, "Import", "Vector graphics", "file.importVector", None)];
 pub(crate) const EXPLORER_RESOURCE: &[Row] = &[it(RESOURCE, "Add to graph", "graph.resource.add", None)];
 
-pub(crate) const EXPLORER_SEND_TO: &[Row] = &[sub(PACKAGE, "Send to", "TextureCraft", "file.sendToTextureCraft", None)];
 /// Explorer actions that wrap engine commands or the operating system: computing every output,
 /// showing the package file and opening the packages it depends on
 pub(crate) const EXPLORER_COMPUTE: &str = "ui.explorer.computeOutputs";
@@ -81,10 +81,7 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         it(PACKAGE, "Save as...", "file.saveAs", None),
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
-        it(PACKAGE, "Export material...", "file.exportMaterial", None),
-    ],
-    EXPLORER_SEND_TO,
-    &[
+        it(PACKAGE, "Export MCMAT...", "file.exportMaterial", None),
         sep(PACKAGE),
         it(PACKAGE, "Copy", "explorer.copy", None),
         it(PACKAGE, "Paste", "explorer.paste", None),
@@ -113,7 +110,7 @@ pub(crate) const EXPLORER_GRAPH: &[Row] = &[
     it(GRAPH, "Compute Outputs", EXPLORER_COMPUTE, None),
     it(GRAPH, "Export outputs...", EXPLORER_EXPORT_OUTPUTS, None),
     it(GRAPH, "Export as MaterialX...", EXPLORER_EXPORT_MATERIALX, None),
-    it(GRAPH, "Export material...", EXPLORER_EXPORT_MATERIAL, None),
+    it(GRAPH, "Export MCMAT...", EXPLORER_EXPORT_MATERIAL, None),
 ];
 
 const FILE_OPEN: &[Row] = &[
@@ -142,7 +139,6 @@ const TRANSFERS: &[Row] = &[
     it("File", "Import vector graphics...", "file.importVector", None),
     it("File", "Export outputs...", "ui.export", Some("Ctrl+B")),
     it("File", "Export material...", "file.exportMaterial", None),
-    it("File", "Send to TextureCraft", "file.sendToTextureCraft", None),
     #[cfg(target_arch = "wasm32")]
     sep("File"),
 ];
@@ -177,7 +173,6 @@ const MAIN: &[Row] = &[
     it("Windows", "3D View", "ui.view.3d", None),
     it("Windows", "2D View", "ui.view.2d", None),
     it("Windows", "Library", "ui.view.library", None),
-    it("Windows", "History", "ui.view.history", None),
     it("Help", "Tutorials...", "ui.help.tutorials", None),
     it("Help", "Release notes...", "ui.help.releaseNotes", None),
     it("Help", "Technical requirements...", "ui.help.requirements", None),
@@ -240,7 +235,7 @@ const COMMAND_PARTS: &[&[Row]] = &[FILE_OPEN, SAVES, FILE_CLOSE, TRANSFERS, MAIN
 pub const CATALOG: &[Row] = &joined::<{ total(COMMAND_PARTS) }>(COMMAND_PARTS);
 
 /// Old settings can still contain key or pointer bindings for these removed actions.
-pub(crate) const RETIRED_COMMANDS: &[&str] = &["ui.pluginManager", "ui.help.shortcuts"];
+pub(crate) const RETIRED_COMMANDS: &[&str] = &["ui.pluginManager", "ui.help.shortcuts", "ui.view.history"];
 
 fn is_ui(id: &str) -> bool {
     id.starts_with("ui.") && !RETIRED_COMMANDS.contains(&id)
@@ -277,11 +272,11 @@ pub(crate) fn release_submenu_hover(ctx: &egui::Context, raw: &mut egui::RawInpu
 
 /// Whether an item can run now
 pub fn enabled(app: &MaterialCraftApp, id: &str) -> bool {
-    enabled_with(app, id, &Value::Null)
+    enabled_with(app, EditorTarget::resolve(app), id, &Value::Null)
 }
 
 /// Whether the command `id` with `params` can run now; [`enabled`] is this with no parameters.
-pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> bool {
+pub(crate) fn enabled_with(app: &MaterialCraftApp, editor: EditorTarget, id: &str, params: &Value) -> bool {
     if let Some(enabled) = crate::graph::view_tabs::enabled(app, id) {
         return enabled;
     }
@@ -290,12 +285,15 @@ pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> 
         return enabled;
     }
 
-    if let Some(enabled) = crate::graph::editor_actions::enabled(app, id) {
-        return enabled;
-    }
+    // The board checks the entire catalog together. Unrelated commands need no editor or wire queries
+    if id.starts_with("graph.") || id.starts_with("ui.graph.") || id.starts_with("edit.") {
+        if let Some(enabled) = crate::graph::editor_actions::enabled(app, editor, id) {
+            return enabled;
+        }
 
-    if let Some(enabled) = crate::graph::actions::enabled(app, id, params) {
-        return enabled;
+        if let Some(enabled) = crate::graph::actions::enabled(app, editor, id, params) {
+            return enabled;
+        }
     }
 
     if id == "ui.cook.cancel" {

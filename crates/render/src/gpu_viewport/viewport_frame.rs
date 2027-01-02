@@ -33,6 +33,10 @@ impl ViewportFrame {
         Arc::strong_count(&self.texture) == 1
     }
 
+    pub(super) fn lease(&self) -> std::sync::Weak<wgpu::Texture> {
+        Arc::downgrade(&self.texture)
+    }
+
     pub fn read_rgba8(&self) -> Option<Vec<u8>> {
         if !self.health.is_ok() {
             return None;
@@ -58,4 +62,31 @@ impl ViewportFrame {
         let mapped = buffer.slice(..).get_mapped_range().ok()?;
         Some(mapped.chunks_exact(stride as usize).flat_map(|bytes| bytes[..row as usize].iter().copied()).collect())
     }
+}
+
+#[test]
+fn a_shrunk_viewport_releases_the_old_texture_once_exports_finish() {
+    use super::{CHANNELS, GpuViewport, RenderError, tests::compute_device};
+    use crate::{Lighting, Scene, Settings};
+
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+    let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+    let scene = Arc::new(Scene::builtin("sphere"));
+    let light = Arc::new(Lighting::new("studio"));
+    let settings = Settings::default();
+    let render = |gpu: &mut GpuViewport, size| gpu.render(&scene, [None; CHANNELS], &light, &settings, size);
+    let export = render(&mut gpu, [128, 96]).unwrap();
+    let pixels = export.read_rgba8().unwrap();
+    let old_texture = Arc::downgrade(&export.texture);
+
+    let shown = render(&mut gpu, [64, 48]).unwrap();
+    gpu.release_oversized_frames(shown.size);
+    assert!(matches!(render(&mut gpu, shown.size), Err(RenderError::Timeout)), "an export lost its reserved slot");
+    assert_eq!(export.read_rgba8().unwrap(), pixels);
+
+    drop(export);
+    assert!(old_texture.upgrade().is_none(), "the spare still owns the larger texture");
+    let next = render(&mut gpu, shown.size).unwrap();
+    assert_eq!(shown.read_rgba8().unwrap(), next.read_rgba8().unwrap());
 }

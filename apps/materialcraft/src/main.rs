@@ -14,11 +14,17 @@ mod build_channel;
 mod build_flavor;
 mod control_server;
 mod launch_profile;
+#[cfg(target_os = "linux")]
+mod linux_window;
 mod nightly_session;
 mod process_identity;
 mod profile_root;
 mod start_failure;
 
+#[cfg(not(target_os = "linux"))]
+use eframe::run_native;
+#[cfg(target_os = "linux")]
+use linux_window::run_native;
 use materialcraft_engine::Session;
 use materialcraft_ui_egui::MaterialCraftApp;
 use materialcraft_ui_egui::os_window;
@@ -35,6 +41,11 @@ const ICON_NIGHTLY_PNG: &[u8] = include_bytes!("../../../assets/app-icon/materia
 const BUILT_VERSION: &str = env!("MATERIALCRAFT_BUILT_VERSION");
 /// The commit this build was made from, empty when the build could not tell.
 const BUILD_SHA: &str = env!("MATERIALCRAFT_BUILD_SHA");
+
+#[cfg(windows)]
+mod child_window_frame;
+#[cfg(windows)]
+use child_window_frame::ChildWindowFrame;
 
 fn version() -> String {
     let date = env!("MATERIALCRAFT_BUILD_DATE");
@@ -347,7 +358,14 @@ fn main() {
 
     // Only a regular stable run uses the Launcher's agent setting
     let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
-    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+    let mut options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Wgpu,
+        persistence_path,
+        #[cfg(windows)]
+        viewport_hooks: Some(std::sync::Arc::new(ChildWindowFrame)),
+        ..Default::default()
+    };
 
     // The material worker shares the presentation device and its buffer limits
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
@@ -394,7 +412,7 @@ fn main() {
         (craft_platform::open::listen(sender), intake, repaint)
     };
 
-    let run_result = eframe::run_native(
+    let run_result = run_native(
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
@@ -402,10 +420,14 @@ fn main() {
             if let Some(window) = cc.winit_window().filter(|window| !window.is_decorated()) {
                 use winit::platform::windows::{CornerPreference, WindowExtWindows as _};
 
-                // Keep Windows from clipping the square corners of the integrated title bar.
+                // Fixed prompts can keep their compositor frame without shifting the surface
+                let backend = cc.wgpu_render_state.as_ref().map(|state| state.adapter.get_info().backend);
+                craft_window::native::set_draws_through_opengl(backend.map(|backend| backend == eframe::wgpu::Backend::Gl));
+
+                // Preserve the integrated title bar’s square corners
                 window.set_corner_preference(CornerPreference::DoNotRound);
-                if cc.wgpu_render_state.as_ref().is_some_and(|state| state.adapter.get_info().backend == eframe::wgpu::Backend::Dx12) {
-                    // DXGI stretches the surface over the extra pixel from the undecorated shadow.
+                if backend == Some(eframe::wgpu::Backend::Dx12) {
+                    // DXGI stretches the surface over the extra shadow pixel
                     window.set_undecorated_shadow(false);
                 }
             }
@@ -457,6 +479,8 @@ fn main() {
 
     // A handled startup failure can return without creating a window or calling the exit hook
     nightly_session::finish_once(&shared_session, unclean_notice_shown.load(std::sync::atomic::Ordering::Relaxed));
+    #[cfg(not(target_os = "linux"))]
+    let run_result = run_result.map_err(|error| start_failure::message(&error));
     if let Err(error) = run_result {
         eprintln!("materialcraft: {error}");
         start_failure::report(&error);

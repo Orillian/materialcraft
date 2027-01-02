@@ -3,7 +3,7 @@
 
 use craft_theme::Variant;
 use craft_ui::buttons::{Button, Link};
-use craft_ui::contract::{Bind, Gap, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Gap, MemoView, Outbox, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
@@ -64,7 +64,25 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let left = pane.with_max_x(split - inset);
             let right = pane.with_min_x(split + inset);
             let mut action = None;
-            scroll_pane(ui, left, "home-rail", |ui| rail_actions(ui, &mut action));
+            scroll_pane(ui, left, "home-rail", |ui| {
+                // Preserve the button IDs when a screen reader connects
+                // Apply heading roles to each new accessibility tree
+                let access_pass = ui.ctx().with_accesskit_parents(|_| ()).is_some().then(|| ui.ctx().cumulative_pass_nr());
+                let mut actions = Vec::new();
+                let inputs = (crate::i18n::current().code, access_pass, Outbox::new(&mut actions));
+                MemoView::new("home-actions", inputs, |(_, _, events), ui| {
+                    let mut selected = None;
+                    rail_actions(ui, &mut selected);
+                    if let Some(selected) = selected {
+                        events.send(selected);
+                    }
+                })
+                .shown_out_of_view()
+                .show(ui);
+                if let Some(selected) = actions.pop() {
+                    action = Some(selected);
+                }
+            });
             scroll_pane(ui, right, "home-page", |ui| page(ui, app, &mut action));
             dialog::footer_rule(ui, body);
             action
@@ -78,7 +96,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnMut(&mut Ui)) {
-    Stack::new().fill().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
+    // Requesting parent space for these fixed rectangles keeps Home repainting
+    Stack::new().scroll(Scroll::vertical()).id_salt(id).show_at(ui, area, |ui, _| {
         // Keep the padding between the scrollbar and the contents, even on narrow screens
         dialog::inset_sides().show(ui, |ui, _| contents(ui));
     });
@@ -86,7 +105,11 @@ fn scroll_pane(ui: &mut Ui, area: Rect, id: &'static str, mut contents: impl FnM
 
 fn heading(ui: &mut Ui, label: &'static str, role: TypeRole) {
     let text = Text::new(tr(label)).role(role).show(ui);
-    ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+
+    // Wait for the scroll pane to register its own heading node
+    if ui.ctx().has_accesskit_node(text.id) {
+        ui.ctx().accesskit_node_builder(text.id, |node| node.set_role(egui::accesskit::Role::Heading));
+    }
 }
 
 fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
@@ -94,10 +117,12 @@ fn rail_actions(ui: &mut Ui, action: &mut Option<StartAction>) {
         if Button::new(tr("New Graph...")).variant(Variant::PRIMARY).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::New);
         }
+
         if Button::new(tr("Open Package...")).variant(Variant::SECONDARY).sizing(Sizing::FillWidth).show(ui).clicked() {
             *action = Some(StartAction::Open);
         }
     });
+
     for (title, links) in LINKS {
         dialog::separator(ui);
         Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
@@ -148,9 +173,11 @@ fn page(ui: &mut Ui, app: &MaterialCraftApp, action: &mut Option<StartAction>) {
         let source = craft_behavior::keyed(&app.ui.recent, |path| path.clone());
         let list = List::new(tr("Recent packages")).natural_height(true).select(SelectMode::Single).activate(ActivateOn::Click);
         let out = list.show_items(ui, &source, &mut |path, _| {
-            let folder = std::path::Path::new(path).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
-            ListRow::new(file_name(path)).detail(folder).detail_after().tooltip(path.clone())
+            let label = crate::windows::package_path_label(path);
+            let folder = std::path::Path::new(&label).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+            ListRow::new(file_name(&label)).detail(folder).detail_after().tooltip(label)
         });
+
         for event in out.events {
             if let CollectionEvent::Activate(path) = event {
                 *action = Some(StartAction::OpenRecent(path.into()));
@@ -182,6 +209,7 @@ fn run_action(app: &mut MaterialCraftApp, ctx: &egui::Context, action: StartActi
                 begin_with(app, card);
             }
         }
+
         // Home offers no actions for pinned folders or removing files
         _ => {}
     }
@@ -202,7 +230,7 @@ fn file_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use crate::{MaterialCraftApp, UiState};
 
@@ -228,6 +256,21 @@ mod tests {
             let rect = found.rect();
             assert!(rect.height() > 1.0 && window.contains_rect(rect), "{name} shows inside the window: {rect:?}");
         }
+    }
+
+    #[test]
+    fn settled_home_keeps_the_heading_and_its_link_in_the_same_pane() {
+        use egui::accesskit::Role;
+
+        let harness = home(&[]);
+        let dialog = harness.get_by_role_and_label(Role::Dialog, "Home");
+        let heading = harness.get_by_role_and_label(Role::Heading, "Learn");
+        let button = harness.get_by_role_and_label(Role::Button, "Tutorials");
+
+        assert!(dialog.query_all_by_role(Role::Group).any(|group| {
+            let pane = group.accesskit_node();
+            heading.accesskit_node().is_descendant_of(&pane) && button.accesskit_node().is_descendant_of(&pane)
+        }));
     }
 
     #[test]

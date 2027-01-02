@@ -58,6 +58,85 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
     assert_eq!(seed(&h), original);
 }
 
+#[test]
+fn resizing_reuses_offscreen_graph_groups_until_the_reader_attaches() {
+    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut draw = |width, height| {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height)));
+        ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| super::show(&mut app, ui))
+    };
+    let skipped = || last_pass_memo_runs(&ctx).iter().any(|(_, _, run)| *run == MemoRun::OutOfView);
+
+    draw(WIDTH, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+
+    draw(WIDTH + 60.0, 240.0).drop_without_applying_deltas();
+    assert!(skipped());
+
+    ctx.enable_accesskit();
+    let output = draw(WIDTH, 200.0);
+    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+
+    assert!(!skipped());
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Button && node.label() == Some("Add output")));
+    output.drop_without_applying_deltas();
+}
+
+#[test]
+fn an_expanded_graph_input_picks_up_the_finished_preview_and_its_scripted_menu() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    graph.size = [4; 2];
+    let id = graph.add_node("input_color", [0.0; 2]);
+    let node = graph.node_mut(id).unwrap();
+    node.params.insert("identifier".into(), Value::Text("Paint".into()));
+    node.functions.insert("default".into(), FunctionGraph::constant(Value::Color([0.5; 4])));
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-port-preview");
+    h.set_size(egui::vec2(WIDTH, 4200.0));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Paint").click();
+    h.run();
+    h.event(egui::Event::PointerGone);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_some());
+
+    // Publishing this result leaves the document revision alone
+    h.state_mut().session.cook();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Label, "Current value unavailable").is_none());
+    assert!(h.query_by_role_and_label(Role::Label, "Current value").is_some());
+
+    h.state_mut().hooks.parameter_menu = Some(crate::control_hooks::ParameterMenu { node: id, param: "default".into(), base: false, inheritance: false });
+    h.run_steps(3);
+    assert!(h.query_by_label("Use stored value").is_some());
+}
+
+#[test]
+fn keyboard_add_reveals_the_new_metadata_editor_in_the_active_graph() {
+    let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-metadata");
+    h.set_size(egui::vec2(WIDTH, 600.0));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Add metadata").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+
+    let key = h.get_by_role_and_label(Role::TextInput, "Metadata key");
+    let value = h.get_by_role_and_label(Role::TextInput, "Metadata value");
+    assert!(key.is_focused());
+    assert!(h.ctx.content_rect().contains_rect(key.rect().union(value.rect())));
+}
+
 fn verify_resource_picker(node_definition: &str, import_label: &str, other_label: &str, expected_extension: &str, other_extension: &str) {
     let files = Arc::new(ScriptedFiles::held());
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());

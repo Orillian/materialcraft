@@ -197,7 +197,8 @@ pub(super) fn background(
         Text::new(format!("{} · {}", tr("Exposed input"), input)).show(ui);
     }
     if let Some(function) = driver {
-        super::function_card::editor(app, ui, target, node.id, &descriptor.id, function, Some(base.is_some()));
+        let source = base.map_or_else(|| crate::function::FunctionTarget::Dynamic(descriptor.id.clone()), crate::function::FunctionTarget::Base);
+        super::function_card::editor(app, ui, target, node.id, source, function);
     }
     if driven {
         let fallback = base.map(|p| p.value(&node.base));
