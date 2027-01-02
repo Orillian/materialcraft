@@ -193,6 +193,51 @@ mod open_guard_tests {
     }
 
     #[test]
+    fn os_quit_buffered_behind_preferences_does_not_reopen_prompt_after_cancel() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = saved_package(folder.path());
+        let (intake, sender) = craft_platform::open::FileIntake::new(craft_host::Wake::none());
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.os_requests = Some(intake);
+        app.session.modified = true;
+        app.ui.windows.preferences = true;
+        let original = app.session.document_id;
+        let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+
+        let root = egui::ViewportId::ROOT;
+        sender.quit();
+        sender.open(vec![path.clone()]);
+        harness.step();
+        assert!(!harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close));
+        assert_eq!(harness.state().session.document_id, original);
+
+        harness.input_mut().viewports.get_mut(&root).unwrap().events.push(egui::ViewportEvent::Close);
+        harness.step();
+        assert_eq!(crate::unsaved::held(harness.state()), Some(&crate::unsaved::Guarded::Quit));
+        harness.get_by_role_and_label(Role::AlertDialog, "Unsaved Changes").get_by_role_and_label(Role::Button, "Cancel");
+
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(crate::unsaved::held(harness.state()).is_none());
+
+        harness.state_mut().ui.windows.preferences = false;
+        for _ in 0..4 {
+            harness.step();
+            assert!(
+                !harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::Close),
+                "Cancel must discard a Quit buffered while Preferences was open"
+            );
+        }
+
+        assert!(crate::unsaved::held(harness.state()).is_none());
+        assert_eq!(harness.state().session.path.as_deref(), path.to_str());
+        assert!(harness.state().session.open_packages().iter().any(|&(id, _, _, dirty)| id == original && dirty));
+    }
+
+    #[test]
     fn startup_shows_import_warnings_even_when_the_project_has_no_writable_path() {
         let mut session = materialcraft_engine::new_session();
         session.load_warnings.push("Missing linked graph".into());

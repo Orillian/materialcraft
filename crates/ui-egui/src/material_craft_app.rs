@@ -1185,6 +1185,12 @@ impl MaterialCraftApp {
         }
     }
 
+    /// Discard buffered OS Quit requests once an active close sequence handles or cancels them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn discard_pending_os_quit(&mut self) {
+        self.pending_os_requests.retain(|request| !matches!(request, craft_platform::open::Intake::Quit));
+    }
+
     /// Per-frame logic before drawing, once per frame (eframe's `logic`, never a second pass): the control channel,
     /// picks and jobs, cooking, autosave, the fired commands, the clipboard and the notices.
     pub fn step(&mut self, ctx: &egui::Context) {
