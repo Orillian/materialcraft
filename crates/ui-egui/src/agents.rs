@@ -280,6 +280,12 @@ impl Agents {
     pub(crate) fn channel_mut(&mut self) -> Option<&mut ControlChannel> {
         self.channel.as_mut()
     }
+
+    #[cfg(test)]
+    pub(crate) fn attach_test_channel(&mut self, requests: std::sync::mpsc::Receiver<craft_automation::ControlRequest>) {
+        self.scope = Some(Arc::new(AgentScope::new(AgentFolders::default(), None).unwrap()));
+        self.channel = Some(ControlChannel::new(requests));
+    }
 }
 
 #[cfg(test)]

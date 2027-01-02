@@ -563,9 +563,23 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let room = ui.available_rect_before_wrap();
     let env = craft_ui::runtime::env::Env::of(ui);
     let margin = env.tokens.space.gap.tight.min(room.width() / 2.0);
-    ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+
+    // Opaque Graphite gutters can reuse the shell background
+    let background = craft_ui::style::SurfaceKind::Background;
+    let shared = crate::appearance::is_graphite(&env)
+        && env.view().surface() == background
+        && env.tokens.color.surface.background == crate::appearance::graphite::palette(&env).window
+        && ui.opacity() == 1.0
+        && !craft_ui::runtime::windows::WindowHost::of(ui.ctx()).over_desktop();
+    let stack = if shared {
+        Stack::new()
+    } else {
+        ui.painter().rect_filled(room, 0.0, craft_ui::style::rgba_color(env.tokens.color.surface.background));
+        Stack::new().surface(background)
+    };
+
     let room = room.shrink2(vec2(margin, 0.0));
-    Stack::new().surface(craft_ui::style::SurfaceKind::Background).theme(frame).show_at_taking_room(ui, room, |ui, _| {
+    stack.theme(frame).show_at_taking_room(ui, room, |ui, _| {
         filled_room(ui, |ui| workspace(app, ui, body.clone(), env.tokens.color.surface.panel));
     });
     crate::graph::tabs::floating(app, ui, &body);
@@ -599,10 +613,11 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
         .floating_grip(true)
         .title_bar_docks(true)
         .tab_close_buttons(true)
-        // The app paints the panel name in capitals and keeps the subject's spelling.
+        // Preserve the subject's spelling in capitalized panel titles
         .tab_look(PanelTabLook::Underline)
         // Control captures need floating panels inside the main window
         .native_windows(app.control.is_none());
+
     // Only Dock::apply may change the layout so graph rules always hold
     let dock = &mut app.ui.dock;
     let shown = Arc::clone(dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout));
@@ -616,6 +631,7 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
         .filter(|(id, _, _)| !crate::graph::view_tabs::is_floating(app, *id))
         .map(|(id, label, _)| (id, label))
         .collect();
+
     // Hosted lists and pages inherit the panel fill from egui
     let panel_fill = craft_ui::style::rgba_color(panel);
     ui.visuals_mut().panel_fill = panel_fill;
@@ -645,8 +661,8 @@ fn workspace(app: &mut MaterialCraftApp, ui: &mut Ui, body_theme: ThemeScope, pa
     for action in output.requested {
         app.ui.dock.apply(action);
     }
-    // A close from the dock context menu or window manager must also release
-    // the toolbar toggle. A new toolbar request this pass takes effect next pass.
+
+    // Release the toolbar toggle when the dock or window manager closes its panel
     for (panel, key, enabled) in image_panels(app) {
         if enabled && shown.layout().contains(&panel) && !app.ui.dock.is_open(panel) {
             app.run("view.2d", serde_json::json!({key: false}));
@@ -809,28 +825,39 @@ impl DockPanels<Panel> for Panels<'_> {
             ui.painter().rect_filled(ui.max_rect(), 0.0, self.panel_fill);
         }
 
-        Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| match panel {
-            // Scrolling panels measure their contents inside the dock bounds
-            Panel::Graph | Panel::View3d | Panel::View2d | Panel::Explorer | Panel::Library | Panel::Properties
-                if craft_ui::runtime::measure::active(ui.ctx()) =>
-            {
-                ui.advance_cursor_after_rect(ui.available_rect_before_wrap());
+        Stack::new().theme(self.body_theme.clone()).show_at(ui, ui.max_rect(), |ui, _| {
+            if measure_bounded_panel(ui) {
+                return;
             }
-            Panel::Graph => {
-                if let Some(id) = crate::graph::view_tabs::docked_id(app) {
-                    crate::graph::tabs::canvas(app, ui, id);
+
+            match panel {
+                Panel::Graph => {
+                    if let Some(id) = crate::graph::view_tabs::docked_id(app) {
+                        crate::graph::tabs::canvas(app, ui, id);
+                    }
                 }
+                Panel::View3d => crate::view3d::show(app, ui),
+                Panel::View2d => crate::view2d::show_docked(app, ui),
+                Panel::Histogram => crate::view2d::show_histogram(app, ui),
+                Panel::Information => crate::view2d::show_information(app, ui),
+                Panel::Explorer => crate::explorer::show(app, ui),
+                Panel::Library => crate::library::show(app, ui),
+                Panel::Properties => crate::properties::show(app, ui),
+                Panel::Console => crate::windows::console(app, ui),
             }
-            Panel::View3d => crate::view3d::show(app, ui),
-            Panel::View2d => crate::view2d::show_docked(app, ui),
-            Panel::Histogram => crate::view2d::show_histogram(app, ui),
-            Panel::Information => crate::view2d::show_information(app, ui),
-            Panel::Explorer => crate::explorer::show(app, ui),
-            Panel::Library => crate::library::show(app, ui),
-            Panel::Properties => crate::properties::show(app, ui),
-            Panel::Console => crate::windows::console(app, ui),
         });
     }
+}
+
+/// Only a bounded measurement can defer console copies and image tools to the display pass.
+fn measure_bounded_panel(ui: &mut Ui) -> bool {
+    let room = ui.available_rect_before_wrap();
+    if !craft_ui::runtime::measure::active(ui.ctx()) || !room.is_finite() {
+        return false;
+    }
+
+    ui.advance_cursor_after_rect(room);
+    true
 }
 
 /// The splitter's generous drag target overlaps its neighbours. Give the collection its own
@@ -875,6 +902,27 @@ pub(crate) fn list_body<R: Default>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bounded_measurement_can_skip_panel_contents() {
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let bounds = egui::Rect::from_min_size(ui.cursor().min, vec2(220.0, 140.0));
+            let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+            let mut unbounded = ui.new_child(egui::UiBuilder::new().max_rect(bounds.with_max_y(f32::INFINITY)));
+
+            assert!(!measure_bounded_panel(&mut panel));
+            craft_ui::runtime::measure::run(&ctx, || {
+                assert!(!measure_bounded_panel(&mut unbounded));
+                assert!(measure_bounded_panel(&mut panel));
+            });
+
+            assert!(panel.min_rect().contains_rect(bounds));
+            assert!(unbounded.min_rect().is_finite());
+        });
+        output.drop_without_applying_deltas();
+    }
 
     fn overflow_window(scale: f32) -> egui_kittest::Harness<'static, MaterialCraftApp> {
         use materialcraft_engine::core::{Graph, Package};
@@ -955,7 +1003,8 @@ mod tests {
     ) {
         let before = bounds(h);
         let thumb = idle_thumb(h, before);
-        // Probe the same track locations regardless of the resting thumb width.
+
+        // Probe the same track locations regardless of the resting thumb width
         let press = thumb.right_center() - vec2(1.0 + inset, 0.0);
         assert!(thumb.contains(press), "Press at {press:?} missed the visible thumb {thumb:?}");
         drag_in_dock(h, press);
@@ -984,7 +1033,7 @@ mod tests {
     #[test]
     fn library_list_thumb_scrolls() {
         let mut h = overflow_window(1.0);
-        // Compact list rows fit many more entries than the tile grid. Keep enough overflow for a full drag.
+        // Compact rows need more entries to leave room for a full drag
         h.state_mut().ui.library_category = "Filters".into();
         h.state_mut().ui.prefs.library_list = true;
         h.run_steps(6);

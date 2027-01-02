@@ -315,8 +315,10 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
         craft_ui::contract::MemoView::new("node-properties", view, draw_node).layout_version(layout.value()).show(ui);
     } else {
         let inputs = graph::InspectorInputs::capture(app, ui.ctx());
-        let layout = inputs.layout();
-        let view = GraphInspector { inputs, ports: graph::PortInputs::capture(app, ui.ctx()), app };
+        let ports = graph::PortInputs::capture(app, ui.ctx());
+        let resizing = inputs.resizing(ui, ports);
+        let layout = egui::util::hash((inputs.layout(), resizing));
+        let view = GraphInspector { inputs, ports, resizing, app };
         craft_ui::contract::MemoView::new("graph-properties", view, draw_graph).layout_version(layout).show(ui);
     }
 }
@@ -327,13 +329,14 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
 struct GraphInspector<'a> {
     inputs: graph::InspectorInputs,
     ports: Option<graph::PortInputs>,
+    resizing: bool,
     #[memo_props(covered_by = "inputs", reason = "the panel and its sections share the same pre-edit graph, session and port inputs")]
     app: &'a mut MaterialCraftApp,
 }
 
 fn draw_graph(view: &mut GraphInspector<'_>, ui: &mut Ui) {
     let salt = (view.inputs.target.graph, None::<materialcraft_engine::core::NodeId>);
-    inspect(view.app, ui, salt, |app, ui| graph::show_active(app, ui, &view.inputs, view.ports));
+    inspect(view.app, ui, salt, |app, ui| graph::show_active(app, ui, &view.inputs, view.ports, view.resizing));
 }
 
 /// The material node inspector reads the edited package, its saved state and the node's published cook.

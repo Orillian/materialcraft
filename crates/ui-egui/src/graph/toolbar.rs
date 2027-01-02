@@ -67,7 +67,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     };
 
     if !pattern {
-        super::quick_strip::show(app, ui, annotations);
+        // Camera and selection changes affect the annotation command parameters
+        let version = super::quick_strip::version(app, ui);
+        let inputs = (version, annotations);
+        MemoView::new("quick-strip", GraphControls { inputs, app }, |controls, ui| {
+            super::quick_strip::show(controls.app, ui, controls.inputs.1.clone());
+        })
+        .shown_out_of_view()
+        .show(ui);
         return;
     }
 
@@ -91,7 +98,7 @@ fn search_field_id(app: &MaterialCraftApp) -> egui::Id {
 
 /// The field owns arrow keys while editing. Route Alt+Down to its variable list before the text editor takes the key.
 pub(crate) fn variables_shortcut(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &egui::RawInput) {
-    // The menu bar must see the Down press too, so releasing Alt ends a chord instead of focusing File.
+    // The menu bar needs the Down press to avoid focusing File on Alt release
     let shortcut = raw.events.iter().any(|event| {
         matches!(event, egui::Event::Key {
         key: egui::Key::ArrowDown, pressed: true, repeat: false, modifiers, ..
@@ -129,12 +136,14 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if crate::appearance::is_graphite(&Env::of(ui)) {
             field = field.trailing_arrow();
         }
+
         let field = field.show(ui);
         if navigate && field.submitted {
             super::find::submit(app, ui.ctx());
         }
         variable_menu(app, ui, &field.response);
     });
+
     if app.graph.focus_search && focus::request(ui.ctx(), FocusTarget::Doc(SEARCH_FIELD)) {
         app.graph.focus_search = false;
     }
@@ -154,6 +163,7 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             }
         }
     });
+
     let options = tr("Search options");
     let button = menu_button(ui, tool_icon("mc-menu"), options);
     dropdown::show(ui, options, &button, |ui| {
@@ -183,8 +193,7 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
     let label = tr("Variables");
     let env = Env::of(ui);
     let arrow = if crate::appearance::is_graphite(&env) {
-        // The field reserves its trailing slot after the clear button. Keep the menu button inside
-        // its frame, with its own accessible name and keyboard stop.
+        // The trailing slot keeps the menu button inside the field with its own focus stop
         let square = dropdown::arrow_slot(&env, field.rect);
         let glyph = dropdown::arrow_face(ui.painter(), &env, field, square, app.graph.variables_open);
         let button = option_button(glyph)
@@ -193,6 +202,7 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
             .variant(craft_theme::Variant::Custom(SEARCH_ARROW))
             .selected(app.graph.variables_open)
             .popup(PopupKind::Menu);
+
         // Keep the real button's selection and keyboard ring above the shared arrow backing
         with_values(
             ui,
@@ -265,7 +275,7 @@ fn node_types(app: &MaterialCraftApp) -> Vec<(&'static str, &'static str)> {
             types.insert(def.id, tr(def.label));
         }
     } else if app.pattern_editor.is_some() {
-        // A search criterion even though no current pattern node has this type.
+        // No current pattern node has this type
         types.insert("multi_switch", tr("Multi-switch"));
         for kind in materialcraft_engine::core::PatternNodeKind::ALL {
             types.insert(kind.native_id(), tr(kind.label()));
@@ -570,16 +580,42 @@ fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> impl Iter
 }
 
 fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
-    Row::new().show(ui, |ui, _| {
-        if super::subgraph_navigation::can_return(app) {
-            option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
-        }
+    let filter = &app.graph.filter;
+    let prefs = &app.ui.prefs;
+    let parent = super::subgraph_navigation::can_return(app);
+    let missing_root = pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none());
 
-        if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
-            Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
-        }
-        graph_search(app, ui);
-    });
+    // Focus requests can arrive outside this row and the variable list reads the live document
+    let live = app.graph.focus_search || app.graph.variables_open || app.graph.focus_first_variable;
+    let version = egui::util::hash((
+        search_field_id(app),
+        app.function_editor.is_some(),
+        app.pattern_editor.is_some(),
+        crate::i18n::lang(),
+        &filter.text,
+        &filter.kind,
+        filter.matches().map(std::collections::HashSet::len),
+        prefs.search_recursive,
+        prefs.search_fuzzy,
+        live.then(|| ui.ctx().cumulative_pass_nr()),
+    ));
+
+    let inputs = (version, parent, missing_root);
+    MemoView::new("graph-search", GraphControls { inputs, app }, |controls, ui| {
+        let (_, parent, missing_root) = controls.inputs;
+        Row::new().show(ui, |ui, _| {
+            if parent {
+                option_button(IconSpec::svg(IconId::new("return_parent"))).command("ui.graph.parent").label(tr("Return to parent graph")).show(ui);
+            }
+
+            if missing_root {
+                Text::new(tr("Set a node as the root")).show(ui);
+            }
+            graph_search(controls.app, ui);
+        });
+    })
+    .shown_out_of_view()
+    .show(ui);
 }
 
 pub(super) fn parent_size_label(ui: &egui::Ui) -> Text {

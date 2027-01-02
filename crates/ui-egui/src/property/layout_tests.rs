@@ -59,6 +59,38 @@ fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_in
 }
 
 #[test]
+fn resizing_reuses_offscreen_graph_groups_until_the_reader_attaches() {
+    use craft_ui::runtime::measure::{MemoRun, last_pass_memo_runs};
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut draw = |width, height| {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height)));
+        ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| super::show(&mut app, ui))
+    };
+    let skipped = || last_pass_memo_runs(&ctx).iter().any(|(_, _, run)| *run == MemoRun::OutOfView);
+
+    draw(WIDTH, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(skipped());
+    draw(WIDTH + 60.0, 200.0).drop_without_applying_deltas();
+    assert!(!skipped());
+
+    draw(WIDTH + 60.0, 240.0).drop_without_applying_deltas();
+    assert!(skipped());
+
+    ctx.enable_accesskit();
+    let output = draw(WIDTH, 200.0);
+    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+
+    assert!(!skipped());
+    assert!(tree.nodes.iter().any(|(_, node)| node.role() == Role::Button && node.label() == Some("Add output")));
+    output.drop_without_applying_deltas();
+}
+
+#[test]
 fn an_expanded_graph_input_picks_up_the_finished_preview_and_its_scripted_menu() {
     use materialcraft_engine::core::{FunctionGraph, Value};
 

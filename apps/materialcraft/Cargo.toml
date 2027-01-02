@@ -42,9 +42,11 @@ craft-ui = { workspace = true, features = ["system_fonts"] }
 # The Windows update helper is a copy of this program started with `--finish-update`.
 [target.'cfg(windows)'.dependencies]
 craft-update = { workspace = true }
-winit = { version = "0.30.13", default-features = false }
 # Safe Win32 wrappers for the Nightly taskbar identity (no `unsafe` in this crate).
 winsafe = { version = "=0.0.29", default-features = false, features = ["user", "shell"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+winit = { version = "0.30.13", default-features = false }
 
 [build-dependencies]
 winresource = "0.1"

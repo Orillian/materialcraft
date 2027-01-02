@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod lib_tests {
+pub(crate) mod lib_tests {
     use crate::MaterialCraftApp;
     use crate::state::UiState;
     use materialcraft_engine::sample_session;
@@ -66,6 +66,100 @@ mod lib_tests {
         let system = || std::sync::Arc::new(craft_window::system::NoWindows);
         assert!(MaterialCraftApp::install_spec(None, system(), true).links.is_some(), "the desktop install opens links");
         assert!(MaterialCraftApp::install_spec(None, system(), false).links.is_none(), "a headless install opens none");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn render_dialog_children(inspect: impl Fn(&egui::FullOutput) + 'static) {
+        use egui::{Context, Pos2, RawInput, Rect, ViewportInfo, vec2};
+
+        // Run the child pass inside its parent's pass, as the desktop host does
+        Context::set_immediate_viewport_renderer(move |ctx, child| {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(900.0, 760.0));
+            let mut raw = RawInput { viewport_id: child.ids.this, screen_rect: Some(screen), ..Default::default() };
+            raw.viewports.insert(child.ids.this, ViewportInfo { parent: Some(child.ids.parent), inner_rect: Some(screen), ..Default::default() });
+            let mut output = ctx.run_ui(raw, child.viewport_ui_cb);
+            output.textures_delta.clear();
+            inspect(&output);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_idle_home_window_stops_requesting_immediate_repaints() {
+        use egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
+        use std::{cell::Cell, rc::Rc};
+
+        let settled = Rc::new(Cell::new(false));
+        let observed = Rc::clone(&settled);
+        render_dialog_children(move |output| {
+            observed.set(output.viewport_output.iter().any(|(id, window)| *id != ViewportId::ROOT && !window.repaint_delay.is_zero()));
+        });
+
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.windows.home = true;
+
+        // Allow the initial layout and font passes to settle
+        for _ in 0..6 {
+            settled.set(false);
+            let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            ctx.run_ui(raw, |ui| crate::windows::show(&mut app, ui)).drop_without_applying_deltas();
+        }
+
+        assert!(app.ui.windows.home && settled.get(), "Home kept the native window repainting while idle");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_native_graphite_prompt_reports_an_alert_only_in_its_own_window() {
+        use craft_ui::sections::{DialogRole, FooterButton};
+        use egui::{Context, Pos2, RawInput, Rect, vec2};
+        use std::{cell::RefCell, rc::Rc};
+
+        fn alerts(output: &egui::FullOutput) -> Vec<Option<String>> {
+            let update = output.platform_output.accesskit_update.as_ref().expect("AccessKit is enabled");
+            update.nodes.iter().filter(|(_, node)| node.role() == egui::accesskit::Role::AlertDialog).map(|(_, node)| node.label().map(str::to_owned)).collect()
+        }
+
+        const TITLE: &str = "Unsaved Changes";
+        let child = Rc::new(RefCell::new(Vec::new()));
+        let observed = Rc::clone(&child);
+        render_dialog_children(move |output| *observed.borrow_mut() = alerts(output));
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        ctx.enable_accesskit();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+
+        let mut draw = || {
+            let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 960.0))), ..Default::default() };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            let mut output = ctx.run_ui(raw, |ui| {
+                let cancel = FooterButton::new("Cancel", DialogRole::Cancel);
+                let _ = crate::appearance::dialog::alert(ui, TITLE, "Save this package?".into(), vec![cancel]);
+            });
+            output.textures_delta.clear();
+            alerts(&output)
+        };
+
+        for _ in 0..4 {
+            child.borrow_mut().clear();
+            assert!(draw().is_empty(), "the opener must not expose a second alert");
+        }
+
+        assert_eq!(child.borrow().as_slice(), &[Some(TITLE.to_owned())]);
+
+        ctx.set_embed_viewports(true);
+        child.borrow_mut().clear();
+        for _ in 0..3 {
+            draw();
+        }
+
+        assert_eq!(draw(), [Some(TITLE.to_owned())]);
+        assert!(child.borrow().is_empty());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

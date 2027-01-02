@@ -22,6 +22,8 @@ use materialcraft_engine::nodes::{CookContext, catalog, resolve_params};
 pub struct Thumbs {
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheMaintenance>,
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_workers: Arc<PreviewWorkers>,
     clear_epoch: u64,
     node_keys: RefCell<HashMap<GraphRef, CardKeys>>,
     next_node_key: Cell<u64>,
@@ -91,6 +93,8 @@ pub struct LibrarySource {
     library: Arc<NodeLibrary>,
     #[cfg(not(target_arch = "wasm32"))]
     persistence: Option<preview_cache_settings::PreviewCacheSettings>,
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_workers: Arc<PreviewWorkers>,
 }
 
 impl ThumbSource<LibraryThumb> for LibrarySource {
@@ -105,6 +109,8 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
     fn render(&self, key: &LibraryThumb, request: &ThumbRequest) -> ThumbRender {
         let (library, key, side) = (Arc::clone(&self.library), key.clone(), request.side);
         #[cfg(not(target_arch = "wasm32"))]
+        let preview_workers = Arc::clone(&self.preview_workers);
+        #[cfg(not(target_arch = "wasm32"))]
         let persistence = if matches!(key, LibraryThumb::Environment(_)) { None } else { self.persistence.clone() };
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let count = self.render_count.clone();
@@ -115,9 +121,13 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
                 if let Some(count) = count {
                     count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
+                if cancel.is_cancelled() {
+                    return None;
+                }
+
                 let render = || library_render(&library, &key, side, cancel);
                 match key {
-                    LibraryThumb::Graph { .. } | LibraryThumb::Environment(_) => background_preview(render),
+                    LibraryThumb::Graph { .. } | LibraryThumb::Environment(_) => background_preview(&preview_workers, render),
                     LibraryThumb::Node(_) => render(),
                 }
             });
@@ -133,18 +143,32 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
     }
 }
 
-/// A single graph fallback or panorama reduction can otherwise occupy the whole worker pool.
-/// Scope these workers to a cache miss so packaged pictures never start or keep extra threads.
+/// Share the fallback workers across this app's tile requests. Creating new threads on
+/// every scroll leaves large temporary allocations in separate allocator arenas.
 #[cfg(not(target_arch = "wasm32"))]
-fn background_preview<T: Send>(render: impl FnOnce() -> T + Send) -> T {
-    let workers = rayon::current_num_threads();
-    if workers > 1
-        && let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads((workers - 1).min(2)).build()
-    {
-        return pool.install(render);
+type PreviewWorkers = std::sync::Mutex<Option<Arc<rayon::ThreadPool>>>;
+
+/// Start workers only on a cache miss. Keep nested work off the foreground pool.
+#[cfg(not(target_arch = "wasm32"))]
+fn background_preview<T: Send>(workers: &PreviewWorkers, render: impl FnOnce() -> T + Send) -> T {
+    let available = rayon::current_num_threads();
+    if available <= 1 {
+        return render();
     }
 
-    render()
+    // Release the lock before running either the Library or the panorama job
+    let pool = {
+        let mut shared = workers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shared.is_none() {
+            *shared = rayon::ThreadPoolBuilder::new().num_threads((available - 1).min(2)).build().ok().map(Arc::new);
+        }
+        shared.clone()
+    };
+
+    match pool {
+        Some(pool) => pool.install(render),
+        None => render(),
+    }
 }
 
 /// Resolve the graph's own image before fingerprinting or cooking any of its dependencies.
@@ -448,8 +472,7 @@ impl Thumbs {
     /// No cook jobs or disk I/O, so this store remains available while a
     /// foreground job has paused the live template queue.
     pub(crate) fn bundled_templates(&self, ctx: &egui::Context) -> Thumbnails<ThumbKey> {
-        // The shared upload limit can otherwise defer pictures even after
-        // synchronous decoding. Keep the normal byte budget for this store.
+        // Allow all bundled cards to upload together within the normal byte budget
         let cards = materialcraft_engine::samples::STARTERS.len();
         let mut options = ThumbnailOptions::new().max_side(template_preview::PREVIEW_SIDE).lanes(0).renders_per_pass(cards);
         options.store.budget.uploads_per_pass = cards;
@@ -492,6 +515,8 @@ impl Thumbs {
             #[cfg(all(test, not(target_arch = "wasm32")))]
             render_count: None,
             library: Arc::clone(library),
+            #[cfg(not(target_arch = "wasm32"))]
+            preview_workers: Arc::clone(&self.preview_workers),
             #[cfg(not(target_arch = "wasm32"))]
             persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
         }
@@ -802,17 +827,33 @@ mod tests {
     fn a_library_fallback_limits_nested_worker_jobs_without_changing_the_foreground_pool() {
         for workers in [1, 4] {
             let foreground = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+            let thumbs = Thumbs::default();
+            let pool = &thumbs.preview_workers;
+            let source = thumbs.library_source(&Arc::new(NodeLibrary::default()));
+
             foreground.install(|| {
-                let (first, second) = background_preview(|| rayon::join(rayon::current_num_threads, rayon::current_num_threads));
+                let (first, second) = background_preview(pool, || rayon::join(rayon::current_num_threads, rayon::current_num_threads));
                 assert_eq!(first, second);
                 if workers > 1 {
                     assert!(first < workers);
+                    let shared = Arc::downgrade(pool.lock().unwrap().as_ref().unwrap());
+                    let next = background_preview(&source.preview_workers, rayon::current_num_threads);
+
+                    assert_eq!(next, first);
+                    assert!(std::sync::Weak::ptr_eq(&shared, &Arc::downgrade(pool.lock().unwrap().as_ref().unwrap())));
                 } else {
                     assert_eq!(first, workers);
+                    assert!(pool.lock().unwrap().is_none());
                 }
 
                 assert_eq!(rayon::current_num_threads(), workers);
             });
+
+            let shared = pool.lock().unwrap().as_ref().map(Arc::downgrade);
+            drop(source);
+            drop(thumbs);
+
+            assert!(shared.is_none_or(|pool| pool.upgrade().is_none()));
         }
     }
 
@@ -919,7 +960,7 @@ mod tests {
         for &(id, _) in materialcraft_engine::geom::view::ENVIRONMENTS {
             let file = materialcraft_engine::geom::view::environment_asset(id).unwrap().1;
             let key = LibraryThumb::Environment(file.into());
-            let source = LibrarySource { library: Arc::new(NodeLibrary::default()), render_count: None, persistence: None };
+            let source = Thumbs::default().library_source(&Arc::new(NodeLibrary::default()));
             let weak = Arc::downgrade(&source.library);
             let queued = || {
                 let ThumbRender::Later(job) = source.render(&key, &request) else { panic!("expected a queued environment") };

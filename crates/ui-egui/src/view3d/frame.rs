@@ -535,15 +535,28 @@ fn prepared(_app: &mut MaterialCraftApp, _ctx: &egui::Context) -> bool {
     true
 }
 
+/// Wake the owning viewport once when the worker delivers its result. Resizing or closing
+/// the view can drop the receiver before the worker finishes, leaving nothing to display.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn view_result<T: Send + 'static>(ctx: &egui::Context) -> (impl FnOnce(T) + Send + 'static, std::sync::mpsc::Receiver<T>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+
+    let deliver = move |result| {
+        if tx.send(result).is_ok() {
+            // A zero delay makes egui schedule an extra settling pass
+            repaint.request_repaint_after_for(craft_ui::runtime::egui::repaint::NEXT_FRAME, viewport);
+        }
+    };
+
+    (deliver, rx)
+}
+
 /// Build `T` on a worker thread that repaints the view when it is done; `None` when no thread starts
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_build<T: Send + Sync + 'static>(ctx: &egui::Context, key: String, build: impl FnOnce() -> T + Send + 'static) -> Option<BuildJob<T>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || {
-        let _ = tx.send(Arc::new(build()));
-        repaint.request_repaint_of(viewport);
-    });
+    let (deliver, rx) = view_result(ctx);
+    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || deliver(Arc::new(build())));
 
     match spawned {
         Ok(_) => Some(BuildJob { key, rx }),
@@ -750,12 +763,8 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
 /// Run `build` on the relief worker; the scene it gives becomes the displaced scene of `key` while that is still wanted
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, build: impl FnOnce() -> Option<Arc<Scene>> + Send + 'static) -> std::io::Result<()> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
-    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
-        let _ = tx.send(build());
-        repaint.request_repaint_of(viewport);
-    })?;
+    let (deliver, rx) = view_result(ctx);
+    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || deliver(build()))?;
 
     app.view3d.relief_job = Some(ReliefJob { key, rx });
     Ok(())
@@ -1130,8 +1139,8 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
     let Some((scene, light, maps, settings)) = inputs(app, ctx, samples, true) else { return };
     let (width, height) = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (stop, repaint, viewport) = (cancel.clone(), ctx.clone(), ctx.viewport_id());
+    let (deliver, rx) = view_result(ctx);
+    let stop = cancel.clone();
     let spawned = std::thread::Builder::new().name("materialcraft-view3d".into()).spawn(move || {
         let started = crate::now_ms();
 
@@ -1141,8 +1150,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
             let pixels = materialcraft_render::render_cancellable(&scene.scene, &maps, &light, &settings, width, height, &stop)?;
             Some(Frame { width, height, pixels, milliseconds: (crate::now_ms() - started) as f32, scene })
         });
-        let _ = tx.send(rendered);
-        repaint.request_repaint_of(viewport);
+        deliver(rendered);
     });
 
     match spawned {
@@ -1212,6 +1220,38 @@ mod tests {
 
     pub(super) fn built_here() {
         BUILT_HERE.with(|built| built.set(built.get() + 1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_delivered_frame_wakes_its_viewport() {
+        let ctx = egui::Context::default();
+        let child = egui::ViewportId::from_hash_of("detached view");
+        let mut input = egui::RawInput { viewport_id: child, ..Default::default() };
+        input.viewports.insert(child, egui::ViewportInfo { parent: Some(egui::ViewportId::ROOT), ..Default::default() });
+        ctx.begin_pass(input);
+        let (discard, cancelled) = view_result::<Arc<Scene>>(&ctx);
+        let (deliver, live) = view_result(&ctx);
+        ctx.end_pass().drop_without_applying_deltas();
+        let (wake, requests) = std::sync::mpsc::channel();
+        ctx.set_repaint_observer(move |info| wake.send((info.viewport_id, info.delay)).unwrap());
+        let discarded = Arc::new(Scene::builtin("sphere"));
+        let weak = Arc::downgrade(&discarded);
+        drop(cancelled);
+
+        discard(discarded);
+
+        assert!(weak.upgrade().is_none());
+        assert!(requests.try_recv().is_err());
+
+        let scene = Arc::new(Scene::builtin("cube"));
+        deliver(scene.clone());
+
+        assert!(Arc::ptr_eq(&scene, &live.try_recv().unwrap()));
+        let (viewport, delay) = requests.try_recv().unwrap();
+        assert_eq!(viewport, child);
+        assert!(!delay.is_zero());
+        assert!(requests.try_recv().is_err());
     }
 
     /// Wait for a worker's build and leave it for the next frame to collect, as a finished worker

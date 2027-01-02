@@ -1099,6 +1099,13 @@ impl eframe::App for MaterialCraftApp {
             self.fired.extend(output.fired);
             commands::states(self, ctx);
             let mut root = appearance::root_env(&self.ui.prefs);
+
+            // Both automation channels inspect and operate the root viewport
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.control.is_none() && !self.agents.as_ref().is_some_and(crate::agents::Agents::allowed) {
+                root.values.set(craft_ui::dialog::DialogPlacement::Viewport);
+            }
+
             #[cfg(not(target_arch = "wasm32"))]
             crate::updates_ui::layout::prepare(&mut root, self);
             root.values.set(navigation);
@@ -1417,4 +1424,4 @@ mod exit_hook_tests;
 
 #[cfg(test)]
 #[path = "material_craft_app.test.rs"]
-mod tests;
+pub(crate) mod tests;

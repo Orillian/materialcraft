@@ -1,4 +1,6 @@
+use super::PortInputs;
 use crate::MaterialCraftApp;
+use craft_ui::runtime::overlay;
 use materialcraft_engine::GraphTarget;
 
 /// One snapshot for the whole inspector. An edit in an earlier section must not give the
@@ -37,6 +39,33 @@ impl InspectorInputs {
             // A draft needs its editor every pass until blur, commit or cancellation
             live_edit: (app.pending_text.is_some() || app.property_reveal.is_some()).then(|| ctx.cumulative_pass_nr()),
         }
+    }
+
+    /// Keep a complete layout on first use, edits and accessibility passes. During a size
+    /// change the scroll view can reuse its measured offscreen groups and their Tab stops.
+    pub fn resizing(&self, ui: &egui::Ui, ports: Option<PortInputs>) -> bool {
+        let ctx = ui.ctx();
+        if ui.is_sizing_pass() || craft_ui::runtime::measure::active(ctx) || ctx.with_accesskit_parents(|_| ()).is_some() {
+            return false;
+        }
+
+        let id = ui.make_persistent_id("graph-properties-size");
+        let tokens = craft_ui::runtime::env::Env::of(ui).tokens.key();
+        let key = craft_ui::contract::MemoKey::of(&(self, ports, tokens, ctx.pixels_per_point().to_bits()));
+        let frame = ctx.cumulative_frame_nr();
+        let size = ui.available_size();
+        let resizing = ctx.data_mut(|data| {
+            let previous = data.get_temp_mut_or_insert_with(id, || (key, frame, size, false));
+            let (before, seen, old_size, resizing) = *previous;
+
+            // A discard pass belongs to the same resize
+            let changed = before == key && frame.saturating_sub(seen) <= 1 && (size != old_size || seen == frame && resizing);
+            *previous = (key, frame, size, changed);
+            changed
+        });
+
+        // Keep a popup owner or a pointer capture alive even if the panel shrinks past it
+        resizing && !ctx.input(|input| input.pointer.any_down() || input.pointer.any_released()) && !overlay::any_open(ctx, overlay::OpenFilter::Keys)
     }
 
     pub fn layout(&self) -> u64 {

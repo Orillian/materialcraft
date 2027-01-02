@@ -654,8 +654,15 @@ fn recent(app: &MaterialCraftApp, open_recent: bool, bar: &mut MenuBar) {
     let Some(file) = bar.menus.iter_mut().find(|menu| menu.title == tr("File")) else { return };
     let Some(open) = file.children.iter().position(|node| matches!(node, Node::Item(item) if item.command.id == "file.open")) else { return };
 
-    let mut rows: Vec<Node> =
-        app.ui.recent.iter().map(|path| Node::Item(Item::new(CommandRef::with_params("ui.openRecent", json!({ "path": path })), path.clone()))).collect();
+    let mut rows: Vec<Node> = app
+        .ui
+        .recent
+        .iter()
+        .map(|path| {
+            let command = CommandRef::with_params("ui.openRecent", json!({ "path": path }));
+            Node::Item(Item::new(command, crate::windows::package_path_label(path)))
+        })
+        .collect();
     rows.push(Node::Separator);
     rows.push(Node::Item(Item::new("ui.clearRecent", tr("Clear recent packages")).english("Clear recent packages")));
     let submenu = Node::submenu(tr("Recent packages"), rows).english("Recent packages").enabled(open_recent);
@@ -785,6 +792,26 @@ mod tests {
         app.ui.recent.clear();
         menu_bar(&mut app, Modality::Free);
         assert_eq!(recent_rows(&app), (Vec::new(), false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_labels_hide_windows_prefixes_without_changing_what_opens() {
+        let cases = [
+            (r"\\?\C:\Materials\brick.mcraft", r"C:\Materials\brick.mcraft"),
+            (r"\\?\UNC\studio\shared\wood.sbs", r"\\studio\shared\wood.sbs"),
+            (r"\\?\Volume{example}\stone.sbs", r"\\?\Volume{example}\stone.sbs"),
+        ];
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.ui.recent = cases.iter().map(|(path, _)| path.to_string()).collect();
+        menu_bar(&mut app, Modality::Free);
+
+        let mut rows = app.menu.items().into_iter().filter(|item| item.command.id == "ui.openRecent");
+        for (path, label) in cases {
+            let item = rows.next().expect("recent package");
+            assert_eq!(item.label, label);
+            assert_eq!(item.command.params["path"], path);
+        }
     }
 
     fn node_adds(catalog: &AppCatalog) -> BTreeSet<String> {

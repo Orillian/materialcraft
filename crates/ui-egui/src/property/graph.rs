@@ -54,8 +54,8 @@ struct Snapshot<'a> {
 
 impl<'a> Snapshot<'a> {
     fn of(graph: &'a Graph) -> Self {
-        // Preserve first-appearance group order and Graph::input_value's
-        // first default for duplicate identifiers without rescanning the list.
+        // Preserve first-appearance group order
+        // Duplicate identifiers use the first default as in Graph::input_value
         let mut groups = std::collections::HashMap::new();
         let mut values = std::collections::HashMap::new();
         let mut rows = Vec::<Vec<_>>::new();
@@ -108,8 +108,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 }
 
 /// A pointer over the inspector wakes the panel. Only the groups it reaches need to
-/// rebuild their controls. Keep offscreen controls in the accessibility and Tab order.
-pub(super) fn show_active(app: &mut MaterialCraftApp, ui: &mut Ui, inputs: &InspectorInputs, ports: Option<PortInputs>) {
+/// rebuild their controls. On resize the scroll view keeps the stops of skipped groups.
+pub(super) fn show_active(app: &mut MaterialCraftApp, ui: &mut Ui, inputs: &InspectorInputs, ports: Option<PortInputs>, resizing: bool) {
     let Ok(graph) = inputs.target.get(&app.session).cloned() else {
         let _ = Text::new(tr("No graph is open")).show(ui);
         return;
@@ -117,16 +117,27 @@ pub(super) fn show_active(app: &mut MaterialCraftApp, ui: &mut Ui, inputs: &Insp
 
     let snapshot = Snapshot::of(&graph);
     let layout = inputs.layout();
+    let mut skipped = false;
     let mut group = |name: &'static str, ports, draw: fn(&mut InspectorGroup<'_, '_>, &mut Ui)| {
         // The first heading in the fresh child Ui cannot see the preceding group's bottom edge
         super::section::before_heading(ui);
         let view = InspectorGroup { inputs, ports, snapshot: &snapshot, app: &mut *app };
-        craft_ui::contract::MemoView::new(name, view, draw).layout_version(layout).shown_out_of_view().show(ui);
+        let group = craft_ui::contract::MemoView::new(name, view, draw).layout_version(layout);
+
+        // Measure groups above the viewport too, since wrapping there moves the visible controls
+        let group = if resizing && ui.cursor().top() >= ui.clip_rect().bottom() { group } else { group.shown_out_of_view() };
+        skipped |= group.show(ui).is_none();
     };
+
     group("base", None, |view, ui| base(view.app, ui, view.inputs.target, view.snapshot));
     group("attributes", None, |view, ui| super::graph_attributes::fields(view.app, ui, view.inputs.target, view.snapshot.graph));
     group("presentation", None, |view, ui| super::graph_attributes::presentation(view.app, ui, view.inputs.target, view.snapshot.graph));
     group("details", ports.filter(|_| !snapshot.inputs.is_empty()), |view, ui| details(view.app, ui, view.inputs.target, view.snapshot));
+
+    // Refit wrapped text below the viewport once at the final width
+    if skipped && !craft_ui::runtime::measure::active(ui.ctx()) {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn base(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, snapshot: &Snapshot<'_>) {

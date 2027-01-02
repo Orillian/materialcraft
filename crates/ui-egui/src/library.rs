@@ -332,7 +332,16 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 
     Stack::new().fill().gap(Gap::None).show(ui, |ui, _| {
-        Stack::new().fill().show(ui, |ui, _| panes(app, ui, &all, &target));
+        Stack::new().fill().show(ui, |ui, _| {
+            // The split fills its allocation regardless of the controls
+            let room = ui.available_rect_before_wrap();
+            if craft_ui::runtime::measure::active(ui.ctx()) && room.is_finite() {
+                ui.advance_cursor_after_rect(room);
+            } else {
+                panes(app, ui, &all, &target);
+            }
+        });
+
         if app.ui.library_editor && !app.ui.library_category.is_empty() {
             editor_strip::show(app, ui);
         }
