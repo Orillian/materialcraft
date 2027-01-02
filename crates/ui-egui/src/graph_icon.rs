@@ -19,10 +19,12 @@ impl GraphIcon {
         if name.is_empty() {
             return None;
         }
+
         let resource = package.resource(name)?;
         if resource.bytes.is_empty() || !matches!(formats::resource_kind(&resource.file), ResourceKind::Bitmap | ResourceKind::Svg) {
             return None;
         }
+
         Some(Self(resource.bytes.clone()))
     }
 
@@ -76,7 +78,7 @@ impl GraphIcon {
         thumbnails.state(cx.painter.ctx(), self, &key, &request, Priority::VISIBLE)
     }
 
-    pub(crate) fn paint(self, cx: &ContentPainterCx<'_>, rect: egui::Rect) {
+    pub(crate) fn paint(&self, cx: &ContentPainterCx<'_>, rect: egui::Rect) {
         let thumbnails = Self::thumbnails(cx.painter.ctx());
         let state = self.state(&thumbnails, cx, rect);
         thumbnails.paint(cx, rect, &state, &ThumbPaint::default());

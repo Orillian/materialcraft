@@ -32,10 +32,18 @@ Agents drive MaterialCraft three ways, all dispatching the same engine commands:
    host file access.
    Set `MATERIALCRAFT_NO_PREFS=1` for scripted runs so the user's layout is left alone.
 
-SBS saves, Save As and archive packaging use `formatVersion` to declare the file schema and
+By default, SBS saves, Save As and archive packaging use `formatVersion` to declare the file schema and
 `updaterVersion` to record MaterialCraft's workspace release. New files and earlier files with
 a three-part numeric release header use schema `1.1.0.202401`. Other imported format revisions
 carry through subsequent saves.
+
+In Package Properties, **Override SBS version** sets both headers for this package.
+The same setting applies to the SBS source inside MCRAFT and MCMAT. From the CLI, use
+`package.attributes {"sbsVersion":"1.1.0.202601"}` to set it or `{"sbsVersion":null}` to
+restore the defaults. Use four numbers separated by dots, each with one to nine ASCII digits.
+`package.properties` reports the saved override as `sbsVersion` and the next save's
+headers as `saveFormatVersion` and `updaterVersion`. Changing the headers leaves the
+graph data and linked packages alone. It cannot make an unsupported node compatible.
 
 ## Setting up an MCP client
 
@@ -475,8 +483,16 @@ keep their own shader. Choosing a shader explicitly with `view.3d` disables auto
 An empty ID uses the view shader. Unknown IDs read from a file are preserved
 and reported, with the view shader used for display.
 
-For either graph kind, `icon` takes the name of a bitmap or vector image in the
-same package. Empty text restores the default icon. `template` accepts partial
+For either graph kind, `graph.attributes {"icon":"badge"}` selects an existing image in
+the package. `graph.attributes {"icon":""}` restores the default icon. In the native
+CLI, `graph.icon.import {"graph":0,"path":"badge.png"}` imports and assigns an image
+in one undo step. Confined agents can use `bitmap_import` and select the resulting resource.
+In Graph Properties, **Graph appearance** also offers **Generate** for a graph with
+connected image outputs. This captures a snapshot of the material on a sphere or a
+flat image for other outputs. Replacing or clearing the icon removes an unused image
+created for that purpose. Ordinary resources and images still in use are kept.
+
+`template` accepts partial
 updates to `enabled`, `category` and `description`. These fields are independent
 of library metadata. For example, `graph.attributes {"template":{"enabled":true,"category":"Stone"}}`
 makes the graph available in New while the package is open. The copy receives
@@ -1021,7 +1037,7 @@ Use `graph.node.param` to set the zero-based menu indices `export_format` (0–1
 | `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed, warnings}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, `failed` lists `{package, error}` entries, and `warnings` lists `{path, message}` entries for successfully saved packages. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
-| `package.properties` / `package.attributes` | `{document?}` inspects the selected package. Add `name?`, `description?` or ordered `metadata?: [{type, key, value, package?}]` to edit. Metadata uses the same string and resource URL rows as graph ports. These fields belong to the project, including when it has no graphs |
+| `package.properties` / `package.attributes` | `{document?}` inspects the selected package. Add `name?`, `description?`, `sbsVersion?` (four-part version or null) or ordered `metadata?: [{type, key, value, package?}]` to edit. Metadata uses the same string and resource URL rows as graph ports. These fields belong to the project, including when it has no graphs |
 | `resource.properties` / `resource.attributes` | `{document?, resource}` inspects the named resource, including available image or preview mesh details. Edit the identifier, label, description, author, author URL, tags, category, group and user data with the attributes command. Set `hideInLibrary` to false to include a library package’s bitmap or vector image in scans. Inserting it copies the image into the destination package |
 | `resource.replace` | `{document?, resource, sourceResource}` copies a compatible package resource into an existing entry. The native command also accepts a local `path` in place of `sourceResource`. Confined agents import through `bitmap_import` first. Replacement validates before changing bytes and preserves the target name, folder and references |
 | `explorer.move` | `{document?, resource, parent}` moves a named resource within its own package and updates local metadata URLs |

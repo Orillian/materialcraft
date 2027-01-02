@@ -46,7 +46,7 @@ impl<'text> SbsReader<'text, '_> {
         graphs: &mut Vec<(String, XmlNode<'a, 'text>)>,
         linked: &dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> crate::Result<()> {
-        // Full paths are retained by the document. Charge their expanded bytes before constructing them.
+        // Charge expanded paths before allocating them for the document
         let mut path_bytes = craft_sbs::MAX_SBS_BYTES;
         let mut pending = vec![(folder.to_string(), content)];
         while let Some((folder, content)) = pending.pop() {
@@ -81,6 +81,7 @@ impl<'text> SbsReader<'text, '_> {
                     "resource" => {
                         let name = self.read_resource(item, &identifier, &path, pkg, linked);
                         if let Some(resource) = pkg.resources.last_mut().filter(|resource| resource.name == name) {
+                            resource.icon_only = child_value(item, "materialcraftIconOnly") == Some("1");
                             if let Some(attributes) = child_element(item, "attributes") {
                                 resource.attributes = super::graph_attributes::read(attributes);
                             } else {
@@ -94,6 +95,7 @@ impl<'text> SbsReader<'text, '_> {
                 }
             }
         }
+
         Ok(())
     }
 

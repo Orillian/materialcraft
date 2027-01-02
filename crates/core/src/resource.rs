@@ -10,11 +10,14 @@ pub struct Resource {
     resource: DocumentResource,
     #[serde(default = "resource_attributes")]
     pub attributes: Attributes,
+    /// Created specifically for a graph icon and removable once its last reference is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub icon_only: bool,
 }
 
 impl Resource {
     pub fn new(name: impl Into<String>, file: impl Into<String>, bytes: ResourceBytes) -> Self {
-        Self { resource: DocumentResource::new(name, file, bytes), attributes: resource_attributes() }
+        Self { resource: DocumentResource::new(name, file, bytes), attributes: resource_attributes(), icon_only: false }
     }
 
     pub fn is_mesh(&self) -> bool {

@@ -53,7 +53,9 @@ pub(super) fn read(reader: &mut SbsReader<'_, '_>, package: &mut Package, graph:
     }
 
     let name = unique_name(&mut reader.used_resource_names, &format!("graph_icon_{}", package.graphs.len() + 1));
-    package.resources.push(Resource::new(name.clone(), format!("{name}.png"), ResourceBytes::new(bytes)));
+    let mut resource = Resource::new(name.clone(), format!("{name}.png"), ResourceBytes::new(bytes));
+    resource.icon_only = true;
+    package.resources.push(resource);
     graph.icon = name;
 }
 

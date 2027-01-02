@@ -125,6 +125,36 @@ fn a_picked_archive_saves_and_reopens_with_resources() {
 }
 
 #[test]
+fn graph_icon_picks_follow_the_inspected_graph_and_never_overwrite_an_undo() {
+    let path = png("graph-icon.png");
+    for answer in [opened(&path), Picked::Contents(vec![("icon.png".into(), std::fs::read(&path).unwrap())])] {
+        let (mut app, files) = scripted();
+        let target = GraphTarget::active(&app.session);
+        let original = app.session.graph().unwrap().icon.clone();
+        let resources = app.session.pkg.resources.len();
+
+        pick_graph_icon(&mut app, target);
+        app.run("file.newPackage", json!({})).unwrap();
+        let active = app.session.document_id;
+
+        answer_all(&mut app, &files, answer.clone());
+
+        assert_eq!(app.session.document_id, active);
+        assert_ne!(target.get(&app.session).unwrap().icon, original);
+
+        pick_graph_icon(&mut app, target);
+        app.run("edit.undo", json!({"document": target.document})).unwrap();
+        answer_all(&mut app, &files, answer);
+
+        assert_eq!(target.get(&app.session).unwrap().icon, original);
+        assert_eq!(target.package(&app.session).unwrap().resources.len(), resources);
+        assert!(app.toasts.iter().any(|toast| toast.error));
+    }
+
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn resource_dialogs_keep_the_originating_package_and_folder() {
     for vector in [false, true] {
         for closed in [false, true] {

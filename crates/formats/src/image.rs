@@ -23,7 +23,8 @@ pub fn graph_icon_raster_side(bytes: &[u8]) -> u32 {
     inline_png_side(bytes).unwrap_or_default().max(MAX_RASTER_SIDE)
 }
 
-pub(crate) fn valid_named_icon(resource: &materialcraft_core::Resource) -> bool {
+/// Can the graph icon preview decode this package image within its size and memory limits?
+pub fn valid_named_icon(resource: &materialcraft_core::Resource) -> bool {
     let bytes = resource.bytes.as_slice();
     match crate::resource_kind(&resource.file) {
         crate::ResourceKind::Svg => is_svg(bytes) && decode_graph_icon(bytes).is_ok(),

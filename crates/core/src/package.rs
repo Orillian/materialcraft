@@ -18,6 +18,9 @@ pub struct Package {
     /// Original SBS format header. The writer chooses its schema revision for new packages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_version: Option<String>,
+    /// Optional override for the package's SBS format and updater headers
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sbs_version: Option<String>,
     pub graphs: Vec<Graph>,
     /// Explicit SBS group paths, including folders without graphs
     #[serde(default)]
@@ -76,6 +79,7 @@ impl Package {
             description: String::new(),
             metadata: Vec::new(),
             format_version: None,
+            sbs_version: None,
             graphs: Vec::new(),
             folders: Vec::new(),
             folder_descriptions: Default::default(),

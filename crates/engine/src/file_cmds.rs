@@ -791,21 +791,25 @@ pub fn add_resource_into(s: &mut Session, file: &str, bytes: Vec<u8>, name: Opti
 }
 
 pub(crate) fn resource_name(package: &Package, folder: &str, base: &str) -> String {
-    let occupied: std::collections::BTreeSet<_> = package
+    resource_name_avoiding(package, folder, base, std::iter::empty())
+}
+
+pub(crate) fn resource_name_avoiding<'a>(package: &Package, folder: &str, base: &str, reserved: impl Iterator<Item = &'a str>) -> String {
+    let folders = package.folder_paths();
+    let mut occupied: std::collections::BTreeSet<_> = package
         .resources
         .iter()
-        .map(|resource| resource.name.clone())
-        .chain(
-            package
-                .folder_paths()
-                .into_iter()
-                .filter_map(|path| path.rsplit_once('/').filter(|(parent, _)| *parent == folder).map(|(_, name)| name.to_string())),
-        )
-        .chain(package.graphs.iter().filter(|graph| graph.folder == folder).map(|graph| graph.name.clone()))
+        .map(|resource| resource.name.as_str())
+        .chain(folders.iter().filter_map(|path| path.rsplit_once('/').filter(|(parent, _)| *parent == folder).map(|(_, name)| name)))
+        .chain(package.graphs.iter().filter(|graph| graph.folder == folder).map(|graph| graph.name.as_str()))
         .collect();
+    for name in reserved {
+        occupied.insert(name);
+    }
+
     (0..=occupied.len())
         .map(|index| if index == 0 { base.to_string() } else { format!("{base}_{index}") })
-        .find(|name| !occupied.contains(name))
+        .find(|name| !occupied.contains(name.as_str()))
         .unwrap_or_else(|| base.to_string())
 }
 

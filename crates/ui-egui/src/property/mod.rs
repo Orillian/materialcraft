@@ -10,6 +10,8 @@ pub(crate) use function_draft::FunctionDrafts;
 mod graph;
 mod graph_attributes;
 mod graph_declaration;
+mod graph_icon_job;
+pub(crate) use graph_icon_job::GraphIconJob;
 mod input;
 mod instance;
 pub(crate) use input::{button_choices, install_button_choices};

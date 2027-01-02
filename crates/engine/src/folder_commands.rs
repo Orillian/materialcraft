@@ -4,7 +4,7 @@ use crate::{
     folder_path,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -156,17 +156,30 @@ pub(crate) fn remap_resource_urls(package: &mut materialcraft_core::Package, pat
 
 fn remove(session: &mut Session, parameters: &Value) -> Result<Value> {
     let folder = source(session, parameters)?;
+
     session.edit("Remove folder", |session| {
         session.pkg.folders = session.pkg.folder_paths().into_iter().filter(|path| !folder_path::contains(folder, path)).collect();
         let indices: Vec<_> =
             session.pkg.graphs.iter().enumerate().filter(|(_, graph)| folder_path::contains(folder, &graph.folder)).map(|(index, _)| index).collect();
+
+        let mut icons = HashSet::new();
         for index in indices.into_iter().rev() {
-            session.pkg.graphs.remove(index);
+            let removed = session.pkg.graphs.remove(index);
+            if !removed.icon.is_empty() {
+                icons.insert(removed.icon.clone());
+            }
+
             session.material_preview.remove_graph(index);
             if index < session.graph {
                 session.graph -= 1;
             }
         }
+
+        if !icons.is_empty() {
+            let external = crate::graph_property_commands::external_icon_paths(session, session.document_id, |name| icons.contains(name));
+            crate::graph_property_commands::release_icons(&mut session.pkg, icons, &external);
+        }
+
         if session
             .pkg
             .resources
@@ -175,6 +188,7 @@ fn remove(session: &mut Session, parameters: &Value) -> Result<Value> {
         {
             return Err(bad("folder.remove", "Clear the graph icons in this folder before removing it"));
         }
+
         session.pkg.resources.retain(|resource| !folder_path::contains(folder, &resource.folder));
         session.pkg.folder_descriptions.retain(|path, _| !folder_path::contains(folder, path));
         session.graph = session.graph.min(session.pkg.graphs.len().saturating_sub(1));
@@ -182,6 +196,7 @@ fn remove(session: &mut Session, parameters: &Value) -> Result<Value> {
         session.annotation_selection = None;
         session.view2d.node = None;
         session.clear_preview_results();
+
         Ok(Value::Null)
     })
 }
@@ -205,9 +220,12 @@ fn move_item(session: &mut Session, parameters: &Value) -> Result<Value> {
         let paths = [(resource.sbs_path(), path)].into();
         return session.edit_package(document, "Move resource", None, |package| {
             if let Some(resource) = package.resources.iter_mut().find(|resource| resource.name == name) {
+                resource.icon_only = false;
                 resource.folder = parent.into();
             }
+
             remap_resource_urls(package, &paths);
+
             Ok(json!({"resource": name}))
         });
     }
@@ -234,6 +252,7 @@ fn move_item(session: &mut Session, parameters: &Value) -> Result<Value> {
             session.pkg.folders = session.pkg.folder_paths().into_iter().collect();
             session.pkg.graph_mut(index)?.folder = parent.into();
             crate::graph_references::remap(&mut session.pkg, &names);
+
             Ok(json!({"graph": index}))
         });
     }

@@ -207,7 +207,8 @@ impl Session {
         let linked: Vec<_> = crate::linked_packages::reachable(written, &written.dependencies)
             .filter(|key| crate::file_cmds::is_mcraft(path) || key.starts_with("mcraft://"))
             .collect();
-        // Undo restores document content but refreshes linked sources from the live registry.
+
+        // Undo refreshes linked sources from the live registry
         let links_current = linked.iter().all(|&key| self.pkg.dependencies.get(key) == written.dependencies.get(key));
         let matches = |pkg: &Package| {
             let Package {
@@ -215,6 +216,7 @@ impl Session {
                 description,
                 metadata,
                 format_version,
+                sbs_version,
                 graphs,
                 folders,
                 folder_descriptions,
@@ -228,6 +230,7 @@ impl Session {
                 && description == &written.description
                 && metadata == &written.metadata
                 && format_version == &written.format_version
+                && sbs_version == &written.sbs_version
                 && version == &written.version
                 && folders == &written.folders
                 && folder_descriptions == &written.folder_descriptions
@@ -236,6 +239,7 @@ impl Session {
                 && dependency_aliases == &written.dependency_aliases
                 && linked.iter().all(|&key| pkg.dependencies.get(key) == written.dependencies.get(key))
         };
+
         if matches(&self.pkg) {
             self.mark_saved();
         } else {

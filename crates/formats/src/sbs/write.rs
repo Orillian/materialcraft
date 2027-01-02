@@ -5,12 +5,30 @@ use super::{
 use crate::Result;
 use materialcraft_core::Package;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// The format and updater versions shown in Properties and written to the SBS header.
+pub fn output_versions(pkg: &Package) -> (&str, &str) {
+    match pkg.sbs_version.as_deref() {
+        Some(version) => (version, version),
+        None => (output_format_version(pkg.format_version.as_deref()), UPDATER_VERSION),
+    }
+}
+
+pub fn valid_version_override(version: &str) -> bool {
+    const MAX_COMPONENT_DIGITS: usize = 9;
+    let mut parts = version.split('.');
+    let number = |part: &str| (1..=MAX_COMPONENT_DIGITS).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+
+    (0..4).all(|_| parts.next().is_some_and(number)) && parts.next().is_none()
+}
 
 /// Schema revision to declare when writing a package, including packages with older app-release headers.
 pub fn output_format_version(imported: Option<&str>) -> &str {
     const SCHEMA: &str = "1.1.0.202401";
     let Some(version) = imported.filter(|v| !v.trim().is_empty()) else { return SCHEMA };
-    // Earlier saves put the three-part app release in this field. Readers use it to select the XML grammar.
+
+    // Older saves used a three-part app release where readers expect a schema revision
     let mut parts = version.split('.');
     let is_release = (0..3).all(|_| parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))) && parts.next().is_none();
     if is_release { SCHEMA } else { version }
@@ -34,12 +52,21 @@ pub(crate) fn check_size(bytes: usize, limit: u64) -> Result<()> {
 }
 
 fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<Vec<u8>> {
-    let format_version = output_format_version(pkg.format_version.as_deref());
+    let (format_version, updater_version) = output_versions(pkg);
     let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new(), inline_icons: BTreeMap::new() };
 
     let mut content = String::new();
+    if let Some(version) = &pkg.sbs_version {
+        if !valid_version_override(version) {
+            return Err(crate::FormatError::BadPackage("Expected four SBS version numbers of up to nine digits each".into()));
+        }
+
+        // Keep the normal schema so turning the override off also works after reopening
+        let original = output_format_version(pkg.format_version.as_deref());
+        let _ = write!(content, r#"<materialcraftVersionOverride original="{}"/>"#, super::xml::xml_escape(original));
+    }
+
     if !pkg.description.is_empty() {
-        use std::fmt::Write as _;
         let _ = write!(content, "<desc v=\"{}\"/>", super::xml::xml_escape(&pkg.description));
     }
     super::port_metadata::write_entries(&mut content, &pkg.metadata, &mut writer);
@@ -50,7 +77,7 @@ fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<V
     // Avoid a second document-sized allocation when the body alone is too large
     check_size(content.len(), limit)?;
     let dependencies = std::iter::once((SELF_DEPENDENCY, SELF_DEPENDENCY_UID)).chain(writer.external_packages.iter().map(|(file, uid)| (file.as_str(), *uid)));
-    let document = craft_sbs::write_package(&pkg.name, format_version, UPDATER_VERSION, dependencies, &content);
+    let document = craft_sbs::write_package(&pkg.name, format_version, updater_version, dependencies, &content);
     check_size(document.len(), limit)?;
 
     Ok(document)
@@ -79,6 +106,7 @@ fn shared_icons_must_fit_with_the_remaining_content_and_envelope() {
 
         assert!(read.pkg.graphs.iter().all(|g| g.icon == "shared"));
         assert!(write_document(&pkg, linked, limit - 1).is_err());
+
         let mut smaller = pkg.clone();
         smaller.graphs[1].icon.clear();
         assert!(write_document(&smaller, linked, limit - 1).is_ok());

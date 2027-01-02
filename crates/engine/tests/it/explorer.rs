@@ -345,6 +345,35 @@ fn package_metadata_alone_resolves_an_adjacent_resource_after_a_project_save() {
 }
 
 #[test]
+fn version_override_belongs_to_the_inspected_package_until_cleared() {
+    let mut session = Session::new(Package::new("Owner"));
+    let owner = session.document_id;
+    run(&mut session, "file.newPackage", json!({"name": "Active"}));
+    let inspect = |session: &mut Session| run(session, "package.properties", json!({"document": owner}));
+    let original = inspect(&mut session);
+    let version = "1.1.0.202503";
+
+    run(&mut session, "package.attributes", json!({"document": owner, "sbsVersion": version}));
+
+    assert!(run(&mut session, "package.properties", json!({}))["sbsVersion"].is_null());
+    assert!(execute(&mut session, "package.attributes", &json!({"document": owner, "sbsVersion": "invalid"})).is_err());
+
+    let edited = inspect(&mut session);
+    for field in ["sbsVersion", "saveFormatVersion", "updaterVersion"] {
+        assert_eq!(edited[field], version);
+    }
+
+    run(&mut session, "package.attributes", json!({"document": owner, "sbsVersion": null}));
+    let cleared = inspect(&mut session);
+
+    assert!(cleared["sbsVersion"].is_null());
+    assert_eq!(cleared["saveFormatVersion"], original["saveFormatVersion"]);
+    assert_eq!(cleared["updaterVersion"], original["updaterVersion"]);
+    run(&mut session, "edit.undo", json!({"document": owner}));
+    assert_eq!(inspect(&mut session), edited);
+}
+
+#[test]
 fn replacing_a_background_resource_validates_before_mutation_and_undo_restores_the_original() {
     use materialcraft_engine::core::{Resource, ResourceBytes};
     let mut package = Package::new("Owner");

@@ -271,6 +271,7 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
 
 #[path = "template_preview.rs"]
 mod template_preview;
+pub(crate) use template_preview::render_graph_icon;
 
 #[path = "template_source.rs"]
 mod template_source;

@@ -71,7 +71,7 @@ fn changing_preview_model_preserves_type_topology_and_manual_shader() {
     assert_eq!(restored.rendered_view3d().shader, restored.view3d.shader);
 }
 
-// Original drawing for the resource reference tests. No external files.
+// Original drawing for the resource reference tests
 fn badge() -> materialcraft_engine::core::Resource {
     use materialcraft_engine::core::{Resource, ResourceBytes};
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M4 0 L8 8 L0 8 Z"/></svg>"#;
@@ -103,6 +103,239 @@ fn graph_icons_follow_renames_and_survive_portable_publication() {
     assert_eq!(icon.bytes, badge().bytes);
     s.pkg.resources.clear();
     assert!(material::write_material(&s.pkg, 0).is_err());
+}
+
+#[test]
+fn importing_a_graph_icon_is_one_edit_and_leaves_shared_images_intact() {
+    let mut s = new_session();
+    s.pkg.resources.push(badge());
+    s.pkg.graphs.push(image_graph("Second"));
+    for graph in &mut s.pkg.graphs {
+        graph.icon = "badge".into();
+    }
+
+    let before = s.pkg.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("badge.svg");
+    let params = json!({"graph": "Second", "path": path});
+
+    std::fs::write(&path, b"broken").unwrap();
+
+    assert!(execute(&mut s, "graph.icon.import", &params).is_err());
+    assert_eq!(s.pkg, before);
+
+    let mut bytes = badge().bytes.as_slice().to_vec();
+    bytes.push(b'\n');
+    std::fs::write(&path, &bytes).unwrap();
+
+    let imported = execute(&mut s, "graph.icon.import", &params).unwrap();
+    let (_, second) = s.pkg.graph_by_name("Second").unwrap();
+
+    assert_eq!(imported["icon"], second.icon);
+    assert_eq!(s.pkg.resource(&second.icon).unwrap().bytes.as_slice(), bytes);
+    assert_eq!(s.graph().unwrap().icon, "badge");
+    assert_eq!(s.pkg.resource("badge").unwrap(), &badge());
+
+    execute(&mut s, "graph.icon.import", &params).unwrap();
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+
+    assert_eq!(s.pkg, before);
+}
+
+#[test]
+fn importing_an_icon_does_not_fill_another_graphs_missing_reference() {
+    use materialcraft_engine::{GraphTarget, import_graph_icon_bytes};
+
+    let mut session = new_session();
+    let mut other = image_graph("Other");
+    other.icon = "badge".into();
+    session.pkg.graphs.push(other);
+    let mut session = reopened(&session.pkg);
+    let target = GraphTarget::active(&session);
+    let image = badge();
+
+    import_graph_icon_bytes(&mut session, target, "badge.svg", image.bytes.as_slice().to_vec()).unwrap();
+    let saved = reopened(&session.pkg);
+
+    let (_, other) = saved.pkg.graph_by_name("Other").unwrap();
+    assert_eq!(other.icon, "badge");
+    assert!(saved.pkg.resource(&other.icon).is_none());
+    assert_eq!(saved.pkg.resource(&saved.graph().unwrap().icon).unwrap().bytes, image.bytes);
+}
+
+#[test]
+fn a_replaced_or_cleared_bundled_icon_stays_changed_after_reopening() {
+    use materialcraft_engine::{GraphTarget, import_graph_icon_bytes};
+
+    let source = include_bytes!("../../../../assets/sbs/3d_gradient.mcraft");
+    let mut session = Session::new(project::read(source, "gradient.mcraft").unwrap().pkg);
+    let target = GraphTarget::active(&session);
+
+    let original = session.graph().unwrap().icon.clone();
+    assert!(session.pkg.resource(&original).is_some());
+    let svg = badge();
+
+    import_graph_icon_bytes(&mut session, target, &svg.file, svg.bytes.as_slice().to_vec()).unwrap();
+    let mut replaced = reopened(&session.pkg);
+    let icon = replaced.graph().unwrap().icon.clone();
+
+    assert!(replaced.pkg.resource(&original).is_none());
+    assert_eq!(replaced.pkg.resource(&icon).unwrap().bytes, svg.bytes);
+
+    execute(&mut replaced, "graph.attributes", &json!({"icon":""})).unwrap();
+    let cleared = reopened(&replaced.pkg);
+
+    assert!(cleared.graph().unwrap().icon.is_empty());
+    assert!(cleared.pkg.resource(&icon).is_none());
+}
+
+fn external_icon_fixture(path: &std::path::Path) -> (Session, u64, serde_json::Value) {
+    let mut source = Package::new("Source");
+    let mut graph = image_graph("Source");
+    graph.folder = "Original".into();
+    source.graphs.push(graph);
+    let mut session = Session::new(source);
+    let owner = session.document_id;
+    let image = badge();
+    let target = materialcraft_engine::GraphTarget::active(&session);
+    materialcraft_engine::import_graph_icon_bytes(&mut session, target, "badge.svg", image.bytes.as_slice().to_vec()).unwrap();
+    execute(&mut session, "file.saveAs", &json!({"path":path})).unwrap();
+    execute(&mut session, "file.newPackage", &json!({"empty":true})).unwrap();
+    session.pkg.graphs.push(image_graph("Surface"));
+    let metadata = json!([{"type":"url","key":"Image","package":session.file_identity(owner).unwrap(),"value":"Resources/badge"}]);
+
+    (session, owner, metadata)
+}
+
+#[test]
+fn clearing_an_icon_preserves_external_metadata_for_publication() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut session, owner, metadata) = external_icon_fixture(&folder.path().join("source.sbs"));
+    execute(&mut session, "graph.attributes", &json!({"metadata":metadata})).unwrap();
+    material::write_material(&session.pkg, 0).unwrap();
+
+    execute(&mut session, "graph.attributes", &json!({"document":owner,"icon":""})).unwrap();
+
+    assert!(session.package(owner).unwrap().graphs[0].icon.is_empty());
+    let bytes = material::write_material(&session.pkg, 0).unwrap();
+    let (published, index) = material::read_material(&bytes).unwrap();
+    let entry = &published.graphs[index].metadata[0];
+    assert!(entry.package.is_empty());
+    assert!(published.resources.iter().any(|asset| asset.sbs_path() == entry.value && asset.bytes == badge().bytes));
+}
+
+#[test]
+fn replacing_an_icon_preserves_external_package_metadata() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut session, owner, metadata) = external_icon_fixture(&folder.path().join("source.sbs"));
+    execute(&mut session, "package.attributes", &json!({"metadata":metadata})).unwrap();
+    let target = materialcraft_engine::GraphTarget { document: owner, graph: 0 };
+    let replacement = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#;
+
+    materialcraft_engine::import_graph_icon_bytes(&mut session, target, "square.svg", replacement.to_vec()).unwrap();
+
+    assert_ne!(target.get(&session).unwrap().icon, "badge");
+    assert_eq!(target.package(&session).unwrap().resource("badge").unwrap().bytes, badge().bytes);
+}
+
+#[test]
+fn deleting_a_graph_preserves_external_port_metadata() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut session, owner, metadata) = external_icon_fixture(&folder.path().join("source.sbs"));
+    let port = session.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
+    execute(&mut session, "graph.node.port_settings", &json!({"id":port.0,"metadata":metadata})).unwrap();
+    session.activate_document(owner).unwrap();
+
+    execute(&mut session, "graph.delete", &json!({})).unwrap();
+
+    assert!(session.pkg.graphs.is_empty());
+    assert_eq!(session.pkg.resource("badge").unwrap().bytes, badge().bytes);
+}
+
+#[test]
+fn removing_a_folder_checks_the_exact_external_resource_path() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut session, owner, mut metadata) = external_icon_fixture(&folder.path().join("source.sbs"));
+    metadata[0]["value"] = json!("Resources/Other/badge");
+    execute(&mut session, "package.attributes", &json!({"metadata":metadata})).unwrap();
+    session.activate_document(owner).unwrap();
+
+    execute(&mut session, "folder.remove", &json!({"folder":"Original"})).unwrap();
+
+    assert!(session.pkg.resource("badge").is_none());
+}
+
+#[test]
+fn only_an_unreferenced_icon_asset_is_removed() {
+    let mut s = new_session();
+    s.pkg.graphs[0] = image_graph("First");
+    let mut ordinary = badge();
+    ordinary.name = "graph_icon_1".into();
+    let mut icon = badge();
+
+    // The output identifier does not reference the image
+    icon.name = "color".into();
+    icon.icon_only = true;
+    s.pkg.resources.extend([ordinary, icon]);
+    s.graph_mut().unwrap().icon = "color".into();
+
+    execute(&mut s, "graph.duplicate", &json!({})).unwrap();
+    execute(&mut s, "graph.attributes", &json!({"icon":"graph_icon_1"})).unwrap();
+
+    assert!(s.pkg.resource("color").is_some());
+
+    execute(&mut s, "graph.delete", &json!({"graph":0})).unwrap();
+
+    assert!(s.pkg.resource("color").is_none());
+
+    execute(&mut s, "graph.attributes", &json!({"icon":""})).unwrap();
+
+    assert!(s.pkg.resource("graph_icon_1").is_some());
+}
+
+#[test]
+fn removing_a_folder_releases_only_its_unused_icons() {
+    let mut session = new_session();
+    let mut unused = badge();
+    unused.icon_only = true;
+    let mut shared = unused.clone();
+    shared.name = "shared".into();
+    let mut linked = unused.clone();
+    linked.name = "linked".into();
+    session.pkg.resources.extend([unused, shared, linked]);
+    session.graph_mut().unwrap().icon = "shared".into();
+    for name in ["badge", "shared", "linked", "badge"] {
+        let mut graph = image_graph(&format!("Graph{}", session.pkg.graphs.len()));
+        graph.folder = "Remove".into();
+        graph.icon = name.into();
+        session.pkg.graphs.push(graph);
+    }
+    execute(&mut session, "package.attributes", &json!({"metadata":[{"type":"url","key":"Image","value":"Resources/linked"}]})).unwrap();
+    let before = session.pkg.clone();
+
+    execute(&mut session, "folder.remove", &json!({"folder":"Remove"})).unwrap();
+
+    assert!(session.pkg.resource("badge").is_none());
+    assert_eq!(session.pkg.resource("shared"), before.resource("shared"));
+    assert_eq!(session.pkg.resource("linked"), before.resource("linked"));
+
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+
+    assert_eq!(session.pkg, before);
+}
+
+#[test]
+fn an_icon_published_as_a_library_resource_survives_clearing() {
+    let mut session = new_session();
+    let mut image = badge();
+    image.icon_only = true;
+    session.pkg.resources.push(image);
+    session.graph_mut().unwrap().icon = "badge".into();
+
+    execute(&mut session, "resource.attributes", &json!({"resource":"badge","hideInLibrary":false})).unwrap();
+    execute(&mut session, "graph.attributes", &json!({"icon":""})).unwrap();
+
+    assert!(!session.pkg.resource("badge").unwrap().attributes.hide_in_library);
 }
 
 #[test]

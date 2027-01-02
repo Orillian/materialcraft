@@ -337,8 +337,10 @@ Local tests compare every converted body and evaluate all 171 functions against 
 package with valid inputs and caller context. External runtime import and numerical compatibility
 still require validation. New SBS files use schema revision `1.1.0.202401`. Saving a package
 with a three-part numeric app release in `formatVersion` writes that schema revision too.
-Other imported format headers carry through subsequent saves. `updaterVersion` records the
-workspace release that wrote the file.
+Other imported format headers carry through subsequent saves. By default `updaterVersion`
+records the workspace release that wrote the file. A package can override both headers
+with one value. The SBS writer stores the normal schema in `materialcraftVersionOverride`
+while that setting is active so it can be turned off after reopening an SBS, MCRAFT or MCMAT.
 
 A release number in a linked SBS header opens quietly. Saving the source itself
 corrects the header. Opening or saving a caller leaves external files untouched.

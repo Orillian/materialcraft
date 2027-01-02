@@ -4,6 +4,7 @@ use crate::{
     commands::{CommandSpec, bad, has_package, strp},
 };
 use materialcraft_core::{MetadataEntry, Resource};
+use materialcraft_formats::sbs;
 use serde_json::{Value, json};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
@@ -16,7 +17,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Package attributes",
             [],
             None,
-            "{document?, name?, description?, metadata?: [{type, key, value, package?}]}",
+            "{document?, name?, description?, sbsVersion?, metadata?: [{type, key, value, package?}]} Set sbsVersion to four dot-separated numbers or null to clear",
             has_package,
             attributes
         ),
@@ -74,10 +75,12 @@ pub(crate) fn inspect(session: &Session, document: u64) -> Result<Value> {
         .into_iter()
         .find(|entry| entry.0 == document)
         .ok_or_else(|| bad("package.properties", "The inspected package is no longer open"))?;
+    let (format, updater) = sbs::output_versions(package);
+
     Ok(json!({
         "document": document, "name": package.name, "path": path, "modified": modified,
         "version": package.version, "formatVersion": package.format_version,
-        "saveFormatVersion": materialcraft_formats::sbs::output_format_version(package.format_version.as_deref()),
+        "saveFormatVersion": format, "updaterVersion": updater, "sbsVersion": package.sbs_version,
         "description": package.description, "metadata": package.metadata,
         "dependencies": session.package_references(document)?,
         "folders": package.folder_paths(), "folderDescriptions": package.folder_descriptions,
@@ -109,6 +112,13 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
     let document = document(session, params)?;
     let name = text(params, "name")?.map(crate::folder_path::name).transpose()?;
     let description = text(params, "description")?;
+    let version = match params.get("sbsVersion") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(value)) if sbs::valid_version_override(value.trim()) => Some(Some(value.trim().to_owned())),
+        Some(_) => return Err(bad("package.attributes", "SBS version unchanged. Enter four numbers of up to nine digits each, such as 1.1.0.202601")),
+    };
+
     let entries = params
         .get("metadata")
         .map(|value| {
@@ -116,8 +126,8 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
                 .map_err(|_| bad("package.attributes", "expected metadata entries with type, key and value"))
         })
         .transpose()?;
-    if name.is_none() && description.is_none() && entries.is_none() {
-        return Err(bad("package.attributes", "supply name, description or metadata"));
+    if name.is_none() && description.is_none() && entries.is_none() && version.is_none() {
+        return Err(bad("package.attributes", "supply name, description, metadata or sbsVersion"));
     }
 
     // This placeholder is replaced with the file stem by the shared package reader
@@ -133,7 +143,7 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
         }
     }
 
-    let key = (name.is_none() && description.is_none()).then_some("package-metadata");
+    let key = (name.is_none() && description.is_none() && version.is_none()).then_some("package-metadata");
     session.edit_package(document, "Package attributes", key, |package| {
         if let Some(name) = name {
             package.name = name.into();
@@ -141,10 +151,14 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
         if let Some(description) = description {
             package.description = description.into();
         }
+        if let Some(version) = version {
+            package.sbs_version = version;
+        }
         if let Some(entries) = entries {
             crate::linked_files::edit_metadata(&mut package.dependency_aliases, &package.metadata, &entries);
             package.metadata = entries;
         }
+
         Ok(json!({"document":document}))
     })
 }
@@ -223,6 +237,9 @@ fn resource_attributes(session: &mut Session, params: &Value) -> Result<Value> {
 
     session.edit_package(document, "Resource attributes", None, |package| {
         let target = package.resources.iter_mut().find(|item| item.name == name).ok_or_else(|| bad("resource.attributes", "Resource not found"))?;
+
+        // Editing the image as a resource makes it independent of its original icon
+        target.icon_only = false;
         target.attributes = attributes;
         let old_path = target.sbs_path();
         target.name = identifier.to_owned();
@@ -232,6 +249,7 @@ fn resource_attributes(session: &mut Session, params: &Value) -> Result<Value> {
             crate::folder_commands::remap_resource_urls(package, &paths);
             rename_asset_references(package, &name, identifier);
         }
+
         Ok(updated)
     })
 }
@@ -314,11 +332,14 @@ fn replace(session: &mut Session, document: u64, name: &str, file: String, sourc
         }
         _ => return Err(bad(COMMAND, "This resource type cannot be replaced")),
     }
+
     session.edit_package(document, "Replace resource", None, |package| {
         let target = package.resources.iter_mut().find(|item| item.name == name).ok_or_else(|| bad(COMMAND, "Resource not found"))?;
+        target.icon_only = false;
         target.file = file;
         target.source = source;
         target.bytes = bytes;
+
         Ok(summary(target))
     })
 }

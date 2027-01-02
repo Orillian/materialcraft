@@ -44,6 +44,146 @@ fn snapshot(harness: &mut Harness<'_, MaterialCraftApp>, name: &str) {
 }
 
 #[test]
+fn package_version_override_updates_both_headers_and_restores_the_defaults() {
+    use egui::{Event, Key, Modifiers};
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.inspected_package = Some(app.session.document_id);
+    let mut h = panel(app, "package");
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.run();
+
+    let headers = |h: &Harness<'_, MaterialCraftApp>| {
+        ["Format version", "Updater version"].map(|label| {
+            let field = h.get_by_role_and_label(Role::TextInput, label);
+            assert!(field.accesskit_node().is_disabled());
+            field.value().unwrap()
+        })
+    };
+    let defaults = headers(&h);
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").accesskit_node().is_disabled());
+    let section = h.get_by_role_and_label(Role::Group, "Package").rect();
+    let updater = h.get_by_role_and_label(Role::TextInput, "Updater version").rect();
+    let toggle = h.get_by_role_and_label(Role::CheckBox, "Override SBS version").rect();
+    assert!(matches!(divider_rows(&h, section).as_slice(), [y] if *y > updater.bottom() && *y < toggle.top()));
+    snapshot(&mut h, "package-defaults");
+
+    h.get_by_role_and_label(Role::CheckBox, "Override SBS version").focus();
+    h.run();
+    h.key_press(Key::Space);
+    h.run();
+    h.key_press(Key::Tab);
+    h.run();
+
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").is_focused());
+
+    let version = "1.1.0.202507";
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text(version.into()));
+    h.key_press(Key::Enter);
+    h.run();
+
+    assert_eq!(headers(&h), [version; 2]);
+    snapshot(&mut h, "package-override");
+
+    h.get_by_role_and_label(Role::CheckBox, "Override SBS version").click();
+    h.run();
+
+    assert_eq!(headers(&h), defaults);
+    assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").accesskit_node().is_disabled());
+}
+
+#[test]
+fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
+    use materialcraft_engine::core::{ComponentUsage, Value};
+
+    let mut session = materialcraft_engine::new_session();
+    let graph = session.graph_mut().unwrap();
+    let fill = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(fill).unwrap().params.insert("color".into(), Value::Color([0.25, 0.5, 0.8, 1.0]));
+    let output = graph.add_node("output", [200.0, 0.0]);
+    graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("baseColor")));
+    graph.connect(fill, "output", output, "input").unwrap();
+
+    let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-default-icon");
+    for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run();
+    }
+
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.event(egui::Event::PointerGone);
+    h.run();
+
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
+    snapshot(&mut h, "graph-empty");
+
+    h.get_by_role_and_label(Role::Button, "Generate").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    super::GraphIconJob::poll(h.state_mut());
+    h.run_steps(4);
+
+    let icon = h.state().session.graph().unwrap().icon.clone();
+    assert!(!icon.is_empty());
+    assert!(h.query_by_label("Graph icon preview").is_some());
+    snapshot(&mut h, "graph-icon");
+
+    h.get_by_role_and_label(Role::Button, "Clear").click();
+    h.run();
+
+    assert!(h.state().session.graph().unwrap().icon.is_empty());
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
+
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    h.run();
+
+    assert_eq!(h.state().session.graph().unwrap().icon, icon);
+    assert!(h.query_by_role_and_label(Role::Button, "Clear").is_some());
+}
+
+#[test]
+fn generating_a_graph_icon_replaces_the_bundled_bricks_preview_without_adding_an_asset() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/sbs/materials/pbr/bricks_001.mcraft");
+    app.run("file.open", json!({"path":file})).unwrap();
+    let package = &app.session.pkg;
+    let old = package.resource(&app.session.graph().unwrap().icon).unwrap().bytes.clone();
+    let count = package.resources.len();
+
+    let mut h = panel(app, "bricks-original");
+    for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run();
+    }
+    h.set_size(egui::vec2(WIDTH, 480.0));
+    h.run();
+
+    h.get_by_role_and_label(Role::Button, "Generate").click();
+    h.run();
+    super::GraphIconJob::poll(h.state_mut());
+    h.event(egui::Event::PointerGone);
+    h.run_steps(5);
+
+    let session = &h.state().session;
+    let generated = session.pkg.resource(&session.graph().unwrap().icon).unwrap().bytes.clone();
+    assert_ne!(generated, old);
+    assert_eq!(session.pkg.resources.len(), count);
+    snapshot(&mut h, "bricks-generated");
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| temp.path().to_owned());
+    let copy = dir.join("bricks-generated.mcraft");
+
+    h.state_mut().run("file.saveCopyAs", json!({"path":copy})).unwrap();
+    let reopened = materialcraft_engine::formats::project::read(&std::fs::read(copy).unwrap(), "bricks-generated.mcraft").unwrap().pkg;
+
+    assert_eq!(reopened.resource(&reopened.graphs[0].icon).unwrap().bytes, generated);
+    assert_eq!(reopened.resources.len(), count);
+}
+
+#[test]
 fn the_active_graph_inspector_reflects_command_edits_and_undo_without_pointer_input() {
     let mut h = panel(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), "graph-seed");
     let seed = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Random seed").accesskit_node().numeric_value().unwrap();
