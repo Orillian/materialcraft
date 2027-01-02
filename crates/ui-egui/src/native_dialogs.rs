@@ -1,13 +1,14 @@
 //! The file pickers: asked through the host's file service and answered on a later frame. One pick is open at a time
 
 use craft_host::{Files, PickId, PickRequest, Picked};
-use materialcraft_engine::image::Image;
-use serde_json::Value;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
+use materialcraft_engine::{GraphTarget, image::Image};
+use serde_json::{Value, json};
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+
+mod graph_icon_target;
+pub(crate) use graph_icon_target::GraphIconTarget;
 
 /// What the app does with an answered dialog
 pub(crate) enum Then {
@@ -21,6 +22,7 @@ pub(crate) enum Then {
     ImportBitmap(GraphRef),
     /// The SVG quick button's file: an SVG resource and its node in the graph
     ImportVector(GraphRef),
+    ImportGraphIcon(GraphIconTarget),
     ReplaceResource {
         document: u64,
         resource: Box<materialcraft_engine::core::Resource>,
@@ -86,6 +88,7 @@ impl Then {
             Self::SavePackage { .. } | Self::DownloadPackage { .. } => crate::i18n::dialog_title("Save Package", "Save package"),
             Self::ImportBitmap(_) | Self::ImportResource { vector: false, .. } => tr("Import Bitmap"),
             Self::ImportVector(_) | Self::ImportResource { vector: true, .. } => tr("Import SVG"),
+            Self::ImportGraphIcon(_) => tr("Choose Graph Icon"),
             Self::ReplaceResource { .. } => tr("Replace Resource"),
             Self::ExportDestination(crate::export::ExportTab::Mcmat) => tr("Export Material"),
             Self::ExportDestination(_) => tr("Choose Export Folder"),
@@ -172,6 +175,22 @@ pub(crate) fn pending(app: &MaterialCraftApp) -> bool {
 pub(crate) fn ask(app: &mut MaterialCraftApp, mut request: PickRequest, then: Then) {
     request.title.get_or_insert_with(|| then.picker_title().to_owned());
     start(app, then, |files| files.pick(request));
+}
+
+pub(crate) fn pick_graph_icon(app: &mut MaterialCraftApp, target: GraphTarget) {
+    crate::edit_commit::flush_pending_text(app);
+    let Some(owner) = GraphIconTarget::capture(app, target) else { return not_applied(app) };
+    let request = PickRequest::open("import").filter(tr("Images"), materialcraft_engine::formats::IMAGE_EXTENSIONS);
+    ask(app, request, Then::ImportGraphIcon(owner));
+}
+
+pub(crate) fn set_graph_icon_bytes(app: &mut MaterialCraftApp, target: GraphTarget, name: &str, bytes: Vec<u8>) {
+    crate::edit_commit::flush_pending_text(app);
+    let before = crate::history::before_pinned_edit(app, &json!({"document": target.document, "graph": target.graph}));
+    match materialcraft_engine::import_graph_icon_bytes(&mut app.session, target, name, bytes) {
+        Ok(_) => crate::history::after_pinned_edit(app, before),
+        Err(error) => app.toast(error.to_string(), true),
+    }
 }
 
 /// Asks the host to write `bytes` where the user picks (a download in the browser), then does `then` with the answer.
@@ -364,6 +383,10 @@ fn chosen_bytes(app: &mut MaterialCraftApp, then: Then, name: &str, bytes: Vec<u
                 Err(error) => app.toast(error.to_string(), true),
             }
         }
+        Then::ImportGraphIcon(owner) => {
+            let Some(target) = owner.resolve(app) else { return not_applied(app) };
+            set_graph_icon_bytes(app, target, name, bytes);
+        }
         Then::LoadMesh { document } => {
             if app.session.document_id == document {
                 crate::web_files::mesh(app, name, &bytes);
@@ -415,6 +438,10 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
             } else {
                 not_applied(app);
             }
+        }
+        Then::ImportGraphIcon(owner) => {
+            let Some(target) = owner.resolve(app) else { return not_applied(app) };
+            app.run("graph.icon.import", json!({"document": target.document, "graph": target.graph, "path": picked}));
         }
         Then::ReplaceResource { document, resource } => {
             if !same_resource(app, document, &resource) {

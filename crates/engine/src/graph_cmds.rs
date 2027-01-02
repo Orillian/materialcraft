@@ -138,7 +138,8 @@ fn delete(s: &mut Session, p: &J) -> Result<J> {
     let i = graph_index(s, p)?;
     s.edit("Delete graph", |s| {
         s.pkg.folders = s.pkg.folder_paths().into_iter().collect();
-        s.pkg.graphs.remove(i);
+        let removed = s.pkg.graphs.remove(i);
+        crate::graph_property_commands::release_icon(&mut s.pkg, &removed.icon);
         if i < s.graph {
             s.graph -= 1;
         }

@@ -186,6 +186,24 @@ fn later_sbs_saves_upgrade_release_headers_and_keep_existing_schema_revisions() 
 }
 
 #[test]
+fn version_override_survives_reopening_and_clears_back_to_the_original_schema() {
+    let schema = "1.1.0.202502";
+    let xml = format!(r#"<package><formatVersion v="{schema}"/><updaterVersion v="{schema}"/><content/></package>"#);
+    let mut package = read_sbs(xml.as_bytes(), "import.sbs", &no_linked_files).unwrap().pkg;
+    assert!(package.sbs_version.is_none(), "matching headers alone do not opt in");
+    let normal = write_sbs(&package).unwrap();
+
+    package.sbs_version = Some("1.1.0.202601".into());
+    let saved = write_sbs(&package).unwrap();
+    let mut reopened = read_sbs(&saved, "import.sbs", &no_linked_files).unwrap().pkg;
+    assert_eq!(reopened.sbs_version, package.sbs_version);
+    assert_eq!(write_sbs(&reopened).unwrap(), saved);
+
+    reopened.sbs_version = None;
+    assert_eq!(write_sbs(&reopened).unwrap(), normal);
+}
+
+#[test]
 fn graph_inputs_write_one_lane_integer_defaults() {
     let source = br#"<package><content><graph><identifier v="settings"/><paraminputs>
         <paraminput><identifier v="count"/><uid v="17"/><type v="16"/><defaultValue><constantValueInt32 v="-3"/></defaultValue></paraminput>

@@ -66,6 +66,7 @@ pub mod edit_cmds;
 pub mod file_cmds;
 pub mod graph_cmds;
 mod graph_property_commands;
+pub use graph_property_commands::import_graph_icon_bytes;
 mod graph_search_commands;
 pub mod graph_visibility;
 mod node_search;

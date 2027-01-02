@@ -47,6 +47,27 @@ fn parallel_save_keeps_dependency_paths_and_all_member_bytes() {
 }
 
 #[test]
+fn version_override_changes_only_the_project_root() {
+    let package = linked_packages();
+    let mut custom = package.clone();
+    custom.sbs_version = Some("1.1.0.202508".into());
+
+    for (name, archive) in [("root.sbs", false), ("root.mcraft", true)] {
+        let mut original = ProjectFiles::build(&package, name, archive).unwrap();
+        let mut saved = ProjectFiles::build(&custom, name, archive).unwrap();
+        let root = saved.files.remove(&saved.entry).unwrap();
+        let document = craft_sbs::PackageDocument::parse(root.as_slice()).unwrap();
+
+        for field in ["formatVersion", "updaterVersion"] {
+            assert_eq!(craft_sbs::xml::child_value(document.root(), field), custom.sbs_version.as_deref());
+        }
+        assert_ne!(root, original.files.remove(&original.entry).unwrap());
+        assert_eq!(saved.files, original.files);
+        assert_eq!(saved.sidecars, original.sidecars);
+    }
+}
+
+#[test]
 fn parallel_save_reports_the_first_missing_resource_in_path_order() {
     let mut package = linked_packages();
     for name in ["Second", "First"] {

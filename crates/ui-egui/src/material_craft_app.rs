@@ -112,6 +112,7 @@ pub struct MaterialCraftApp {
     pub(crate) hooks: control_hooks::Hooks,
     /// The file picks in flight and what each does.
     pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    pub(crate) graph_icon_job: Option<crate::properties::GraphIconJob>,
     /// A snapshot of the displayed GPU frame being copied or saved.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) render_export: Option<view3d::RenderExport>,
@@ -398,6 +399,7 @@ impl MaterialCraftApp {
             fired: Vec::new(),
             hooks: Default::default(),
             picks: Default::default(),
+            graph_icon_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             render_export: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1178,6 +1180,7 @@ impl MaterialCraftApp {
         control::poll(self, ctx);
         control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);
+        crate::properties::GraphIconJob::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
         {
             view3d::poll_render(self, ctx);

@@ -6,6 +6,7 @@ use craft_ui::primitives::{LoadFailure, LoadedPicture, Revision, ThumbRender, Th
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
 use materialcraft_engine::core::{Graph, Package};
+use materialcraft_engine::{MaterialPreview, PreviewCook, Session, eval};
 use materialcraft_render::Maps;
 
 #[path = "template_preview/studio.rs"]
@@ -142,6 +143,57 @@ impl TemplatePreview {
         let luminance = session.material_preview.scalar_values(&session).luminance().unwrap_or(1.0);
         studio.render(&maps, luminance, side, cancel)
     }
+}
+
+/// Render only the inspected graph's connected outputs, independently of the open canvas and its preview assignments.
+pub(crate) async fn render_graph_icon(package: &Package, graph: usize) -> Option<image::RgbaImage> {
+    use materialcraft_engine::image::{Image, Kind};
+
+    const SIDE: u32 = 1 << TEMPLATE_COOK_LOG2_SIDE;
+    let source = package.graphs.get(graph).filter(|source| source.function.is_none())?;
+    let outputs: Vec<_> = source.nodes.iter().filter(|node| node.def == "output" && source.input_of(node.id, "input").is_some()).map(|node| node.id).collect();
+    if outputs.is_empty() {
+        return None;
+    }
+
+    let mut session = Session::new(package.clone());
+    session.graph = graph;
+    session.material_preview = MaterialPreview::for_graph(package, graph);
+    let decode = session.resource_decoder();
+    let mut options = eval::Options::new(&decode);
+    options.only = Some(outputs);
+    options.max_size = Some(SIDE);
+    options.preserve_preview_lookups = true;
+
+    // A constant position collapses both endpoints of a 3D gradient. Preview an unbound input on a plane.
+    for node in source.nodes.iter().filter(|node| node.def == "input_color") {
+        let name = eval::identifier(node);
+        if name.eq_ignore_ascii_case("position") && !source.input_images.contains_key(&name) {
+            options.inputs.insert(name, Image::generate_uv(SIDE, SIDE, Kind::Color, |u, v| [u, v, 0.5, 1.0]));
+        }
+    }
+
+    // Match the browser editor's cook budget while the desktop worker runs uninterrupted
+    const WEB_SLICE_MS: f64 = 8.0;
+    let slice_ms = cfg!(target_arch = "wasm32").then_some(WEB_SLICE_MS);
+    let preview =
+        PreviewCook::with_slices(&session.pkg, graph, &session.material_preview.graphs(), &options, &session.cache, &Default::default(), slice_ms).await;
+    if preview.cancelled() || preview.cooked.graph_base_error.is_some() || preview.cooked.nodes.values().any(|node| node.error.is_some()) {
+        return None;
+    }
+
+    session.accept_preview(preview);
+    let maps = session.material_maps();
+    let material = matches!(source.attributes.graph_type.as_str(), "" | "material" | "decal_material" | "atlas_material");
+    // The studio sphere has no displacement. Show a height-only output as a texture.
+    let pixels = if material && maps.iter().any(|(usage, _)| *usage != "height") {
+        let luminance = session.material_preview.scalar_values(&session).luminance().unwrap_or(1.0);
+        Studio::default().render(&Maps::from_usages(maps), luminance, SIDE, &Cancel::new())?
+    } else {
+        let image = eval::outputs(source, &session.cooked).into_iter().find_map(|(_, _, _, image)| image)?;
+        crate::graph_pixels::rgba8(&image.resize(SIDE, SIDE, true), image.is_gray())
+    };
+    image::RgbaImage::from_raw(SIDE, SIDE, pixels)
 }
 
 fn picture_height(graph: &Graph, side: u32) -> u32 {

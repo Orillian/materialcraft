@@ -51,6 +51,7 @@ eframe = { workspace = true, features = ["default_fonts"] }
 egui = { workspace = true, features = ["default_fonts"] }
 craft-atomic = { workspace = true }
 craft-png = { workspace = true }
+pollster = "0.4"
 rayon = { workspace = true }
 sha2 = { workspace = true }
 craft-update = { workspace = true }

@@ -50,6 +50,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         cmd!("graph.port.remove", "Remove graph port", [], None, "{id, document?, graph?} removes an unwired interface node", always, interface::remove),
         cmd!("graph.primaryInput", "Primary image input", [], None, "{id: node id or null, document?, graph?}", always, interface::primary),
         cmd!("graph.rename", "Rename graph", [], None, "{name, graph?, document?}", always, rename),
+        cmd!(
+            "graph.icon.import",
+            "Import graph icon",
+            [],
+            None,
+            "{document?, graph?, path} imports an image into Resources and assigns it to the graph in one edit",
+            always,
+            import_icon
+        ),
         cmd!("graph.properties", "Inspect graph properties", [], None, "{graph?, document?}", always, |session, parameters| {
             let target = GraphTarget::resolve(session, parameters)?;
             let graph = target.get(session)?;
@@ -88,6 +97,87 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             attributes
         ),
     ]
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn import_icon(session: &mut Session, params: &Value) -> Result<Value> {
+    const COMMAND: &str = "graph.icon.import";
+    let target = GraphTarget::resolve(session, params)?;
+    let path = strp(params, "path").ok_or_else(|| bad(COMMAND, "Choose an image file"))?;
+    let bytes = crate::linked_resource::read_regular(std::path::Path::new(path)).map_err(|error| bad(COMMAND, error.to_string()))?;
+    import_graph_icon_bytes(session, target, path, bytes)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn import_icon(_: &mut Session, _: &Value) -> Result<Value> {
+    Err(bad("graph.icon.import", "Choose an image with the browser file picker"))
+}
+
+/// A picker or a generated preview supplies the image directly, without a host path.
+pub fn import_graph_icon_bytes(session: &mut Session, target: GraphTarget, file: &str, bytes: Vec<u8>) -> Result<Value> {
+    use materialcraft_core::{Resource, ResourceBytes};
+    use materialcraft_formats::{resource_kind, safe_file_name, valid_named_icon};
+
+    let package = target.package(session)?;
+    let graph = package.graph(target.graph)?;
+    let file = safe_file_name(file);
+    let base = file.rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem);
+    let mut image = Resource::new(crate::folder_path::name(base)?, file.as_str(), ResourceBytes::new(bytes));
+    if !valid_named_icon(&image) {
+        return Err(bad("graph.icon.import", "The image is invalid, unsupported or too large for a graph icon"));
+    }
+
+    let existing =
+        package.resources.iter().find(|item| item.bytes == image.bytes && resource_kind(&item.file) == resource_kind(&file)).map(|item| item.name.clone());
+    if existing.as_deref() == Some(graph.icon.as_str()) {
+        return Ok(json!({"icon": graph.icon}));
+    }
+
+    target.edit(session, "Import graph icon", |package| {
+        let icon = existing.unwrap_or_else(|| {
+            let name = crate::file_cmds::resource_name(package, "Resources", &image.name);
+            image.name.clone_from(&name);
+            image.icon_only = true;
+            package.resources.push(image);
+            name
+        });
+        set_icon(package, target.graph, icon.clone())?;
+        Ok(json!({"icon": icon}))
+    })
+}
+
+fn set_icon(package: &mut materialcraft_core::Package, index: usize, icon: String) -> Result<()> {
+    let graph = package.graph_mut(index)?;
+    if graph.icon != icon {
+        let previous = std::mem::replace(&mut graph.icon, icon);
+        release_icon(package, &previous);
+    }
+    Ok(())
+}
+
+/// Only the image being detached is eligible. Other package assets belong to their author.
+pub(crate) fn release_icon(package: &mut materialcraft_core::Package, name: &str) {
+    use materialcraft_core::{MetadataEntry, Value as Param, metadata_resource_path};
+
+    let Some(index) = package.resources.iter().position(|asset| asset.icon_only && asset.name == name) else { return };
+    let path = package.resources[index].sbs_path();
+    let links = |entry: &MetadataEntry| entry.package.is_empty() && metadata_resource_path(entry) == Some(path.as_str());
+    let refers = |value: &Param| matches!(value, Param::Text(text) if text == name);
+    let used = package.metadata.iter().any(links)
+        || package.graphs.iter().any(|graph| {
+            graph.icon == name
+                || graph.input_images.values().any(|image| image == name)
+                || graph.inputs.values().any(refers)
+                || graph.exposed.iter().any(|input| refers(&input.default))
+                || graph.presets.iter().any(|preset| preset.values.values().any(refers))
+                || graph.metadata.iter().any(links)
+                || graph.nodes.iter().any(|node| {
+                    node.params.get("resource").is_some_and(refers) || node.port_metadata.as_ref().is_some_and(|port| port.entries.iter().any(links))
+                })
+        });
+    if !used {
+        package.resources.remove(index);
+    }
 }
 
 fn base_function(session: &mut Session, parameters: &Value) -> Result<Value> {
@@ -227,7 +317,6 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
     target.edit(session, "Graph attributes", |package| {
         let graph = package.graph_mut(target.graph)?;
         graph.material_model = material_model;
-        graph.icon = icon;
         graph.template = template;
         if let Some(entries) = entries {
             let graph = &mut **graph;
@@ -258,6 +347,7 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
                 *slot = value.as_str().filter(|text| valid(text)).ok_or_else(|| bad("graph.attributes", format!("`{key}` must be valid text")))?.into();
             }
         }
+        set_icon(package, target.graph, icon)?;
         Ok(Value::Null)
     })
 }

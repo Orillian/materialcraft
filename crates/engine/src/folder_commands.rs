@@ -160,12 +160,19 @@ fn remove(session: &mut Session, parameters: &Value) -> Result<Value> {
         session.pkg.folders = session.pkg.folder_paths().into_iter().filter(|path| !folder_path::contains(folder, path)).collect();
         let indices: Vec<_> =
             session.pkg.graphs.iter().enumerate().filter(|(_, graph)| folder_path::contains(folder, &graph.folder)).map(|(index, _)| index).collect();
+        let mut icons = Vec::new();
         for index in indices.into_iter().rev() {
-            session.pkg.graphs.remove(index);
+            let removed = session.pkg.graphs.remove(index);
+            if !removed.icon.is_empty() {
+                icons.push(removed.icon.clone());
+            }
             session.material_preview.remove_graph(index);
             if index < session.graph {
                 session.graph -= 1;
             }
+        }
+        for icon in icons {
+            crate::graph_property_commands::release_icon(&mut session.pkg, &icon);
         }
         if session
             .pkg
@@ -205,6 +212,7 @@ fn move_item(session: &mut Session, parameters: &Value) -> Result<Value> {
         let paths = [(resource.sbs_path(), path)].into();
         return session.edit_package(document, "Move resource", None, |package| {
             if let Some(resource) = package.resources.iter_mut().find(|resource| resource.name == name) {
+                resource.icon_only = false;
                 resource.folder = parent.into();
             }
             remap_resource_urls(package, &paths);

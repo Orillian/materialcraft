@@ -12,6 +12,49 @@ fn template_frame(ctx: &egui::Context, draw: impl FnMut(&mut egui::Ui)) {
 }
 
 #[test]
+fn graph_icon_previews_an_unbound_position_on_a_plane() {
+    let bytes = include_bytes!("../../../assets/sbs/3d_gradient.mcraft");
+    let package = materialcraft_engine::formats::project::read(bytes, "gradient.mcraft").unwrap().pkg;
+    let (index, graph) = package.graph_by_name("3d_linear_gradient").unwrap();
+    assert!(!graph.input_images.contains_key("position"));
+
+    let icon = pollster::block_on(render_graph_icon(&package, index)).unwrap();
+    assert_ne!(icon.get_pixel(0, 0), icon.get_pixel(icon.width() - 1, icon.height() - 1));
+}
+
+#[test]
+fn graph_icons_use_the_inspected_graph_and_require_a_connected_output() {
+    use materialcraft_engine::core::{ComponentUsage, Value};
+
+    let mut package = Package::new("Icons");
+    package.graphs.push(Graph::new("Other"));
+    package.graphs.push(Graph::new("Surface"));
+    let graph = &mut package.graphs[1];
+    graph.attributes.graph_type = "material".into();
+    let output = graph.add_node("output", [200.0, 0.0]);
+    graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("baseColor")));
+    assert!(pollster::block_on(render_graph_icon(&package, 1)).is_none());
+
+    let graph = &mut package.graphs[1];
+    let fill = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(fill).unwrap().params.insert("color".into(), Value::Color([1.0, 0.0, 0.0, 1.0]));
+    graph.connect(fill, "output", output, "input").unwrap();
+    let sphere = pollster::block_on(render_graph_icon(&package, 1)).unwrap();
+    let middle = sphere.get_pixel(sphere.width() / 2, sphere.height() / 2);
+    assert!(middle[0] > middle[1]);
+    assert!(sphere.get_pixel(0, 0)[3] < middle[3]);
+
+    package.graphs[1].attributes.graph_type = "texture_generator".into();
+    let tile = pollster::block_on(render_graph_icon(&package, 1)).unwrap();
+    assert!(tile.get_pixel(0, 0)[3] > sphere.get_pixel(0, 0)[3]);
+
+    let graph = &mut package.graphs[1];
+    graph.attributes.graph_type = "material".into();
+    graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("height")));
+    assert_eq!(pollster::block_on(render_graph_icon(&package, 1)).unwrap(), tile);
+}
+
+#[test]
 fn bundled_cards_are_ready_during_foreground_cooks() {
     let context = egui::Context::default();
     let mut thumbs = Thumbs::default();

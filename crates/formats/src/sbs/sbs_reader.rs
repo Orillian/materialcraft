@@ -81,6 +81,7 @@ impl<'text> SbsReader<'text, '_> {
                     "resource" => {
                         let name = self.read_resource(item, &identifier, &path, pkg, linked);
                         if let Some(resource) = pkg.resources.last_mut().filter(|resource| resource.name == name) {
+                            resource.icon_only = child_value(item, "materialcraftIconOnly") == Some("1");
                             if let Some(attributes) = child_element(item, "attributes") {
                                 resource.attributes = super::graph_attributes::read(attributes);
                             } else {

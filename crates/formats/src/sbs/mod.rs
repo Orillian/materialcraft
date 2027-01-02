@@ -46,7 +46,7 @@ pub use read::{is_sbs, read_sbs};
 pub use sbs_document::SbsDocument;
 pub use sbs_read::SbsRead;
 pub(crate) use write::{check_size, write_linked_sbs};
-pub use write::{output_format_version, write_sbs};
+pub use write::{output_format_version, output_versions, valid_version_override, write_sbs};
 
 #[cfg(test)]
 mod tests;

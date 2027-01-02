@@ -28,6 +28,9 @@ pub(super) fn write(content: &mut String, resource: &Resource, writer: &mut SbsW
         kind,
         xml_escape(ext)
     );
+    if resource.icon_only {
+        content.push_str(r#"<materialcraftIconOnly v="1"/>"#);
+    }
     if resource.attributes != (materialcraft_core::Attributes { hide_in_library: true, ..Default::default() }) {
         content.push_str("<attributes>");
         super::graph_attributes::write_fields(content, &resource.attributes);

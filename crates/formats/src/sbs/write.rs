@@ -5,6 +5,21 @@ use super::{
 use crate::Result;
 use materialcraft_core::Package;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// The format and updater versions shown in Properties and written to the SBS header.
+pub fn output_versions(pkg: &Package) -> (&str, &str) {
+    match pkg.sbs_version.as_deref() {
+        Some(version) => (version, version),
+        None => (output_format_version(pkg.format_version.as_deref()), UPDATER_VERSION),
+    }
+}
+
+pub fn valid_version_override(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let number = |part: &str| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    (0..4).all(|_| parts.next().is_some_and(number)) && parts.next().is_none()
+}
 
 /// Schema revision to declare when writing a package, including packages with older app-release headers.
 pub fn output_format_version(imported: Option<&str>) -> &str {
@@ -34,12 +49,16 @@ pub(crate) fn check_size(bytes: usize, limit: u64) -> Result<()> {
 }
 
 fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<Vec<u8>> {
-    let format_version = output_format_version(pkg.format_version.as_deref());
+    let (format_version, updater_version) = output_versions(pkg);
     let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new(), inline_icons: BTreeMap::new() };
 
     let mut content = String::new();
+    if pkg.sbs_version.is_some() {
+        // Keep the normal schema so turning the override off also works after reopening
+        let original = output_format_version(pkg.format_version.as_deref());
+        let _ = write!(content, r#"<materialcraftVersionOverride original="{}"/>"#, super::xml::xml_escape(original));
+    }
     if !pkg.description.is_empty() {
-        use std::fmt::Write as _;
         let _ = write!(content, "<desc v=\"{}\"/>", super::xml::xml_escape(&pkg.description));
     }
     super::port_metadata::write_entries(&mut content, &pkg.metadata, &mut writer);
@@ -50,7 +69,7 @@ fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<V
     // Avoid a second document-sized allocation when the body alone is too large
     check_size(content.len(), limit)?;
     let dependencies = std::iter::once((SELF_DEPENDENCY, SELF_DEPENDENCY_UID)).chain(writer.external_packages.iter().map(|(file, uid)| (file.as_str(), *uid)));
-    let document = craft_sbs::write_package(&pkg.name, format_version, UPDATER_VERSION, dependencies, &content);
+    let document = craft_sbs::write_package(&pkg.name, format_version, updater_version, dependencies, &content);
     check_size(document.len(), limit)?;
 
     Ok(document)

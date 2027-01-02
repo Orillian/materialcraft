@@ -76,7 +76,7 @@ impl GraphIcon {
         thumbnails.state(cx.painter.ctx(), self, &key, &request, Priority::VISIBLE)
     }
 
-    pub(crate) fn paint(self, cx: &ContentPainterCx<'_>, rect: egui::Rect) {
+    pub(crate) fn paint(&self, cx: &ContentPainterCx<'_>, rect: egui::Rect) {
         let thumbnails = Self::thumbnails(cx.painter.ctx());
         let state = self.state(&thumbnails, cx, rect);
         thumbnails.paint(cx, rect, &state, &ThumbPaint::default());

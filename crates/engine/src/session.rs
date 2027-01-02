@@ -215,6 +215,7 @@ impl Session {
                 description,
                 metadata,
                 format_version,
+                sbs_version,
                 graphs,
                 folders,
                 folder_descriptions,
@@ -228,6 +229,7 @@ impl Session {
                 && description == &written.description
                 && metadata == &written.metadata
                 && format_version == &written.format_version
+                && sbs_version == &written.sbs_version
                 && version == &written.version
                 && folders == &written.folders
                 && folder_descriptions == &written.folder_descriptions

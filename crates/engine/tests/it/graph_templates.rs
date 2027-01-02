@@ -106,6 +106,96 @@ fn graph_icons_follow_renames_and_survive_portable_publication() {
 }
 
 #[test]
+fn importing_a_graph_icon_is_one_edit_and_leaves_shared_images_intact() {
+    let mut s = new_session();
+    s.pkg.resources.push(badge());
+    s.pkg.graphs.push(image_graph("Second"));
+    for graph in &mut s.pkg.graphs {
+        graph.icon = "badge".into();
+    }
+    let before = s.pkg.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("badge.svg");
+    let params = json!({"graph": "Second", "path": path});
+
+    std::fs::write(&path, b"broken").unwrap();
+    assert!(execute(&mut s, "graph.icon.import", &params).is_err());
+    assert_eq!(s.pkg, before);
+
+    let mut bytes = badge().bytes.as_slice().to_vec();
+    bytes.push(b'\n');
+    std::fs::write(&path, &bytes).unwrap();
+    let imported = execute(&mut s, "graph.icon.import", &params).unwrap();
+    let (_, second) = s.pkg.graph_by_name("Second").unwrap();
+    assert_eq!(imported["icon"], second.icon);
+    assert_eq!(s.pkg.resource(&second.icon).unwrap().bytes.as_slice(), bytes);
+    assert_eq!(s.graph().unwrap().icon, "badge");
+    assert_eq!(s.pkg.resource("badge").unwrap(), &badge());
+
+    execute(&mut s, "graph.icon.import", &params).unwrap();
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_eq!(s.pkg, before);
+}
+
+#[test]
+fn a_replaced_or_cleared_bundled_icon_stays_changed_after_reopening() {
+    use materialcraft_engine::{GraphTarget, import_graph_icon_bytes};
+
+    let source = include_bytes!("../../../../assets/sbs/3d_gradient.mcraft");
+    let mut session = Session::new(project::read(source, "gradient.mcraft").unwrap().pkg);
+    let target = GraphTarget::active(&session);
+    let original = session.graph().unwrap().icon.clone();
+    assert!(session.pkg.resource(&original).is_some());
+    let svg = badge();
+
+    import_graph_icon_bytes(&mut session, target, &svg.file, svg.bytes.as_slice().to_vec()).unwrap();
+    let mut replaced = reopened(&session.pkg);
+    let icon = replaced.graph().unwrap().icon.clone();
+    assert!(replaced.pkg.resource(&original).is_none());
+    assert_eq!(replaced.pkg.resource(&icon).unwrap().bytes, svg.bytes);
+
+    execute(&mut replaced, "graph.attributes", &json!({"icon":""})).unwrap();
+    let cleared = reopened(&replaced.pkg);
+    assert!(cleared.graph().unwrap().icon.is_empty());
+    assert!(cleared.pkg.resource(&icon).is_none());
+}
+
+#[test]
+fn only_an_unreferenced_icon_asset_is_removed() {
+    let mut s = new_session();
+    s.pkg.graphs[0] = image_graph("First");
+    let mut ordinary = badge();
+    ordinary.name = "graph_icon_1".into();
+    let mut icon = badge();
+    // The output's identifier has the same name but does not use the image.
+    icon.name = "color".into();
+    icon.icon_only = true;
+    s.pkg.resources.extend([ordinary, icon]);
+    s.graph_mut().unwrap().icon = "color".into();
+
+    execute(&mut s, "graph.duplicate", &json!({})).unwrap();
+    execute(&mut s, "graph.attributes", &json!({"icon":"graph_icon_1"})).unwrap();
+    assert!(s.pkg.resource("color").is_some());
+    execute(&mut s, "graph.delete", &json!({"graph":0})).unwrap();
+    assert!(s.pkg.resource("color").is_none());
+    execute(&mut s, "graph.attributes", &json!({"icon":""})).unwrap();
+    assert!(s.pkg.resource("graph_icon_1").is_some());
+}
+
+#[test]
+fn an_icon_published_as_a_library_resource_survives_clearing() {
+    let mut session = new_session();
+    let mut image = badge();
+    image.icon_only = true;
+    session.pkg.resources.push(image);
+    session.graph_mut().unwrap().icon = "badge".into();
+
+    execute(&mut session, "resource.attributes", &json!({"resource":"badge","hideInLibrary":false})).unwrap();
+    execute(&mut session, "graph.attributes", &json!({"icon":""})).unwrap();
+    assert!(!session.pkg.resource("badge").unwrap().attributes.hide_in_library);
+}
+
+#[test]
 fn local_template_copies_all_work_and_its_dependencies_as_one_edit() {
     let mut s = new_session();
     s.pkg.resources.push(badge());

@@ -44,6 +44,14 @@ pub(super) fn read_document(
     pkg.description = child_value(doc.root(), "desc").unwrap_or_default().into();
     pkg.metadata = super::port_metadata::read_entries(doc.root(), &reader.dependencies);
     pkg.format_version = doc.format_version().filter(|version| !version.trim().is_empty()).map(str::to_string);
+    if let Some(original) = super::xml::child_element(doc.root(), "materialcraftVersionOverride").and_then(|tag| tag.attribute("original"))
+        && let Some(version) = pkg.format_version.as_deref()
+        && super::valid_version_override(version)
+        && child_value(doc.root(), "updaterVersion") == Some(version)
+    {
+        pkg.sbs_version = pkg.format_version.replace(original.to_owned());
+    }
+
     let mut graph_elements: Vec<(String, XmlNode)> = Vec::new();
     if let Some(content) = content {
         reader.collect_items(content, "", &mut pkg, &mut graph_elements, linked)?;
