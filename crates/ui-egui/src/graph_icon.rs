@@ -19,10 +19,12 @@ impl GraphIcon {
         if name.is_empty() {
             return None;
         }
+
         let resource = package.resource(name)?;
         if resource.bytes.is_empty() || !matches!(formats::resource_kind(&resource.file), ResourceKind::Bitmap | ResourceKind::Svg) {
             return None;
         }
+
         Some(Self(resource.bytes.clone()))
     }
 

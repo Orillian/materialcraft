@@ -40,7 +40,7 @@ carry through subsequent saves.
 In Package Properties, **Override SBS version** sets both headers for this package.
 The same setting applies to the SBS source inside MCRAFT and MCMAT. From the CLI, use
 `package.attributes {"sbsVersion":"1.1.0.202601"}` to set it or `{"sbsVersion":null}` to
-restore the defaults. The value must contain four numbers separated by dots.
+restore the defaults. Use four numbers separated by dots, each with one to nine ASCII digits.
 `package.properties` reports the saved override as `sbsVersion` and the next save's
 headers as `saveFormatVersion` and `updaterVersion`. Changing the headers leaves the
 graph data and linked packages alone. It cannot make an unsupported node compatible.

@@ -38,8 +38,10 @@ fn copy_source(package: &Package, entry: usize, registry: &BTreeMap<String, std:
     let mut result = Package::new(&graph.name);
     result.format_version.clone_from(&package.format_version);
     result.sbs_version.clone_from(&package.sbs_version);
+
     let mut builder = SnapshotBuilder { root: package, registry, result, paths: BTreeMap::new(), resources: BTreeMap::new(), editing };
     builder.copy_graphs(entry)?;
+
     Ok(builder.result)
 }
 

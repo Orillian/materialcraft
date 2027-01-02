@@ -19,7 +19,47 @@ fn graph_icon_previews_an_unbound_position_on_a_plane() {
     assert!(!graph.input_images.contains_key("position"));
 
     let icon = pollster::block_on(render_graph_icon(&package, index)).unwrap();
+
     assert_ne!(icon.get_pixel(0, 0), icon.get_pixel(icon.width() - 1, icon.height() - 1));
+}
+
+#[test]
+fn disconnected_outputs_do_not_hide_connected_icon_channels() -> Result<(), Box<dyn std::error::Error>> {
+    check_icon_channels(None)
+}
+
+#[test]
+fn disconnected_outputs_do_not_hide_packed_icon_channels() -> Result<(), Box<dyn std::error::Error>> {
+    check_icon_channels(Some("RGB".into()))
+}
+
+fn check_icon_channels(components: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    use materialcraft_engine::core::{ComponentUsage, UsageBinding, Value};
+
+    let mut graph = Graph::new("Surface");
+    graph.attributes.graph_type = "material".into();
+    let unused = graph.add_node("output", [0.0; 2]);
+    graph.node_mut(unused)?.set_primary_usage(ComponentUsage::index("baseColor"));
+    let fill = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(fill)?.params.insert("color".into(), Value::Color([1.0, 0.0, 0.0, 1.0]));
+    let color = graph.add_node("output", [0.0; 2]);
+    graph.node_mut(color)?.set_usage_bindings(vec![UsageBinding { name: "baseColor".into(), components, color_space: None }]);
+    graph.connect(fill, "output", color, "input")?;
+    let roughness = graph.add_node("output", [0.0; 2]);
+    graph.node_mut(roughness)?.set_primary_usage(ComponentUsage::index("roughness"));
+    graph.connect(fill, "output", roughness, "input")?;
+    let mut package = Package::new("Icons");
+    package.graphs.push(graph);
+
+    let with_unused = pollster::block_on(render_graph_icon(&package, 0)).ok_or("missing icon with disconnected output")?;
+    package.graphs[0].remove_nodes(&[unused]);
+    let connected = pollster::block_on(render_graph_icon(&package, 0)).ok_or("missing connected-only icon")?;
+
+    let center = connected.get_pixel(connected.width() / 2, connected.height() / 2);
+    assert!(center[0] > center[1]);
+    assert!(with_unused == connected, "a disconnected output changed the material icon");
+
+    Ok(())
 }
 
 #[test]
@@ -33,24 +73,30 @@ fn graph_icons_use_the_inspected_graph_and_require_a_connected_output() {
     graph.attributes.graph_type = "material".into();
     let output = graph.add_node("output", [200.0, 0.0]);
     graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("baseColor")));
+
     assert!(pollster::block_on(render_graph_icon(&package, 1)).is_none());
 
     let graph = &mut package.graphs[1];
     let fill = graph.add_node("uniform", [0.0; 2]);
     graph.node_mut(fill).unwrap().params.insert("color".into(), Value::Color([1.0, 0.0, 0.0, 1.0]));
     graph.connect(fill, "output", output, "input").unwrap();
+
     let sphere = pollster::block_on(render_graph_icon(&package, 1)).unwrap();
     let middle = sphere.get_pixel(sphere.width() / 2, sphere.height() / 2);
+
     assert!(middle[0] > middle[1]);
     assert!(sphere.get_pixel(0, 0)[3] < middle[3]);
 
     package.graphs[1].attributes.graph_type = "texture_generator".into();
+
     let tile = pollster::block_on(render_graph_icon(&package, 1)).unwrap();
+
     assert!(tile.get_pixel(0, 0)[3] > sphere.get_pixel(0, 0)[3]);
 
     let graph = &mut package.graphs[1];
     graph.attributes.graph_type = "material".into();
     graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("height")));
+
     assert_eq!(pollster::block_on(render_graph_icon(&package, 1)).unwrap(), tile);
 }
 

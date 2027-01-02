@@ -13,6 +13,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64) {
     let name = package.name.clone();
     let description = package.description.clone();
     let location = path.map_or_else(|| tr("Not saved yet").to_string(), str::to_string);
+
     section(ui, "package-information", tr("Package"), |ui| {
         let Ok(package) = app.session.package(document) else { return };
         let (format, updater) = materialcraft_engine::formats::sbs::output_versions(package);
@@ -38,6 +39,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64) {
         let _ = edit_commit::commit_only(app, &field.show(ui).events, "package.attributes", |text| json!({"document":document, "sbsVersion":text}));
         let _ = edit_commit::send(app, &toggle, "package.attributes", |on| json!({"document":document, "sbsVersion":on.then_some(SUGGESTED_VERSION)}));
     });
+
     section(ui, "package-attributes", tr("Attributes"), |ui| {
         for (key, label, current) in [("name", "Name", &name), ("description", "Description", &description)] {
             let _ = super::caption::field(ui, tr(label)).id_salt(key).show(ui, |ui, _| {
@@ -60,6 +62,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, document: u64) {
             let _ = Text::new(path.to_string()).show(ui);
         }
     });
+
     let warnings = app.session.package_warnings(document);
     if !warnings.is_empty() {
         section(ui, "package-warnings", tr("Load warnings"), |ui| {

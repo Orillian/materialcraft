@@ -10,6 +10,7 @@ use crate::{
     commands::{CommandSpec, always, bad, strp},
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 #[derive(serde::Serialize)]
 struct PortInfo<'a> {
@@ -105,6 +106,7 @@ fn import_icon(session: &mut Session, params: &Value) -> Result<Value> {
     let target = GraphTarget::resolve(session, params)?;
     let path = strp(params, "path").ok_or_else(|| bad(COMMAND, "Choose an image file"))?;
     let bytes = crate::linked_resource::read_regular(std::path::Path::new(path)).map_err(|error| bad(COMMAND, error.to_string()))?;
+
     import_graph_icon_bytes(session, target, path, bytes)
 }
 
@@ -123,61 +125,143 @@ pub fn import_graph_icon_bytes(session: &mut Session, target: GraphTarget, file:
     let file = safe_file_name(file);
     let base = file.rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem);
     let mut image = Resource::new(crate::folder_path::name(base)?, file.as_str(), ResourceBytes::new(bytes));
+
     if !valid_named_icon(&image) {
         return Err(bad("graph.icon.import", "The image is invalid, unsupported or too large for a graph icon"));
     }
 
-    let existing =
-        package.resources.iter().find(|item| item.bytes == image.bytes && resource_kind(&item.file) == resource_kind(&file)).map(|item| item.name.clone());
+    let kind = resource_kind(&file);
+    let existing = package.resources.iter().find(|item| item.bytes == image.bytes && resource_kind(&item.file) == kind).map(|item| item.name.clone());
     if existing.as_deref() == Some(graph.icon.as_str()) {
         return Ok(json!({"icon": graph.icon}));
     }
 
+    let external = external_icon_paths(session, target.document, |name| name == graph.icon);
     target.edit(session, "Import graph icon", |package| {
         let icon = existing.unwrap_or_else(|| {
-            let name = crate::file_cmds::resource_name(package, "Resources", &image.name);
+            // A missing icon on another graph must stay unresolved
+            let reserved = package.graphs.iter().filter(|graph| !graph.icon.is_empty()).map(|graph| graph.icon.as_str());
+            let name = crate::file_cmds::resource_name_avoiding(package, "Resources", &image.name, reserved);
+
             image.name.clone_from(&name);
             image.icon_only = true;
             package.resources.push(image);
             name
         });
-        set_icon(package, target.graph, icon.clone())?;
+
+        set_icon(package, target.graph, icon.clone(), &external)?;
+
         Ok(json!({"icon": icon}))
     })
 }
 
-fn set_icon(package: &mut materialcraft_core::Package, index: usize, icon: String) -> Result<()> {
+fn set_icon(package: &mut materialcraft_core::Package, index: usize, icon: String, external: &HashSet<String>) -> Result<()> {
     let graph = package.graph_mut(index)?;
     if graph.icon != icon {
         let previous = std::mem::replace(&mut graph.icon, icon);
-        release_icon(package, &previous);
+        if !previous.is_empty() {
+            release_icons(package, HashSet::from([previous]), external);
+        }
     }
+
     Ok(())
 }
 
-/// Only the image being detached is eligible. Other package assets belong to their author.
-pub(crate) fn release_icon(package: &mut materialcraft_core::Package, name: &str) {
+/// Collect paths before the edit borrows the target package mutably.
+pub(crate) fn external_icon_paths(session: &Session, document: u64, detached: impl Fn(&str) -> bool) -> HashSet<String> {
+    use materialcraft_core::metadata_resource_path;
+
+    let Some(identity) = session.file_identity(document) else { return HashSet::new() };
+    let Ok(owner) = session.package(document) else { return HashSet::new() };
+    let candidates = || owner.resources.iter().filter(|asset| asset.icon_only && detached(&asset.name));
+    if candidates().next().is_none() {
+        return HashSet::new();
+    }
+
+    let open = session.open_packages();
+    let path = open.iter().find(|entry| entry.0 == document).and_then(|entry| entry.2);
+    // Live documents supersede their linked snapshots
+    let documents = open.iter().filter(|entry| entry.0 != document).map(|entry| entry.1);
+    let sources =
+        session.linked_sources.iter().filter(|(file, _)| !open.iter().any(|entry| entry.2 == Some(file.as_str()))).map(|(_, package)| package.as_ref());
+    let mut paths = HashSet::new();
+    for package in documents.chain(sources) {
+        let entries = package.metadata.iter().chain(package.graphs.iter().flat_map(|graph| &graph.metadata));
+        let ports = package.graphs.iter().flat_map(|graph| &graph.nodes).filter_map(|node| node.port_metadata.as_ref()).flat_map(|port| &port.entries);
+        for entry in entries.chain(ports) {
+            if let Some(source) = entry.dependency()
+                && (source == identity || Some(source) == path)
+                && let Some(resource) = metadata_resource_path(entry)
+            {
+                paths.insert(resource);
+            }
+        }
+    }
+
+    if paths.is_empty() {
+        return HashSet::new();
+    }
+
+    candidates().map(|asset| asset.sbs_path()).filter(|path| paths.contains(path.as_str())).collect()
+}
+
+/// Check all detached icons against the surviving graphs in one pass.
+pub(crate) fn release_icons(package: &mut materialcraft_core::Package, mut detached: HashSet<String>, external: &HashSet<String>) {
     use materialcraft_core::{MetadataEntry, Value as Param, metadata_resource_path};
 
-    let Some(index) = package.resources.iter().position(|asset| asset.icon_only && asset.name == name) else { return };
-    let path = package.resources[index].sbs_path();
-    let links = |entry: &MetadataEntry| entry.package.is_empty() && metadata_resource_path(entry) == Some(path.as_str());
-    let refers = |value: &Param| matches!(value, Param::Text(text) if text == name);
-    let used = package.metadata.iter().any(links)
-        || package.graphs.iter().any(|graph| {
-            graph.icon == name
-                || graph.input_images.values().any(|image| image == name)
-                || graph.inputs.values().any(refers)
-                || graph.exposed.iter().any(|input| refers(&input.default))
-                || graph.presets.iter().any(|preset| preset.values.values().any(refers))
-                || graph.metadata.iter().any(links)
-                || graph.nodes.iter().any(|node| {
-                    node.params.get("resource").is_some_and(refers) || node.port_metadata.as_ref().is_some_and(|port| port.entries.iter().any(links))
-                })
-        });
-    if !used {
-        package.resources.remove(index);
+    if detached.is_empty() || !package.resources.iter().any(|asset| asset.icon_only && detached.contains(&asset.name)) {
+        return;
     }
+
+    fn local_path(entry: &MetadataEntry) -> Option<&str> {
+        entry.package.is_empty().then(|| metadata_resource_path(entry)).flatten()
+    }
+
+    let mut metadata_paths: HashSet<_> = package.metadata.iter().filter_map(local_path).collect();
+    for graph in &package.graphs {
+        detached.remove(&graph.icon);
+        if detached.is_empty() {
+            return;
+        }
+
+        for image in graph.input_images.values() {
+            detached.remove(image);
+        }
+
+        let mut keep_text = |value: &Param| {
+            if let Param::Text(name) = value {
+                detached.remove(name);
+            }
+        };
+        graph.inputs.values().for_each(&mut keep_text);
+        graph.exposed.iter().for_each(|input| keep_text(&input.default));
+        for preset in &graph.presets {
+            preset.values.values().for_each(&mut keep_text);
+        }
+
+        metadata_paths.extend(graph.metadata.iter().filter_map(local_path));
+        for node in &graph.nodes {
+            if let Some(value) = node.params.get("resource") {
+                keep_text(value);
+            }
+            if let Some(port) = &node.port_metadata {
+                metadata_paths.extend(port.entries.iter().filter_map(local_path));
+            }
+        }
+    }
+
+    package.resources.retain(|asset| {
+        if !asset.icon_only || !detached.contains(&asset.name) {
+            return true;
+        }
+
+        if metadata_paths.is_empty() && external.is_empty() {
+            return false;
+        }
+
+        let path = asset.sbs_path();
+        metadata_paths.contains(path.as_str()) || external.contains(&path)
+    });
 }
 
 fn base_function(session: &mut Session, parameters: &Value) -> Result<Value> {
@@ -238,12 +322,15 @@ fn identity(session: &Session, target: GraphTarget, parameters: &Value) -> Resul
         if graph.function.is_some() {
             return Err(bad(COMMAND, "A function graph has no material model"));
         }
+
         let id = given.as_str().ok_or_else(|| bad(COMMAND, "materialModel must be a shader identifier or empty text"))?;
         if !id.is_empty() && materialcraft_geom::view::Shader::from_id(id).is_none() {
             return Err(bad(COMMAND, format!("Unknown material model `{id}`")));
         }
+
         model = id.into();
     }
+
     let mut icon = graph.icon.clone();
     if let Some(given) = parameters.get("icon") {
         icon = given.as_str().ok_or_else(|| bad(COMMAND, "icon must be an image resource name or empty text"))?.into();
@@ -251,6 +338,7 @@ fn identity(session: &Session, target: GraphTarget, parameters: &Value) -> Resul
             materialcraft_formats::validate_graph_icon(target.package(session)?, &icon)?;
         }
     }
+
     let mut template = graph.template.clone();
     if let Some(given) = parameters.get("template") {
         let fields = given.as_object().ok_or_else(|| bad(COMMAND, "template must be an object"))?;
@@ -270,6 +358,7 @@ fn identity(session: &Session, target: GraphTarget, parameters: &Value) -> Resul
             }
         }
     }
+
     Ok((model, icon, template))
 }
 
@@ -283,6 +372,7 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
     if allow.is_some() && target.get(session)?.function.is_some() {
         return Err(bad("graph.attributes", "Function graphs cannot be published as materials"));
     }
+
     let entries = parameters
         .get("metadata")
         .map(|value| {
@@ -298,6 +388,7 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
     {
         return Err(bad("graph.attributes", "Invalid metadata text or resource reference"));
     }
+
     let graph_type = match parameters.get("type") {
         Some(value) => {
             let id = value.as_str().ok_or_else(|| bad("graph.attributes", "`type` must be text"))?;
@@ -314,6 +405,10 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
         }
         None => None,
     };
+
+    let previous = &target.get(session)?.icon;
+    let external = if *previous != icon { external_icon_paths(session, target.document, |name| name == previous) } else { HashSet::new() };
+
     target.edit(session, "Graph attributes", |package| {
         let graph = package.graph_mut(target.graph)?;
         graph.material_model = material_model;
@@ -326,6 +421,7 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
         if let Some(allow) = allow {
             graph.exclude_from_publication = !allow;
         }
+
         let attributes = &mut graph.attributes;
         if let Some(graph_type) = graph_type {
             attributes.graph_type = graph_type;
@@ -347,7 +443,9 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
                 *slot = value.as_str().filter(|text| valid(text)).ok_or_else(|| bad("graph.attributes", format!("`{key}` must be valid text")))?.into();
             }
         }
-        set_icon(package, target.graph, icon)?;
+
+        set_icon(package, target.graph, icon, &external)?;
+
         Ok(Value::Null)
     })
 }

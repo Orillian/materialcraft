@@ -44,11 +44,13 @@ impl GraphIconJob {
         let image = crate::thumbs::render_graph_icon(&package, graph).await?;
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+
         Some((package, bytes.into_inner()))
     }
 
     pub(crate) fn poll(app: &mut MaterialCraftApp) {
         let Some(job) = &mut app.graph_icon_job else { return };
+
         #[cfg(not(target_arch = "wasm32"))]
         let rendered = match job.result.try_recv() {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
@@ -65,6 +67,7 @@ impl GraphIconJob {
 
         let owner = job.owner.clone();
         app.graph_icon_job = None;
+
         let Some((package, bytes)) = rendered else { return app.toast(tr("Could not generate an icon. Check the graph outputs."), true) };
         let Some(target) = owner.resolve(app).filter(|target| target.package(&app.session).is_ok_and(|current| same_inputs(current, &package))) else {
             return app.toast(tr("The graph changed. Generate the icon again."), true);
@@ -74,7 +77,7 @@ impl GraphIconJob {
     }
 }
 
-// A changed bitmap or helper can leave the inspected graph intact. Compare snapshots without traversing the library
+// A changed bitmap or helper can leave the inspected graph intact
 fn same_inputs(current: &Package, rendered: &Package) -> bool {
     current.resources == rendered.resources
         && current.dependency_aliases == rendered.dependency_aliases
@@ -106,9 +109,11 @@ fn replacing_a_bitmap_discards_the_pending_icon_without_changing_the_graph() {
     GraphIconJob::start(&mut app, &ctx, target);
     materialcraft_engine::replace_resource_bytes(&mut app.session, target.document, "Swatch", "swatch.png", png(0.75)).unwrap();
     GraphIconJob::poll(&mut app);
+
     assert!(app.session.graph().unwrap().icon.is_empty());
 
     GraphIconJob::start(&mut app, &ctx, target);
     GraphIconJob::poll(&mut app);
+
     assert!(!app.session.graph().unwrap().icon.is_empty());
 }

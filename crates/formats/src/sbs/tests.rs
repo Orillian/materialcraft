@@ -190,17 +190,28 @@ fn version_override_survives_reopening_and_clears_back_to_the_original_schema() 
     let schema = "1.1.0.202502";
     let xml = format!(r#"<package><formatVersion v="{schema}"/><updaterVersion v="{schema}"/><content/></package>"#);
     let mut package = read_sbs(xml.as_bytes(), "import.sbs", &no_linked_files).unwrap().pkg;
+
     assert!(package.sbs_version.is_none(), "matching headers alone do not opt in");
     let normal = write_sbs(&package).unwrap();
 
     package.sbs_version = Some("1.1.0.202601".into());
     let saved = write_sbs(&package).unwrap();
     let mut reopened = read_sbs(&saved, "import.sbs", &no_linked_files).unwrap().pkg;
+
     assert_eq!(reopened.sbs_version, package.sbs_version);
     assert_eq!(write_sbs(&reopened).unwrap(), saved);
 
     reopened.sbs_version = None;
+
     assert_eq!(write_sbs(&reopened).unwrap(), normal);
+}
+
+#[test]
+fn an_invalid_override_cannot_be_written_as_an_unrecoverable_schema() {
+    let mut package = Package::new("Invalid");
+    package.sbs_version = Some("1.2.3".into());
+
+    assert!(write_sbs(&package).is_err());
 }
 
 #[test]

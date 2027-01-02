@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
 
 use craft_texture::{Image, Kind};
-use materialcraft_core::{GraphData, MaterialChannel, NodeId, Package};
+use materialcraft_core::{GraphData, MaterialChannel, Node, NodeId, Package};
 use materialcraft_eval::NodeOutput;
 use materialcraft_geom::view::Shader;
 use serde::{Deserialize, Serialize};
@@ -72,22 +72,28 @@ impl MaterialPreview {
         Self { graph: package.graphs.get(graph).filter(|graph| graph.function.is_none()).map(|_| graph), channels: BTreeMap::new() }
     }
 
+    /// Select the cook targets and their channels together for a connected-only preview.
+    pub fn for_connected_outputs(package: &Package, index: usize) -> (Self, Vec<NodeId>) {
+        let mut preview = Self::default();
+        let mut outputs = Vec::new();
+        let Some(graph) = package.graphs.get(index).filter(|graph| graph.function.is_none()) else { return (preview, outputs) };
+
+        // Explicit channels keep disconnected outputs out of subsequent binding lookups
+        for node in graph.nodes.iter().filter(|node| node.def == "output" && graph.input_of(node.id, "input").is_some()) {
+            outputs.push(node.id);
+            bind_output(&mut preview.channels, package, index, node);
+        }
+
+        (preview, outputs)
+    }
+
     pub fn sources(&self, package: &Package) -> BTreeMap<MaterialChannel, MaterialSource> {
         let mut sources = BTreeMap::new();
         if let Some(index) = self.graph
             && let Some(graph) = package.graphs.get(index)
         {
             for node in graph.nodes.iter().filter(|node| node.def == "output") {
-                let source = MaterialSource { graph: index, node: node.id, port: "output".into() };
-                if source.is_image(package) {
-                    for usage in node.usage_bindings() {
-                        if let Some(channel) = MaterialChannel::from_usage(&usage.name)
-                            && MaterialSource::component_mask(&usage).is_some()
-                        {
-                            sources.entry(channel).or_insert_with(|| source.clone());
-                        }
-                    }
-                }
+                bind_output(&mut sources, package, index, node);
             }
         }
         sources.extend(self.channels.clone());
@@ -105,6 +111,21 @@ impl MaterialPreview {
             if source.graph > graph {
                 source.graph -= 1;
             }
+        }
+    }
+}
+
+fn bind_output(sources: &mut BTreeMap<MaterialChannel, MaterialSource>, package: &Package, graph: usize, node: &Node) {
+    let source = MaterialSource { graph, node: node.id, port: "output".into() };
+    if !source.is_image(package) {
+        return;
+    }
+
+    for usage in node.usage_bindings() {
+        if let Some(channel) = MaterialChannel::from_usage(&usage.name)
+            && MaterialSource::component_mask(&usage).is_some()
+        {
+            sources.entry(channel).or_insert_with(|| source.clone());
         }
     }
 }

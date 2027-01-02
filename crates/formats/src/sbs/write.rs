@@ -16,8 +16,10 @@ pub fn output_versions(pkg: &Package) -> (&str, &str) {
 }
 
 pub fn valid_version_override(version: &str) -> bool {
+    const MAX_COMPONENT_DIGITS: usize = 9;
     let mut parts = version.split('.');
-    let number = |part: &str| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    let number = |part: &str| (1..=MAX_COMPONENT_DIGITS).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+
     (0..4).all(|_| parts.next().is_some_and(number)) && parts.next().is_none()
 }
 
@@ -25,7 +27,8 @@ pub fn valid_version_override(version: &str) -> bool {
 pub fn output_format_version(imported: Option<&str>) -> &str {
     const SCHEMA: &str = "1.1.0.202401";
     let Some(version) = imported.filter(|v| !v.trim().is_empty()) else { return SCHEMA };
-    // Earlier saves put the three-part app release in this field. Readers use it to select the XML grammar.
+
+    // Older saves used a three-part app release where readers expect a schema revision
     let mut parts = version.split('.');
     let is_release = (0..3).all(|_| parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))) && parts.next().is_none();
     if is_release { SCHEMA } else { version }
@@ -53,11 +56,16 @@ fn write_document(pkg: &Package, linked_resources: bool, limit: u64) -> Result<V
     let mut writer = SbsWriter { last_uid: SELF_DEPENDENCY_UID, external_packages: BTreeMap::new(), inline_icons: BTreeMap::new() };
 
     let mut content = String::new();
-    if pkg.sbs_version.is_some() {
+    if let Some(version) = &pkg.sbs_version {
+        if !valid_version_override(version) {
+            return Err(crate::FormatError::BadPackage("Expected four SBS version numbers of up to nine digits each".into()));
+        }
+
         // Keep the normal schema so turning the override off also works after reopening
         let original = output_format_version(pkg.format_version.as_deref());
         let _ = write!(content, r#"<materialcraftVersionOverride original="{}"/>"#, super::xml::xml_escape(original));
     }
+
     if !pkg.description.is_empty() {
         let _ = write!(content, "<desc v=\"{}\"/>", super::xml::xml_escape(&pkg.description));
     }
@@ -98,6 +106,7 @@ fn shared_icons_must_fit_with_the_remaining_content_and_envelope() {
 
         assert!(read.pkg.graphs.iter().all(|g| g.icon == "shared"));
         assert!(write_document(&pkg, linked, limit - 1).is_err());
+
         let mut smaller = pkg.clone();
         smaller.graphs[1].icon.clear();
         assert!(write_document(&smaller, linked, limit - 1).is_ok());

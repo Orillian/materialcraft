@@ -52,6 +52,7 @@ fn package_version_override_updates_both_headers_and_restores_the_defaults() {
     let mut h = panel(app, "package");
     h.set_size(egui::vec2(WIDTH, 480.0));
     h.run();
+
     let headers = |h: &Harness<'_, MaterialCraftApp>| {
         ["Format version", "Updater version"].map(|label| {
             let field = h.get_by_role_and_label(Role::TextInput, label);
@@ -73,17 +74,21 @@ fn package_version_override_updates_both_headers_and_restores_the_defaults() {
     h.run();
     h.key_press(Key::Tab);
     h.run();
+
     assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").is_focused());
+
     let version = "1.1.0.202507";
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(Event::Text(version.into()));
     h.key_press(Key::Enter);
     h.run();
+
     assert_eq!(headers(&h), [version; 2]);
     snapshot(&mut h, "package-override");
 
     h.get_by_role_and_label(Role::CheckBox, "Override SBS version").click();
     h.run();
+
     assert_eq!(headers(&h), defaults);
     assert!(h.get_by_role_and_label(Role::TextInput, "SBS version").accesskit_node().is_disabled());
 }
@@ -91,6 +96,7 @@ fn package_version_override_updates_both_headers_and_restores_the_defaults() {
 #[test]
 fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
     use materialcraft_engine::core::{ComponentUsage, Value};
+
     let mut session = materialcraft_engine::new_session();
     let graph = session.graph_mut().unwrap();
     let fill = graph.add_node("uniform", [0.0; 2]);
@@ -98,6 +104,7 @@ fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
     let output = graph.add_node("output", [200.0, 0.0]);
     graph.node_mut(output).unwrap().params.insert("usage".into(), Value::Enum(ComponentUsage::index("baseColor")));
     graph.connect(fill, "output", output, "input").unwrap();
+
     let mut h = panel(MaterialCraftApp::headless(session, UiState::default()), "graph-default-icon");
     for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
         h.get_by_role_and_label(Role::Button, label).click();
@@ -107,14 +114,17 @@ fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
     h.set_size(egui::vec2(WIDTH, 480.0));
     h.event(egui::Event::PointerGone);
     h.run();
+
     assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
     snapshot(&mut h, "graph-empty");
+
     h.get_by_role_and_label(Role::Button, "Generate").focus();
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
     super::GraphIconJob::poll(h.state_mut());
     h.run_steps(4);
+
     let icon = h.state().session.graph().unwrap().icon.clone();
     assert!(!icon.is_empty());
     assert!(h.query_by_label("Graph icon preview").is_some());
@@ -122,10 +132,13 @@ fn graph_icon_can_be_generated_cleared_and_restored_from_properties() {
 
     h.get_by_role_and_label(Role::Button, "Clear").click();
     h.run();
+
     assert!(h.state().session.graph().unwrap().icon.is_empty());
     assert!(h.query_by_role_and_label(Role::Button, "Clear").is_none());
+
     h.state_mut().run("edit.undo", json!({})).unwrap();
     h.run();
+
     assert_eq!(h.state().session.graph().unwrap().icon, icon);
     assert!(h.query_by_role_and_label(Role::Button, "Clear").is_some());
 }
@@ -138,6 +151,7 @@ fn generating_a_graph_icon_replaces_the_bundled_bricks_preview_without_adding_an
     let package = &app.session.pkg;
     let old = package.resource(&app.session.graph().unwrap().icon).unwrap().bytes.clone();
     let count = package.resources.len();
+
     let mut h = panel(app, "bricks-original");
     for label in ["BASE PARAMETERS", "ATTRIBUTES"] {
         h.get_by_role_and_label(Role::Button, label).click();
@@ -145,6 +159,7 @@ fn generating_a_graph_icon_replaces_the_bundled_bricks_preview_without_adding_an
     }
     h.set_size(egui::vec2(WIDTH, 480.0));
     h.run();
+
     h.get_by_role_and_label(Role::Button, "Generate").click();
     h.run();
     super::GraphIconJob::poll(h.state_mut());
@@ -160,8 +175,10 @@ fn generating_a_graph_icon_replaces_the_bundled_bricks_preview_without_adding_an
     let temp = tempfile::tempdir().unwrap();
     let dir = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| temp.path().to_owned());
     let copy = dir.join("bricks-generated.mcraft");
+
     h.state_mut().run("file.saveCopyAs", json!({"path":copy})).unwrap();
     let reopened = materialcraft_engine::formats::project::read(&std::fs::read(copy).unwrap(), "bricks-generated.mcraft").unwrap().pkg;
+
     assert_eq!(reopened.resource(&reopened.graphs[0].icon).unwrap().bytes, generated);
     assert_eq!(reopened.resources.len(), count);
 }

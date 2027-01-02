@@ -143,9 +143,11 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, grap
     use craft_ui::layout_components::Row;
     use craft_ui::list::{ThumbAspect, ThumbSize};
     use materialcraft_engine::formats::{ResourceKind, resource_kind};
+
     let Ok(package) = target.package(&app.session) else { return };
     let current = graph.icon.as_str();
     let preview = crate::thumbs::GraphIcon::from_package(package, current);
+
     let mut entries = vec![Entry::new(String::new(), tr("Default icon"))];
     let mut found = current.is_empty();
     for resource in &package.resources {
@@ -154,10 +156,12 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, grap
             entries.push(Entry::new(resource.name.clone(), resource.sbs_path()));
         }
     }
+
     if !found {
         entries.push(Entry::new(current.to_owned(), current.to_owned()));
         Text::new(tr("Graph icon unavailable. Choose an image in this package.")).show(ui);
     }
+
     let _ = super::caption::field(ui, tr("Graph icon")).id_salt("icon").show(ui, |ui, _| {
         Row::new().fill_width().show(ui, |ui, _| {
             if let Some(icon) = &preview {
@@ -169,10 +173,12 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, grap
             let _ = crate::edit_commit::send(app, &events, "graph.attributes", |icon| super::graph::params(target, json!({"icon":icon})));
         });
     });
+
     Row::new().wrap(true).show(ui, |ui, _| {
         if Button::new(tr("Choose…")).tight().tooltip(tr("Choose an image file for this graph")).show(ui).clicked() {
             crate::native_dialogs::pick_graph_icon(app, target);
         }
+
         if graph.function.is_none() {
             let connected = graph.nodes.iter().any(|node| node.def == "output" && graph.input_of(node.id, "input").is_some());
             let label = if app.graph_icon_job.is_some() { tr("Generating…") } else { tr("Generate") };
@@ -181,6 +187,7 @@ fn icon(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, grap
                 super::GraphIconJob::start(app, ui.ctx(), target);
             }
         }
+
         if !current.is_empty() && Button::new(tr("Clear")).tight().tooltip(tr("Restore the default graph icon")).show(ui).clicked() {
             app.run("graph.attributes", super::graph::params(target, json!({"icon": ""})));
         }

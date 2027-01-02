@@ -136,13 +136,19 @@ fn open(session: &mut Session, parameters: &J) -> Result<J> {
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {
     let i = graph_index(s, p)?;
+
     s.edit("Delete graph", |s| {
         s.pkg.folders = s.pkg.folder_paths().into_iter().collect();
         let removed = s.pkg.graphs.remove(i);
-        crate::graph_property_commands::release_icon(&mut s.pkg, &removed.icon);
+        if !removed.icon.is_empty() {
+            let external = crate::graph_property_commands::external_icon_paths(s, s.document_id, |name| name == removed.icon);
+            crate::graph_property_commands::release_icons(&mut s.pkg, std::collections::HashSet::from([removed.icon.clone()]), &external);
+        }
+
         if i < s.graph {
             s.graph -= 1;
         }
+
         s.material_preview.remove_graph(i);
         s.clear_preview_results();
         s.clipboard = None;
@@ -151,6 +157,7 @@ fn delete(s: &mut Session, p: &J) -> Result<J> {
         s.selection.clear();
         s.annotation_selection = None;
         s.view2d.node = None;
+
         Ok(json!({"graphs": s.pkg.graphs.len()}))
     })
 }

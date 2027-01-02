@@ -76,6 +76,7 @@ pub(crate) fn inspect(session: &Session, document: u64) -> Result<Value> {
         .find(|entry| entry.0 == document)
         .ok_or_else(|| bad("package.properties", "The inspected package is no longer open"))?;
     let (format, updater) = sbs::output_versions(package);
+
     Ok(json!({
         "document": document, "name": package.name, "path": path, "modified": modified,
         "version": package.version, "formatVersion": package.format_version,
@@ -115,8 +116,9 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
         None => None,
         Some(Value::Null) => Some(None),
         Some(Value::String(value)) if sbs::valid_version_override(value.trim()) => Some(Some(value.trim().to_owned())),
-        Some(_) => return Err(bad("package.attributes", "SBS version unchanged. Enter four numbers separated by dots, such as 1.1.0.202601")),
+        Some(_) => return Err(bad("package.attributes", "SBS version unchanged. Enter four numbers of up to nine digits each, such as 1.1.0.202601")),
     };
+
     let entries = params
         .get("metadata")
         .map(|value| {
@@ -156,6 +158,7 @@ fn attributes(session: &mut Session, params: &Value) -> Result<Value> {
             crate::linked_files::edit_metadata(&mut package.dependency_aliases, &package.metadata, &entries);
             package.metadata = entries;
         }
+
         Ok(json!({"document":document}))
     })
 }
@@ -234,6 +237,7 @@ fn resource_attributes(session: &mut Session, params: &Value) -> Result<Value> {
 
     session.edit_package(document, "Resource attributes", None, |package| {
         let target = package.resources.iter_mut().find(|item| item.name == name).ok_or_else(|| bad("resource.attributes", "Resource not found"))?;
+
         // Editing the image as a resource makes it independent of its original icon
         target.icon_only = false;
         target.attributes = attributes;
@@ -245,6 +249,7 @@ fn resource_attributes(session: &mut Session, params: &Value) -> Result<Value> {
             crate::folder_commands::remap_resource_urls(package, &paths);
             rename_asset_references(package, &name, identifier);
         }
+
         Ok(updated)
     })
 }
@@ -327,12 +332,14 @@ fn replace(session: &mut Session, document: u64, name: &str, file: String, sourc
         }
         _ => return Err(bad(COMMAND, "This resource type cannot be replaced")),
     }
+
     session.edit_package(document, "Replace resource", None, |package| {
         let target = package.resources.iter_mut().find(|item| item.name == name).ok_or_else(|| bad(COMMAND, "Resource not found"))?;
         target.icon_only = false;
         target.file = file;
         target.source = source;
         target.bytes = bytes;
+
         Ok(summary(target))
     })
 }
